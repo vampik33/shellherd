@@ -19,14 +19,8 @@ import 'transcript.dart';
 /// What [line], a line of a Codex rollout, says; null for a line that is no
 /// record this reads.
 ParsedLine? parseCodexLine(String line) {
-  if (!line.startsWith('{')) return null;
-  final Object? json;
-  try {
-    json = jsonDecode(line);
-  } on FormatException {
-    return null;
-  }
-  if (json is! Map<String, Object?>) return null;
+  final json = decodeRecord(line);
+  if (json == null) return null;
   final payload = json['payload'];
   final events = <TranscriptEvent>[];
   switch (json['type']) {
@@ -45,14 +39,13 @@ ParsedLine? parseCodexLine(String line) {
         events.add(ItemEvent(ChatNote(note)));
       }
     case 'compacted':
-      events.add(
-        const ItemEvent(ChatNote('Earlier conversation was summarized.')),
-      );
+      events.add(const ItemEvent(summarizedNote));
   }
+  // Most records add nothing: they need no key either, as an ordinal is
+  // never used twice.
+  if (events.isEmpty) return null;
   final ordinal = json['ordinal'];
-  final key = ordinal is int ? 'o$ordinal' : null;
-  if (key == null && events.isEmpty) return null;
-  return (uuid: key, events: events);
+  return (uuid: ordinal is int ? 'o$ordinal' : null, events: events);
 }
 
 /// The note for an [event] that ends a turn that failed or was stopped;
@@ -100,7 +93,7 @@ void _responseItem(Map<String, Object?> item, List<TranscriptEvent> events) {
             events.add(ItemEvent(ChatPrompt(text)));
           }
         case 'assistant':
-          final text = _text(item['content'], 'output_text');
+          final text = _replyText(item['content']);
           if (text.isNotEmpty) events.add(ItemEvent(ChatReply(text)));
       }
     case 'reasoning':
@@ -176,11 +169,11 @@ bool _codexText(String text) {
       t.startsWith('<turn_aborted>');
 }
 
-/// The text of the content items of type [type], joined.
-String _text(Object? content, String type) => switch (content) {
+/// The text of a reply's `output_text` items, joined.
+String _replyText(Object? content) => switch (content) {
   final List<Object?> blocks => [
     for (final b in blocks.whereType<Map<String, Object?>>())
-      if (b['text'] case final String t when b['type'] == type) t,
+      if (b['text'] case final String t when b['type'] == 'output_text') t,
   ].join('\n').trim(),
   _ => '',
 };
@@ -245,7 +238,7 @@ String? _command(Map<String, Object?> input) =>
 String _unwrapShell(List<String> argv) {
   if (argv.length == 3 &&
       (argv[1] == '-lc' || argv[1] == '-c') &&
-      RegExp(r'(^|/)(ba|z|da)?sh$').hasMatch(argv[0])) {
+      _shell.hasMatch(argv[0])) {
     return argv[2];
   }
   return argv.join(' ');
@@ -260,10 +253,7 @@ String _summary(
   final line =
       switch (name) {
         _ when command != null => command,
-        'apply_patch' => RegExp(
-          r'^\*\*\* (?:Add|Update|Delete) File: (.+)$',
-          multiLine: true,
-        ).firstMatch(raw)?[1],
+        'apply_patch' => _patchFile.firstMatch(raw)?[1],
         _ => null,
       } ??
       input.values
@@ -309,9 +299,14 @@ Map<String, Object?> _jsonObject(String text) {
 
 /// Whether the output of a command says it failed: a non-zero exit, or an
 /// abort.
-bool _failed(String output) =>
-    RegExp(
-      r'^Process exited with code [1-9]',
-      multiLine: true,
-    ).hasMatch(output) ||
-    RegExp(r'^aborted by user$', multiLine: true).hasMatch(output);
+bool _failed(String output) => _failure.hasMatch(output);
+
+final _shell = RegExp(r'(^|/)(ba|z|da)?sh$');
+final _patchFile = RegExp(
+  r'^\*\*\* (?:Add|Update|Delete) File: (.+)$',
+  multiLine: true,
+);
+final _failure = RegExp(
+  r'^(?:Process exited with code [1-9]|aborted by user$)',
+  multiLine: true,
+);

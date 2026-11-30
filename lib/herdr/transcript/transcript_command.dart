@@ -17,10 +17,10 @@ TranscriptOpener sshTranscriptOpener(
       'transcript read',
     );
 
-/// Claude Code and Codex session ids are UUIDs. Only these characters reach the
-/// command: a quote or a backslash would also break the quoting for
+/// Claude Code and Codex session ids are UUIDs. Only these characters
+/// reach the command: a quote or a backslash would also break the quoting for
 /// fish, which reads both inside single quotes.
-final claudeSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+final agentSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 
 /// Finds the transcript of [session] on the remote host (see
 /// [_transcripts]; the newest if there are several), and prints a header line ([transcriptHeader]), then the file from where
@@ -48,7 +48,7 @@ final claudeSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 /// Through `sh`, because the login shell can be fish. Throws
 /// [ArgumentError] for an id or a mark it does not take.
 String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
-  if (!claudeSessionId.hasMatch(session.id)) {
+  if (!agentSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
   if (from != null &&
@@ -131,17 +131,20 @@ const _openTranscript = [
 /// Lines of `sh` that set `f` to the transcript of [session] (see
 /// [transcriptCommand]), empty while there is none, and define `find_f`
 /// to look again. Without the directory of its transcripts they exit 66.
-List<String> _findTranscript(TranscriptSession session) => [
-  ..._transcripts(session).dir,
-  'find_f() {',
-  '  f=',
-  '  for g in ${_transcripts(session).files}; do',
-  '    [ -r "\$g" ] || continue',
-  '    { [ -z "\$f" ] || [ "\$g" -nt "\$f" ]; } && f=\$g',
-  '  done',
-  '}',
-  'find_f',
-];
+List<String> _findTranscript(TranscriptSession session) {
+  final (:dir, :files) = _transcripts(session);
+  return [
+    ...dir,
+    'find_f() {',
+    '  f=',
+    '  for g in $files; do',
+    '    [ -r "\$g" ] || continue',
+    '    { [ -z "\$f" ] || [ "\$g" -nt "\$f" ]; } && f=\$g',
+    '  done',
+    '}',
+    'find_f',
+  ];
+}
 
 /// Lines of `sh` that set `size` and `ino` for the file open on [fd]:
 /// the one read, whatever the path names by then. Both come from its
@@ -208,7 +211,7 @@ String transcriptRangeCommand(
   TranscriptSession session,
   TranscriptRange range,
 ) {
-  if (!claudeSessionId.hasMatch(session.id)) {
+  if (!agentSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
   if (!transcriptInode.hasMatch(range.inode) ||
@@ -216,10 +219,11 @@ String transcriptRangeCommand(
       range.to <= range.from) {
     throw ArgumentError.value(range, 'range', 'not a transcript range');
   }
+  final (:dir, :files) = _transcripts(session);
   final inner = [
-    ..._transcripts(session).dir,
+    ...dir,
     'f=',
-    'for g in ${_transcripts(session).files}; do',
+    'for g in $files; do',
     '  [ -r "\$g" ] || continue',
     '  i=\$(${_inodeOf('"\$g"')})',
     '  [ "\$i" = ${range.inode} ] && { f=\$g; break; }',

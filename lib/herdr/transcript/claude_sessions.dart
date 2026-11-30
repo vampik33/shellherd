@@ -47,7 +47,7 @@ String claudeSessionsCommand(List<int> pids) {
 
 /// The sessions in [output] of [claudeSessionsCommand] for [pids]. A line
 /// counts only for a pid that was asked for, whose file is a JSON object
-/// that names the same pid and a session id that [claudeSessionId] takes.
+/// that names the same pid and a session id that [agentSessionId] takes.
 Map<int, String> parseClaudeSessions(String output, Iterable<int> pids) {
   final asked = pids.toSet();
   final sessions = <int, String>{};
@@ -67,7 +67,7 @@ Map<int, String> parseClaudeSessions(String output, Iterable<int> pids) {
     }
     if (json is! Map<String, Object?> || json['pid'] != pid) continue;
     final session = json['sessionId'];
-    if (session is String && claudeSessionId.hasMatch(session)) {
+    if (session is String && agentSessionId.hasMatch(session)) {
       sessions[pid] = session;
     }
   }

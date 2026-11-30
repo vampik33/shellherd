@@ -16,14 +16,8 @@ import 'transcript.dart';
 /// What [line], a line of a Claude Code transcript, says; null for a line
 /// that is no record this reads.
 ParsedLine? parseClaudeLine(String line) {
-  if (!line.startsWith('{')) return null;
-  final Object? json;
-  try {
-    json = jsonDecode(line);
-  } on FormatException {
-    return null;
-  }
-  if (json is! Map<String, Object?>) return null;
+  final json = decodeRecord(line);
+  if (json == null) return null;
   if (json['isSidechain'] == true || json['isMeta'] == true) return null;
   final type = json['type'];
   if (type != 'user' && type != 'assistant') return null;
@@ -35,9 +29,7 @@ ParsedLine? parseClaudeLine(String line) {
   if (type == 'assistant') {
     _assistant(content, events, apiError: json['isApiErrorMessage'] == true);
   } else if (json['isCompactSummary'] == true) {
-    events.add(
-      const ItemEvent(ChatNote('Earlier conversation was summarized.')),
-    );
+    events.add(const ItemEvent(summarizedNote));
   } else {
     _user(content, events);
   }

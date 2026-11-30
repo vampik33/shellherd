@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../agent_kind.dart';
 import 'chat_items.dart';
 import 'claude_transcript.dart';
@@ -26,13 +28,12 @@ class Transcript {
   /// Keeps what each line read says for [prepend] with [keepRecords],
   /// until [dropRecords].
   Transcript(AgentKind kind, {bool keepRecords = true})
-    : this.withParser(switch (kind) {
+    : this._withParser(switch (kind) {
         AgentKind.claude => parseClaudeLine,
         AgentKind.codex => parseCodexLine,
       }, keepRecords: keepRecords);
 
-  /// A transcript read with [parse].
-  Transcript.withParser(this._parse, {bool keepRecords = true})
+  Transcript._withParser(this._parse, {bool keepRecords = true})
     : _records = keepRecords ? [] : null,
       _id = _transcripts++;
 
@@ -200,6 +201,23 @@ class ResultEvent extends TranscriptEvent {
   const ResultEvent(this.id, this.result);
   final String id;
   final ToolResult result;
+}
+
+/// The note for a record of a conversation summarized to go on.
+const summarizedNote = ChatNote('Earlier conversation was summarized.');
+
+/// [line] as the JSON object a transcript record is; null for a line that
+/// is none, such as a cut-off one.
+Map<String, Object?>? decodeRecord(String line) {
+  if (!line.startsWith('{')) return null;
+  try {
+    return switch (jsonDecode(line)) {
+      final Map<String, Object?> json => json,
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
 }
 
 /// The longest text a tool row keeps of an input or a result.
