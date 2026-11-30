@@ -645,20 +645,27 @@ void main() {
     // once; the popped routes stay mounted while they slide out.
     Future<Host> unreachable() => savedHost(address: '127.0.0.1', port: 1);
 
-    Future<void> tapNotification(WidgetTester tester, Host host) async {
+    /// Taps a notification of [host] and returns, with no frame drawn,
+    /// once it has popped the route of [onRoute]: that route slides out
+    /// from the next frame on. Returns the element found.
+    Future<Element> tapNotification(Host host, Finder onRoute) async {
+      final element = onRoute.evaluate().single;
+      final route = ModalRoute.of(element)!;
       unawaited(services.openPane(PaneTarget(host.id, 'w1:p1')));
-      await until(
-        tester,
-        () => find.byType(PaneScreen).evaluate().isNotEmpty,
-        'the pane',
-      );
+      await poll.until(() => !route.isCurrent, 'the notification');
+      return element;
     }
 
-    /// Lets the action that was held end, with no frame drawn meanwhile:
-    /// the old routes are still sliding out.
-    Future<void> endsNow(bool Function() done, String what) async {
+    /// Lets the held action end before the next frame, and checks that
+    /// [element] was still mounted then, as it is while it slides out.
+    Future<void> endsNow(
+      Element element,
+      bool Function() done,
+      String what,
+    ) async {
       await poll.until(done, what);
       await Future<void>.delayed(Duration.zero);
+      expect(element.mounted, isTrue, reason: 'the old route slides out');
     }
 
     Future<void> paneStays(WidgetTester tester) async {
@@ -685,11 +692,13 @@ void main() {
       final gate = secrets.writeGate = Completer<void>();
       await tapText(tester, 'Import');
       await until(tester, () => secrets.waitingWrites == 1, 'the key write');
-      await tapNotification(tester, host);
-      expect(find.text('Private key (PEM text)'), findsOneWidget);
+      final dialog = await tapNotification(
+        host,
+        find.text('Private key (PEM text)'),
+      );
       secrets.writeGate = null;
       gate.complete();
-      await endsNow(() => secrets.waitingWrites == 0, 'the key write');
+      await endsNow(dialog, () => secrets.waitingWrites == 0, 'the write');
       await paneStays(tester);
       await until(
         tester,
@@ -709,11 +718,10 @@ void main() {
       final gate = hosts.gate = Completer<void>();
       await tapText(tester, 'Save');
       await until(tester, () => hosts.waiting == 1, 'the save');
-      await tapNotification(tester, host);
-      expect(hostField('Label'), findsOneWidget, reason: 'it slides out');
+      final form = await tapNotification(host, hostField('Label'));
       hosts.gate = null;
       gate.complete();
-      await endsNow(() => notify.syncs.isNotEmpty, 'the end of the save');
+      await endsNow(form, () => notify.syncs.isNotEmpty, 'the end of the save');
       await paneStays(tester);
       expect((await services.hosts.list()).single.label, 'renamed');
       await tester.pumpWidget(const SizedBox());
@@ -728,11 +736,10 @@ void main() {
       final gate = hosts.gate = Completer<void>();
       await tapText(tester, 'Remove');
       await until(tester, () => hosts.waiting == 1, 'the remove');
-      await tapNotification(tester, host);
-      expect(hostField('Label'), findsOneWidget, reason: 'it slides out');
+      final form = await tapNotification(host, hostField('Label'));
       hosts.gate = null;
       gate.complete();
-      await endsNow(() => notify.syncs.isNotEmpty, 'the end of the remove');
+      await endsNow(form, () => notify.syncs.isNotEmpty, 'the end');
       await paneStays(tester);
       expect(await services.hosts.list(), isEmpty);
       await tester.pumpWidget(const SizedBox());
