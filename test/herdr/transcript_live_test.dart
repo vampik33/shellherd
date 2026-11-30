@@ -1,7 +1,8 @@
 /// Reads the transcript of a Claude Code session that a real herdr
 /// reports, over a real SSH connection to a throwaway sshd on 127.0.0.1,
 /// against a throwaway named herdr session. The transcripts live in a
-/// throwaway CLAUDE_CONFIG_DIR, never in the user's ~/.claude. Skipped when `herdr` or `sshd` is missing.
+/// throwaway CLAUDE_CONFIG_DIR and CODEX_HOME, never in the user's
+/// ~/.claude or ~/.codex. Skipped when `herdr` or `sshd` is missing.
 /// Run alone with: flutter test test/herdr/transcript_live_test.dart
 @Tags(['herdr', 'sshd'])
 @Timeout(Duration(seconds: 90))
@@ -21,7 +22,7 @@ import 'package:shellherd/herdr/herdr_cache.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/herdr_link.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
-import 'package:shellherd/herdr/transcript/claude_transcript.dart';
+import 'package:shellherd/herdr/transcript/transcript.dart';
 import 'package:shellherd/herdr/transcript/transcript_command.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 
@@ -43,6 +44,7 @@ Future<void> main() async {
   late HerdrLink link;
   late Directory config;
   late Directory dir;
+  late Directory codexHome;
   HerdrTestSession? startedHerdr;
   TestSshd? startedSshd;
   SSHClient? openSsh;
@@ -50,12 +52,14 @@ Future<void> main() async {
   setUpAll(() async {
     if (skip != null) return;
     config = await Directory.systemTemp.createTemp('shellherd-claude-');
+    codexHome = await Directory.systemTemp.createTemp('shellherd-codex-');
     dir = await Directory('${config.path}/projects/-tmp-app')
         .create(recursive: true);
     await Future.wait([
       HerdrTestSession.start().then((h) => herdr = startedHerdr = h),
-      TestSshd.start(env: {'CLAUDE_CONFIG_DIR': config.path})
-          .then((s) => sshd = startedSshd = s),
+      TestSshd.start(
+        env: {'CLAUDE_CONFIG_DIR': config.path, 'CODEX_HOME': codexHome.path},
+      ).then((s) => sshd = startedSshd = s),
     ]);
     ssh = openSsh = await sshd.connect();
     link = await HerdrLink.connect(ssh, session: herdr.name);
@@ -64,7 +68,10 @@ Future<void> main() async {
     openSsh?.close();
     await startedSshd?.stop();
     await startedHerdr?.stop();
-    if (skip == null) await config.delete(recursive: true);
+    if (skip == null) {
+      await config.delete(recursive: true);
+      await codexHome.delete(recursive: true);
+    }
   });
 
   /// Tells herdr, as its Claude hook does at SessionStart, that the agent
@@ -86,6 +93,52 @@ Future<void> main() async {
   });
 
   group('a reported transcript', skip: skip ?? false, () {
+    test('a Codex session, which herdr knows by its id only, reads its '
+        'rollout over ssh', () async {
+      const id = '01a22b65-fe94-7cf0-9fb3-79c1c4597309';
+      final pane = await herdr.createWorkspace('codex');
+      await herdr.client.request('pane.report_agent_session', {
+        'pane_id': pane,
+        'source': 'herdr:codex',
+        'agent': 'codex',
+        'seq': DateTime.now().microsecondsSinceEpoch * 1000,
+        'agent_session_id': id,
+        'session_start_source': 'startup',
+      });
+      final snapshot = await link.client.snapshot();
+      final session = snapshot.pane(pane)!.agentSession;
+      expect(session?.transcript, codexSession(id));
+
+      final day = await Directory('${codexHome.path}/sessions/2026/11/30')
+          .create(recursive: true);
+      final file = File('${day.path}/rollout-2026-11-30T08-40-34-$id.jsonl');
+      await file.writeAsString(
+        '${codexUser([('<environment_context>…</environment_context>', 'harness')], ordinal: 0)}\n'
+        '${codexUser([('first', 'user')], ordinal: 1)}\n',
+      );
+      final opener = sshTranscriptOpener(ssh);
+      final stream = TranscriptStream(
+        () => opener,
+        () => session?.transcript,
+        changes: ValueNotifier(0),
+      )..running = true;
+      addTearDown(stream.dispose);
+      await until(
+        () => stream.view.value.items?.isNotEmpty ?? false,
+        'the first message',
+      );
+      expect(stream.view.value.items, const [ChatPrompt('first')]);
+      await file.writeAsString(
+        '${codexReply('second', ordinal: 2)}\n',
+        mode: FileMode.append,
+      );
+      await until(
+        () => stream.view.value.items?.length == 2,
+        'the appended message',
+      );
+      expect(stream.view.value.items!.last, const ChatReply('second'));
+    });
+
     test('reaches the snapshot as a session id, and a read over ssh finds '
         'and follows its transcript', () async {
       final pane = await herdr.createWorkspace('chat');
@@ -159,7 +212,7 @@ Future<void> main() async {
         expect(++loads, lessThan(10));
       }
       expect(loads, greaterThan(1));
-      final want = ClaudeTranscript();
+      final want = Transcript(AgentKind.claude);
       lines.forEach(want.add);
       expect(stream.view.value.items, want.items);
     });

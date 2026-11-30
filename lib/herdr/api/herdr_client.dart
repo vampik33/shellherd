@@ -130,13 +130,15 @@ class HerdrClient {
   }
 
   /// Starts agent [kind] (such as `claude`) named [name] in [paneId], which
-  /// must be at its shell prompt. herdr waits up to [ready] for the agent
-  /// to take input; one that is blocked at its start, for example on a
-  /// question about the folder, fails with `agent_not_ready` but runs.
+  /// must be at its shell prompt, with [args] after its program on the
+  /// command line. herdr waits up to [ready] for the agent to take input;
+  /// one that is blocked at its start, for example on a question about the
+  /// folder, fails with `agent_not_ready` but runs.
   Future<void> agentStart(
     String paneId, {
     required String name,
     required String kind,
+    List<String> args = const [],
     Duration ready = const Duration(seconds: 30),
   }) async {
     await _call(
@@ -146,6 +148,7 @@ class HerdrClient {
         'pane_id': paneId,
         'name': name,
         'kind': kind,
+        if (args.isNotEmpty) 'args': args,
         'timeout_ms': ready.inMilliseconds,
       },
       // The reply comes once the agent is ready, or after [ready].

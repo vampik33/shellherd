@@ -7,10 +7,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/transcript_command.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 import 'package:shellherd/ssh/ssh_exec.dart';
 
+import '../support/fake_transcripts.dart';
 import '../support/poll.dart';
 
 const _id = '0d6c1f3e-1b2a-4c5d-8e9f-0a1b2c3d4e5f';
@@ -47,7 +49,7 @@ void main() {
       TranscriptMark? from,
     }) => Process.start(
       shell,
-      ['-c', transcriptCommand(id, from: from)],
+      ['-c', transcriptCommand(claudeSession(id), from: from)],
       environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin', ...env},
       includeParentEnvironment: false,
     );
@@ -183,7 +185,7 @@ void main() {
         (inode: '1', line: 6, offset: 5),
       ]) {
         expect(
-          () => transcriptCommand(_id, from: from),
+          () => transcriptCommand(claudeSession(_id), from: from),
           throwsArgumentError,
           reason: '$from',
         );
@@ -416,7 +418,11 @@ void main() {
         'a*',
         'x' * 129,
       ]) {
-        expect(() => transcriptCommand(id), throwsArgumentError, reason: id);
+        expect(
+          () => transcriptCommand(claudeSession(id)),
+          throwsArgumentError,
+          reason: id,
+        );
       }
     });
   });
@@ -447,7 +453,7 @@ void main() {
       }) async {
         final r = await Process.run(
           shell,
-          ['-c', transcriptRangeCommand(_id, range)],
+          ['-c', transcriptRangeCommand(claudeSession(_id), range)],
           environment: {
             'HOME': home.path,
             'PATH': [?path, '/usr/bin:/bin'].join(':'),
@@ -576,7 +582,10 @@ void main() {
 
       test('refuses an id or a range it cannot take', () {
         const ok = (inode: '12', from: 0, to: 4);
-        expect(() => transcriptRangeCommand('a b', ok), throwsArgumentError);
+        expect(
+          () => transcriptRangeCommand(claudeSession('a b'), ok),
+          throwsArgumentError,
+        );
         for (final range in [
           (inode: '1;x', from: 0, to: 4),
           (inode: '', from: 0, to: 4),
@@ -585,7 +594,7 @@ void main() {
           (inode: '12', from: 5, to: 4),
         ]) {
           expect(
-            () => transcriptRangeCommand(_id, range),
+            () => transcriptRangeCommand(claudeSession(_id), range),
             throwsArgumentError,
             reason: '$range',
           );
@@ -618,6 +627,204 @@ void main() {
           () => transcriptRangeBody(utf8.encode(text), range),
           throwsA(isA<TranscriptRangeFailed>()),
           reason: text,
+        );
+      }
+    });
+  });
+
+  group('a Codex session', skip: Platform.isLinux ? false : 'needs sh', () {
+    late Directory home;
+    const id = '01a22b65-fe94-7cf0-9fb3-79c1c4597309';
+    const rewindId = '01a22b65-5829-7cb0-9d96-7ab0d288c868';
+
+    setUp(() async {
+      home = await Directory.systemTemp.createTemp('shellherd-txc-');
+      addTearDown(() => home.delete(recursive: true));
+    });
+
+    /// A rollout of session [sessionId] in the date folders of [codexHome],
+    /// by default ~/.codex; with [rewind], the one a rewind writes, of that
+    /// rollout id.
+    Future<File> rollout(
+      String text, {
+      String? codexHome,
+      String day = '2026/11/30',
+      String sessionId = id,
+      String? rewind,
+    }) async {
+      final dir = await Directory(
+        '${codexHome ?? '${home.path}/.codex'}/sessions/$day',
+      ).create(recursive: true);
+      final suffix = rewind == null ? '' : '_$rewind';
+      return File(
+        '${dir.path}/rollout-2026-11-30T08-40-34-$sessionId$suffix.jsonl',
+      )..writeAsStringSync(text);
+    }
+
+    /// Sets the time [file] was last written to [ago] before now.
+    void writtenAgo(File file, Duration ago) =>
+        file.setLastModifiedSync(DateTime.now().subtract(ago));
+
+    Future<ProcessResult> runRead(
+      String command, {
+      Map<String, String> env = const {},
+    }) => Process.run(
+      '/bin/sh',
+      ['-c', command],
+      environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin', ...env},
+      includeParentEnvironment: false,
+      stdoutEncoding: null,
+    );
+
+    /// The first lines of a read of [session], then ends it.
+    Future<List<String>> read(
+      TranscriptSession session, {
+      Map<String, String> env = const {},
+      int count = 2,
+    }) async {
+      final process = await Process.start(
+        '/bin/sh',
+        ['-c', transcriptCommand(session)],
+        environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin', ...env},
+        includeParentEnvironment: false,
+      );
+      final out = StreamIterator(
+        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      final lines = <String>[];
+      while (lines.length < count && await out.moveNext()) {
+        lines.add(out.current);
+      }
+      await process.stdin.close();
+      await out.cancel();
+      return lines;
+    }
+
+    test('finds its rollout in the date folders of ~/.codex', () async {
+      await rollout(
+        '{"other":1}\n',
+        sessionId: '01a22b65-0000-7000-8000-000000000000',
+      );
+      final file = await rollout('{"a":1}\n', day: '2026/10/01');
+      final inode = await inodeOf(file);
+      expect(await read(codexSession(id)), [
+        '${transcriptHeader}8 0 $inode',
+        '{"a":1}',
+      ]);
+    });
+
+    test('in CODEX_HOME when it is set', () async {
+      final codexHome = '${home.path}/elsewhere';
+      await rollout('{"home":1}\n');
+      final file = await rollout('{"set":1}\n', codexHome: codexHome);
+      final inode = await inodeOf(file);
+      expect(await read(codexSession(id), env: {'CODEX_HOME': codexHome}), [
+        '${transcriptHeader}10 0 $inode',
+        '{"set":1}',
+      ]);
+    });
+
+    test('not that of a Claude Code session with its id', () async {
+      await rollout('{"a":1}\n');
+      final dir = await Directory('${home.path}/.claude/projects/p')
+          .create(recursive: true);
+      File('${dir.path}/$id.jsonl').writeAsStringSync('{"claude":1}\n');
+      expect((await read(claudeSession(id))).last, '{"claude":1}');
+      expect((await read(codexSession(id))).last, '{"a":1}');
+    });
+
+    test('waits for a rollout not written yet', () async {
+      await Directory('${home.path}/.codex/sessions').create(recursive: true);
+      expect(await read(codexSession(id), count: 1), [
+        '${transcriptHeader}0 0 -',
+      ]);
+    });
+
+    test('exits 66 without the sessions folder', () async {
+      final r = await runRead(transcriptCommand(codexSession(id)));
+      expect(r.exitCode, 66);
+      expect('${r.stderr}', contains('no Codex transcripts in'));
+    });
+
+    test('a range of its rollout', () async {
+      final file = await rollout('{"a":1}\n{"b":2}\n');
+      final inode = await inodeOf(file);
+      final range = (inode: inode, from: 8, to: 16);
+      final r = await runRead(transcriptRangeCommand(codexSession(id), range));
+      expect(r.exitCode, 0);
+      expect(
+        utf8.decode(transcriptRangeBody(r.stdout as List<int>, range)),
+        '{"b":2}\n',
+      );
+      final none = await runRead(
+        transcriptRangeCommand(codexSession('01a22b65-0000'), range),
+      );
+      expect(none.exitCode, 65);
+    });
+
+    test('after a rewind, reads the newest rollout of the session', () async {
+      final first = await rollout('{"old":1}\n');
+      final rewound = await rollout('{"new":1}\n', rewind: rewindId);
+      // Another session's rewind, written last.
+      await rollout(
+        '{"other":1}\n',
+        sessionId: '01a22b65-0000-7000-8000-000000000000',
+        rewind: rewindId,
+      );
+      writtenAgo(first, const Duration(hours: 1));
+      writtenAgo(rewound, const Duration(minutes: 1));
+      final inode = await inodeOf(rewound);
+      expect(await read(codexSession(id)), [
+        '${transcriptHeader}10 0 $inode',
+        '{"new":1}',
+      ]);
+    });
+
+    test('a read ends once a rewind writes a newer rollout', () async {
+      final first = await rollout('{"old":1}\n');
+      writtenAgo(first, const Duration(hours: 1));
+      final process = await Process.start(
+        '/bin/sh',
+        ['-c', transcriptCommand(codexSession(id))],
+        environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin'},
+        includeParentEnvironment: false,
+      );
+      final out = StreamIterator(
+        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      for (final line in [
+        '${transcriptHeader}10 0 ${await inodeOf(first)}',
+        '{"old":1}',
+      ]) {
+        expect(await out.moveNext(), isTrue, reason: 'no line $line');
+        expect(out.current, line);
+      }
+      await rollout('{"new":1}\n', rewind: rewindId);
+      // Stdin stays open: the read ends of itself.
+      expect(await process.exitCode.timeout(const Duration(seconds: 8)), 0);
+      expect(await out.moveNext(), isFalse);
+      expect(await _tailsOf(first.path), isEmpty);
+    });
+
+    test('a range of a rewound rollout, by its inode', () async {
+      final first = await rollout('{"old":1}\n');
+      writtenAgo(first, const Duration(hours: 1));
+      final file = await rollout('{"a":1}\n{"b":2}\n', rewind: rewindId);
+      final range = (inode: await inodeOf(file), from: 8, to: 16);
+      final r = await runRead(transcriptRangeCommand(codexSession(id), range));
+      expect(r.exitCode, 0);
+      expect(
+        utf8.decode(transcriptRangeBody(r.stdout as List<int>, range)),
+        '{"b":2}\n',
+      );
+    });
+
+    test('refuses an id it cannot pass safely', () {
+      for (final bad in ['', '../x', 'a*', '*', 'a b']) {
+        expect(
+          () => transcriptCommand(codexSession(bad)),
+          throwsArgumentError,
+          reason: bad,
         );
       }
     });

@@ -18,6 +18,12 @@ enum AgentKind {
     'codex' => codex,
     _ => null,
   };
+
+  /// The agent's name for people.
+  String get label => switch (this) {
+    claude => 'Claude Code',
+    codex => 'Codex',
+  };
 }
 
 /// A session whose transcript the chat reads: the agent's kind and the
@@ -26,9 +32,9 @@ typedef TranscriptSession = ({AgentKind kind, String id});
 
 extension AgentSessionTranscript on AgentSession {
   /// The session whose transcript the chat can read; null for any other.
-  /// So far only a Claude Code session, by its id.
-  TranscriptSession? get transcript =>
-      AgentKind.of(agent) == AgentKind.claude && kind == AgentSessionKind.id
-      ? (kind: AgentKind.claude, id: value)
-      : null;
+  /// A Claude Code or Codex session, by its id.
+  TranscriptSession? get transcript => switch ((AgentKind.of(agent), kind)) {
+    (final AgentKind agent, AgentSessionKind.id) => (kind: agent, id: value),
+    _ => null,
+  };
 }

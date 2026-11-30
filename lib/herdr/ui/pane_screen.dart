@@ -85,7 +85,7 @@ class PaneScreen extends StatefulWidget {
   /// The server's name in messages: herdr, or the Herdr app.
   final String server;
 
-  /// Opens a pane without a Claude Code session on the exact screen
+  /// Opens a pane without an agent session on the exact screen
   /// instead of the text view: where the server streams it, that view is
   /// live. The pane of a session opens on its chat.
   final bool exactFirst;
@@ -113,7 +113,7 @@ class _PaneScreenState extends State<PaneScreen> {
   final _composerFocus = FocusNode();
   var _sending = false;
 
-  /// Claude Code's slash commands on the host, for the menu.
+  /// The agent's slash commands and skills on the host, for the menu.
   final _slash = SlashCommands();
 
   /// The app is in front, and no other screen covers the pane.
@@ -234,23 +234,23 @@ class _PaneScreenState extends State<PaneScreen> {
   /// The session of the pane whose transcript the chat shows.
   TranscriptSession? get _session => _pane?.agentSession?.transcript;
 
-  /// Claude Code runs in the pane: the composer offers its slash commands.
-  bool get _claudeCode =>
-      _session?.kind == AgentKind.claude ||
-      AgentKind.of(_pane?.agent) == AgentKind.claude;
+  /// Claude Code or Codex, when it runs in the pane: the composer offers
+  /// its slash commands. Null for any other agent, or none.
+  AgentKind? get _chatAgent => _session?.kind ?? AgentKind.of(_pane?.agent);
 
   /// Reads the host's slash commands while the menu shows, when they are
   /// not current. A terminal of another machine the Herdr app connects to
   /// (`machine/t7`) has its commands there: it gets only the built-ins.
   void _wantSlashCommands() {
-    if (!_claudeCode || slashQuery(_composer.text) == null) return;
+    final agent = _chatAgent;
+    if (agent == null || menuQuery(_composer.text, agent) == null) return;
     if (widget.paneId.contains('/')) return;
-    _slash.want(widget.connection.slashCommands, _pane?.cwd);
+    _slash.want(widget.connection.slashCommands, agent, _pane?.cwd);
   }
 
   /// Puts [command] in the composer, ready for its arguments.
   void _pickSlashCommand(SlashCommand command) =>
-      _setComposer('/${command.name} ');
+      _setComposer('${command.typed} ');
 
   /// Puts [text] in the composer with the cursor after it. Not
   /// `_composer.text`, which drops the cursor: a field that has focus
@@ -277,7 +277,7 @@ class _PaneScreenState extends State<PaneScreen> {
               _transcript.view.value.items != null));
 
   /// The chat is on the screen: it runs and has a message, or loads. Until
-  /// the first message, for example before Claude Code wrote its
+  /// the first message, for example before the agent wrote its
   /// transcript, the pane shows its text; so it does while the agent is
   /// blocked, as only the pane shows the question it asks.
   bool get _chatShown {
@@ -474,7 +474,7 @@ class _PaneScreenState extends State<PaneScreen> {
                 if (pane?.status == AgentStatus.blocked)
                   _Answers(onKey: _sendKey),
                 HerdrKeys(_paneKeys, onKey: _sendKey),
-                if (_claudeCode) _slashMenu(),
+                if (_chatAgent case final agent?) _slashMenu(agent),
                 _composerRow(pane),
               ],
             ],
@@ -637,15 +637,17 @@ class _PaneScreenState extends State<PaneScreen> {
   }
 
   /// The commands that match what is typed, while it is a slash command's
-  /// name.
-  Widget _slashMenu() => ListenableBuilder(
+  /// name, or for Codex a skill's.
+  Widget _slashMenu(AgentKind agent) => ListenableBuilder(
     listenable: Listenable.merge([_composer, _slash]),
     builder: (context, _) {
-      final query = slashQuery(_composer.text);
+      final query = menuQuery(_composer.text, agent);
       if (query == null) return const SizedBox.shrink();
       final commands = slashMatches(
-        query,
-        _slash.found,
+        query.query,
+        _slash.foundFor(agent, _pane?.cwd),
+        agent: agent,
+        sign: query.sign,
         recent: recentSlashCommands(_transcript.view.value.items ?? const []),
       );
       final note = _slash.loading
@@ -667,7 +669,7 @@ class _PaneScreenState extends State<PaneScreen> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (_claudeCode)
+        if (_chatAgent != null)
           ListenableBuilder(
             listenable: _composer,
             builder: (context, _) => IconButton(

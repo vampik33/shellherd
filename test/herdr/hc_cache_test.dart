@@ -220,6 +220,45 @@ void main() {
       expect(sessionOf('t4'), isNull);
     });
 
+    test('a Codex pane gets its session from the Codex lookup', () async {
+      const codexId = '01a22ba5-ff88-7fe3-8ab3-c1e081b3acde';
+      hc.terminals = [
+        ...hc.terminals,
+        hcTerminal(
+          't3',
+          labels: {'herdr.space': 's1', 'herdr.tab': 'b1'},
+          status: {'state': 'idle', 'app': 'codex'},
+          pid: 9,
+        ),
+      ];
+      final codexLookups = <List<int>>[];
+      cache = HcCache(
+        client,
+        onSnapshot: published.add,
+        debounce: const Duration(milliseconds: 5),
+        claudeSessions: lookup,
+        codexSessions: (pids) async {
+          codexLookups.add(pids);
+          return {for (final p in pids) p: codexId};
+        },
+        sessionRefresh: const Duration(minutes: 1),
+      );
+      await cache.start();
+      await until(
+        () => sessionOf('t1') == id1 && sessionOf('t3') == codexId,
+        'both sessions',
+      );
+      expect(lookups, [
+        [7],
+      ], reason: 'only the Claude Code pane');
+      expect(codexLookups, [
+        [9],
+      ], reason: 'only the Codex pane');
+      final t3 = published.last.panes.singleWhere((p) => p.id == 't3');
+      expect(t3.agentSession?.transcript?.kind, AgentKind.codex);
+      expect(sessionOf('t2'), isNull);
+    });
+
     test('without a lookup no pane has a session', () async {
       await start();
       await Future<void>.delayed(_settle);

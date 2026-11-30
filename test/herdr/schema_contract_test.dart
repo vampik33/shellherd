@@ -134,6 +134,15 @@ Future<void> main() async {
       );
     });
 
+    test('agent.start with args', () async {
+      expectValid(
+        await sent(
+          (c) => c.agentStart('w1:p2', name: 'codex-w1-p2', kind: 'codex', args: ['--no-daemon']),
+          {'type': 'agent_started'},
+        ),
+      );
+    });
+
     test('pane.close', () async {
       expectValid(await sent((c) => c.paneClose('w1:p1'), {'type': 'ok'}));
     });

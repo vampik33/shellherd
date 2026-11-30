@@ -14,18 +14,19 @@ shellherd is an independent project and is not affiliated with herdr.
 - A terminal over SSH or mosh, with a bar of extra keys.
 - The agents of herdr or of the Herdr desktop app (herdr-core) and their
   panes; a herdr pane's screen updates live as it changes.
-- A Claude Code agent in herdr or the Herdr app shows as a chat: its
-  prompts, replies and tool calls, read from its transcript. Other panes
-  show their text; scroll to its top to load older lines (herdr gives at
+- A Claude Code or Codex agent in herdr or the Herdr app shows as a
+  chat: its prompts, replies and tool calls, read from its transcript. Other panes show their text; scroll to its top to load older lines (herdr gives at
   most 1000, the Herdr app up to 10,000). Thinking and tool calls are
   hidden until you show them with the switch in the chat's top bar; the
   app remembers your choice. A long conversation opens at its end; scroll
   up to load older messages.
 - Slash commands from the chat: type `/` (or tap the `/` button) to pick
   one of Claude Code's own commands, your commands and skills, or those of
-  your enabled plugins, read from the computer.
+  your enabled plugins, read from the computer. In Codex's chat the menu
+  has Codex's own commands that run from the chat and your skills, which
+  go in as `$name`; type `$` for the skills alone.
 - Spaces and agents from the phone: make or close a space, start Claude Code
-  in a new tab of a space, and close an agent. In the Herdr app, making or
+  or Codex in a new tab of a space, and close an agent. In the Herdr app, making or
   closing a space and starting an agent need its window open on the
   computer, and the host on the default herdr-core session.
 - A background service that notifies you when an agent is blocked or done.
@@ -35,9 +36,15 @@ shellherd is an independent project and is not affiliated with herdr.
 - A phone with Android 7.0 or newer.
 - On each computer: an SSH server, and herdr or the Herdr desktop app.
   The live pane screen needs herdr 0.9.5 or newer; older versions fall back
-  to re-reading the pane. In herdr the chat needs herdr's Claude
-  integration (`herdr integration install claude`); the Herdr app needs
-  nothing more.
+  to re-reading the pane. In herdr the chat needs herdr's integration
+  for the agent (`herdr integration install claude`, or `codex`). In the
+  Herdr app, Claude Code needs nothing more.
+- For Codex's chat, Codex must run without its background server, which
+  holds the sessions of all its terminals. The app starts it as
+  `codex --no-daemon`, which needs Codex 0.156.0 or newer; one you start
+  yourself needs that flag too, or
+  `daemon_auto_start = false` under `[features]` in Codex's
+  `config.toml` (it takes effect once no Codex server runs).
 - Optional: `mosh-server` for mosh terminals, Tailscale for Tailscale SSH.
 
 ## Install

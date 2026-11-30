@@ -30,7 +30,7 @@ void main() {
   test('a path, another agent or an unknown kind gives no session', () {
     for (final session in [
       {'source': 's', 'agent': 'claude', 'kind': 'path', 'value': '/x.jsonl'},
-      {'source': 's', 'agent': 'codex', 'kind': 'id', 'value': 'abc'},
+      {'source': 's', 'agent': 'pi', 'kind': 'id', 'value': 'abc'},
       {'source': 's', 'agent': 'claude', 'kind': 'socket', 'value': 'abc'},
     ]) {
       final pane = _pane(session);

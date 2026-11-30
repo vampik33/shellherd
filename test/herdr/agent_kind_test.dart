@@ -33,7 +33,7 @@ void main() {
     expect(a == (kind: AgentKind.claude, id: 's2'), isFalse);
   });
 
-  test('so far only a Claude Code session id has a transcript', () {
+  test('a Claude Code or Codex session id has a transcript', () {
     AgentSession session(String agent, String kind) => AgentSession.fromJson({
       'source': 's',
       'agent': agent,
@@ -45,7 +45,11 @@ void main() {
       id: 'abc',
     ));
     expect(session('claude', 'path').transcript, isNull);
-    expect(session('codex', 'id').transcript, isNull);
+    expect(session('codex', 'id').transcript, (
+      kind: AgentKind.codex,
+      id: 'abc',
+    ));
+    expect(session('codex', 'path').transcript, isNull);
     expect(session('pi', 'id').transcript, isNull);
   });
 }

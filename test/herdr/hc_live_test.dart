@@ -20,6 +20,7 @@ import 'package:shellherd/herdr/pane_history.dart';
 import 'package:shellherd/herdr/pane_poller.dart';
 import 'package:shellherd/herdr/server_api.dart';
 import 'package:shellherd/herdr/transcript/claude_sessions.dart';
+import 'package:shellherd/herdr/transcript/codex_sessions.dart';
 
 import '../support/hc_test_session.dart';
 import '../support/poll.dart';
@@ -135,7 +136,7 @@ Future<void> main() async {
       int? pid;
       await eventually(() async {
         final t = await terminal(agent);
-        pid = claudePid(t);
+        pid = agentPid(t)?.pid;
         return pid != null;
       }, 'the Claude Code report');
       // The agent's own shell, not hc's holder.
@@ -172,6 +173,64 @@ Future<void> main() async {
       await until(() => shown() == id1, 'the session');
       session(id2);
       await until(() => shown() == id2, 'the session after /clear');
+    });
+
+    test('the cache finds the Codex session of an agent by the files the '
+        'process in front of its terminal holds', () async {
+      if (!Directory('/proc/self/fd').existsSync()) {
+        markTestSkipped('no /proc');
+        return;
+      }
+      const id = '01a22ba5-ff88-7fe3-8ab3-c1e081b3acde';
+      final home = Directory.systemTemp.createTempSync('codex-home');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final lock = File('${home.path}/thread-writer-locks/$id.lock')
+        ..createSync(recursive: true);
+      final rollout = File(
+        '${home.path}/sessions/2026/11/30/rollout-2026-11-30T09-50-28-$id.jsonl',
+      )
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          '{"type":"session_meta","payload":{"session_id":"$id","id":"$id",'
+          '"source":"cli","thread_source":"user"}}\n',
+        );
+      // Codex run with --no-daemon holds both.
+      final agent = await client.run([
+        'sh',
+        '-c',
+        'exec 7<"\$1" 8<"\$2"; ${HcTestSession.agentScript}',
+        'sh',
+        lock.path,
+        rollout.path,
+      ]);
+      await client.writeLayout([agent]);
+      await HcPaneApi(client).submit(
+        agent,
+        HcTestSession.report('idle', app: 'codex'),
+        toAgent: false,
+      );
+
+      Future<Map<int, String>> lookup(List<int> pids) async {
+        final r = await Process.run('sh', ['-c', codexSessionsCommand(pids)]);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        return parseCodexSessions(r.stdout as String, pids);
+      }
+
+      final snapshots = <HerdrSnapshot>[];
+      final cache = HcCache(
+        client,
+        onSnapshot: snapshots.add,
+        codexSessions: lookup,
+        sessionRefresh: const Duration(milliseconds: 100),
+      );
+      addTearDown(cache.close);
+      await cache.start();
+      await until(
+        () =>
+            snapshots.lastOrNull?.panes.singleOrNull?.agentSession?.transcript ==
+            (kind: AgentKind.codex, id: id),
+        'the Codex session',
+      );
     });
 
     test(

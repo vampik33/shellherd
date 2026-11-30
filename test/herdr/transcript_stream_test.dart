@@ -12,7 +12,7 @@ import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/earlier_load.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
-import 'package:shellherd/herdr/transcript/claude_transcript.dart';
+import 'package:shellherd/herdr/transcript/transcript.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 
 import '../support/fake_transcripts.dart';
@@ -743,7 +743,7 @@ void main() {
         // read that does is the last that did not go on.
         List<ChatItem>? want() {
           if (fresh > file.length) return null;
-          final want = ClaudeTranscript();
+          final want = Transcript(AgentKind.claude);
           final lines = utf8
               .decode(file.sublist(fresh), allowMalformed: true)
               .split('\n');

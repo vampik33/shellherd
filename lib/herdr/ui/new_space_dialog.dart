@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
-/// What the user asked for in [newSpaceDialog].
-typedef NewSpace = ({String name, String? folder, bool withClaude});
+import '../agent_kind.dart';
 
-/// Asks for a new space: its name and folder, both optional, and whether
-/// Claude Code starts in it. Null when the user cancels.
+/// What the user asked for in [newSpaceDialog].
+typedef NewSpace = ({String name, String? folder, AgentKind? agent});
+
+/// Asks for a new space: its name and folder, both optional, and the agent
+/// that starts in it, if any. Null when the user cancels.
 Future<NewSpace?> newSpaceDialog(BuildContext context) => showDialog<NewSpace>(
   context: context,
   builder: (context) => const _NewSpaceDialog(),
@@ -20,7 +22,7 @@ class _NewSpaceDialog extends StatefulWidget {
 class _NewSpaceDialogState extends State<_NewSpaceDialog> {
   final _name = TextEditingController();
   final _folder = TextEditingController();
-  var _withClaude = true;
+  AgentKind? _agent = AgentKind.claude;
 
   @override
   void dispose() {
@@ -34,7 +36,7 @@ class _NewSpaceDialogState extends State<_NewSpaceDialog> {
     Navigator.pop<NewSpace>(context, (
       name: _name.text.trim(),
       folder: folder.isEmpty ? null : folder,
-      withClaude: _withClaude,
+      agent: _agent,
     ));
   }
 
@@ -63,11 +65,15 @@ class _NewSpaceDialogState extends State<_NewSpaceDialog> {
           onSubmitted: (_) => _create(),
         ),
         const SizedBox(height: 8),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Start Claude Code in it'),
-          value: _withClaude,
-          onChanged: (v) => setState(() => _withClaude = v ?? false),
+        DropdownButtonFormField<AgentKind?>(
+          initialValue: _agent,
+          decoration: const InputDecoration(labelText: 'Agent'),
+          items: [
+            const DropdownMenuItem(child: Text('None')),
+            for (final kind in AgentKind.values)
+              DropdownMenuItem(value: kind, child: Text(kind.label)),
+          ],
+          onChanged: (v) => setState(() => _agent = v),
         ),
       ],
     ),

@@ -15,8 +15,12 @@ paths:
   lib/herdr/pane_history.dart); herdr 0.9.5's `pane.read` gives at most
   1000 lines, whatever `lines` asks, and counts the blank lines at the
   end of the screen in `lines` but leaves them out of the text.
-- The chat reads Claude Code's transcript over an SSH exec
-  (`transcriptCommand` in lib/herdr/transcript/transcript_command.dart).
+- The chat reads Claude Code's transcript, or Codex's rollout
+  (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`, or after a
+  rewind the newest `rollout-*-<id>_*.jsonl`), over an SSH
+  exec (`transcriptCommand` in lib/herdr/transcript/transcript_command.dart);
+  lib/herdr/transcript/transcript.dart is the shared reader, with a line
+  parser per agent. herdr's Codex hook reports only the session id.
   herdr keeps only the session id its Claude hook reports, not the path;
   it replaces the id only for a SessionStart of `clear` or `resume`, and
   sends no event for it, so a new session shows at the next snapshot
@@ -27,22 +31,45 @@ paths:
   reads only to find the start of a longer line), until about 18 MiB more
   have come.
 - herdr-core knows no session: `HcCache` looks it up by the terminal's
-  foreground pid in Claude Code's `~/.claude/sessions/<pid>.json`
-  (lib/herdr/transcript/claude_sessions.dart), again every 15 s for
-  `/clear`. That file is internal to Claude Code; without it the pane
+  foreground pid, again every 15 s for `/clear`, `/new` and `/resume`
+  (lib/herdr/transcript/agent_sessions.dart): for Claude Code in its
+  `~/.claude/sessions/<pid>.json` (claude_sessions.dart); for Codex by
+  the thread locks and rollouts held open by the first process, of that
+  pid and those under it in breadth-first order, that holds a lock (an
+  npm install runs Codex under node), from `/proc/<pid>/fd` or `lsof`
+  (codex_sessions.dart). Codex keeps earlier threads open after `/new`
+  and `/resume` and opens one per subagent, so the most recently active
+  thread that is no subagent counts. By default Codex runs its threads in a shared background
+  server, which no pid ties to a terminal: only `codex --no-daemon` (or
+  `daemon_auto_start` off) holds them itself. Without a session the pane
   shows its text.
 - The composer's slash commands come from one SSH exec
   (`slashCommandsCommand` in lib/herdr/transcript/slash_commands.dart)
   that prints the frontmatter of Claude Code's command and skill files and
   the plugin and settings JSON; Dart decides which plugins count. Claude
   Code's own commands are a fixed list there, without the ones that open
-  a picker in the terminal.
+  a picker in the terminal. For Codex, `codexSkillsCommand` prints the
+  frontmatter of the `SKILL.md` files Codex lists: in CODEX_HOME's
+  `skills` (its own in `.system`), `~/.agents/skills`, and the
+  project's `.agents/skills` and `.codex/skills` from the pane's folder
+  up to the git root; a skill goes in as `$name`. The scan does not know
+  which skills Codex has turned off (`[skills.bundled] enabled = false`,
+  `[[skills.config]] enabled = false`): they still show, and a picked one
+  goes in as plain text. Codex 0.171 has no
+  custom prompts (`/prompts:` is gone); `/new` in a git repository and
+  a bare `/review` open a picker, and a command Codex does not know stays
+  in its composer, in front of the next message.
 - Spaces and agents change through `SessionControl`
   (lib/herdr/server_api.dart). The Herdr app's spaces and tabs are in
   herdr-core's `herdr-app` document, which only its window writes: change
   them with `herdr-app do` over an SSH exec (lib/herdr/herdr_app.dart),
   never with `doc.set`. herdr's `agent.start` fails with
   `agent_not_ready` for an agent blocked at its start (a folder-trust
-  question), but the agent runs.
+  question), but the agent runs. herdr starts an agent by its kind
+  (`claude`, `codex`) with args after its program; the Herdr app runs an
+  argv. Both come from `agentArgs`: Codex starts as `codex --no-daemon`,
+  since under its shared server herdr's Codex hook gives the session to
+  the server's pane, not the new one (herdr #4649), and in the Herdr app
+  no pid leads to it.
 - Don't add a "start herdr" action: a server started over SSH lacks the
   desktop environment.

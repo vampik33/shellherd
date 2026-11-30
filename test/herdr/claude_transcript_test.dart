@@ -4,13 +4,15 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/claude_transcript.dart';
+import 'package:shellherd/herdr/transcript/transcript.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 
 import '../support/fake_transcripts.dart';
 
 List<ChatItem> parse(Iterable<String> lines) {
-  final t = ClaudeTranscript();
+  final t = Transcript(AgentKind.claude);
   lines.forEach(t.add);
   return t.items;
 }
@@ -470,7 +472,7 @@ void main() {
           for (var i = r.nextInt(4); i > 0; i--) r.nextInt(lines.length + 1),
         }.toList()..sort();
         final bounds = [0, ...cuts, lines.length];
-        final t = ClaudeTranscript();
+        final t = Transcript(AgentKind.claude);
         lines.skip(bounds[bounds.length - 2]).forEach(t.add);
         for (var i = bounds.length - 2; i > 0; i--) {
           final before = t.items.length;
@@ -501,7 +503,7 @@ void main() {
           for (var i = r.nextInt(4); i > 0; i--) r.nextInt(lines.length + 1),
         }.toList()..sort();
         final bounds = [0, ...cuts, lines.length];
-        final t = ClaudeTranscript();
+        final t = Transcript(AgentKind.claude);
         Map<Object, ChatItem> byKey() => {
           for (final (i, key) in t.keys.indexed) key: t.items[i],
         };
@@ -525,14 +527,14 @@ void main() {
     });
 
     test('items of records without a uuid have keys of their transcript', () {
-      final a = ClaudeTranscript()..add(claudeUser('one'));
-      final b = ClaudeTranscript()..add(claudeUser('one'));
+      final a = Transcript(AgentKind.claude)..add(claudeUser('one'));
+      final b = Transcript(AgentKind.claude)..add(claudeUser('one'));
       expect(a.items, b.items);
       expect(a.keys.single, isNot(b.keys.single));
     });
 
     test('a result whose call comes in front gets its call', () {
-      final t = ClaudeTranscript()
+      final t = Transcript(AgentKind.claude)
         ..add(claudeUser([claudeToolResult('t1', 'done')], uuid: 'u2'));
       expect(t.items, isEmpty);
       final front = t.prepend([
@@ -553,26 +555,26 @@ void main() {
     });
 
     test('a record seen in front drops its later copy', () {
-      final t = ClaudeTranscript()..add(claudeUser('again', uuid: 'u1'));
+      final t = Transcript(AgentKind.claude)..add(claudeUser('again', uuid: 'u1'));
       final front = t.prepend([claudeUser('first', uuid: 'u1')]);
       expect(front, 1);
       expect(t.items, [const ChatPrompt('first')]);
     });
 
     test('without kept records, nothing goes in front', () {
-      final t = ClaudeTranscript()..add(claudeUser('hi', uuid: 'u1'));
+      final t = Transcript(AgentKind.claude)..add(claudeUser('hi', uuid: 'u1'));
       t.dropRecords();
       t.add(claudeUser('more', uuid: 'u2'));
       expect(() => t.prepend([claudeUser('early')]), throwsStateError);
       expect(t.items, [const ChatPrompt('hi'), const ChatPrompt('more')]);
-      final none = ClaudeTranscript(keepRecords: false)
+      final none = Transcript(AgentKind.claude, keepRecords: false)
         ..add(claudeUser('hi', uuid: 'u1'));
       expect(() => none.prepend([claudeUser('early')]), throwsStateError);
       expect(none.items, [const ChatPrompt('hi')]);
     });
 
     test('lines that are no record change nothing', () {
-      final t = ClaudeTranscript()..add(claudeUser('hi', uuid: 'u1'));
+      final t = Transcript(AgentKind.claude)..add(claudeUser('hi', uuid: 'u1'));
       expect(
         t.prepend([
           '',

@@ -7,16 +7,19 @@ import 'package:flutter/foundation.dart';
 import 'package:yaml/yaml.dart';
 
 import '../../ssh/ssh_exec.dart';
+import '../agent_kind.dart';
 import 'chat_items.dart';
 import 'transcript_command.dart';
 
-/// A slash command that Claude Code takes, for the composer's menu.
+/// A slash command that Claude Code or Codex takes, or a Codex skill, for
+/// the composer's menu.
 @immutable
 class SlashCommand {
   const SlashCommand(
     this.name, {
     this.description = '',
     this.argumentHint = '',
+    this.sign = '/',
   });
 
   /// Without the slash, such as `compact` or `codex:review`.
@@ -28,18 +31,25 @@ class SlashCommand {
   /// What the command takes after its name, such as `[instructions]`.
   final String argumentHint;
 
+  /// What it is typed after: `/`, or `$` for a Codex skill.
+  final String sign;
+
+  /// As it is typed, such as `/compact` or `$imagegen`.
+  String get typed => '$sign$name';
+
   @override
   bool operator ==(Object other) =>
       other is SlashCommand &&
       other.name == name &&
       other.description == description &&
-      other.argumentHint == argumentHint;
+      other.argumentHint == argumentHint &&
+      other.sign == sign;
 
   @override
-  int get hashCode => Object.hash(name, description, argumentHint);
+  int get hashCode => Object.hash(name, description, argumentHint, sign);
 
   @override
-  String toString() => 'SlashCommand(/$name, $argumentHint, $description)';
+  String toString() => 'SlashCommand($typed, $argumentHint, $description)';
 }
 
 /// Claude Code's own commands that run from the chat: each sends a prompt
@@ -65,9 +75,41 @@ const builtInSlashCommands = [
   ),
 ];
 
-/// Finds the custom commands, skills and plugin commands that Claude Code
-/// offers in the directory cwd on the remote host, in the menu's order.
-typedef SlashCommandLookup = Future<List<SlashCommand>> Function(String? cwd);
+/// Codex's own commands that run from the chat, as text pasted into its
+/// composer. Left out: those that open a picker or a panel, `/review`
+/// without instructions among them and `/new` in a git repository (where
+/// to run; `/clear` asks nothing), and those that change a mode the chat
+/// cannot show, such as `/goal`, `/plan` and `/side`.
+const codexBuiltInSlashCommands = [
+  SlashCommand('clear', description: 'Clear the terminal and start a new chat'),
+  SlashCommand(
+    'compact',
+    description: 'Summarize the conversation to free up context',
+  ),
+  SlashCommand(
+    'init',
+    description: 'Create an AGENTS.md file with instructions for Codex',
+  ),
+  SlashCommand(
+    'review',
+    description: 'Review the current changes as you instruct',
+    argumentHint: '<instructions>',
+  ),
+];
+
+/// The built-in commands of [agent] for the menu.
+List<SlashCommand> builtInSlashCommandsOf(AgentKind agent) => switch (agent) {
+  AgentKind.claude => builtInSlashCommands,
+  AgentKind.codex => codexBuiltInSlashCommands,
+};
+
+/// Finds what [agent] offers in the directory cwd on the remote host, in
+/// the menu's order: Claude Code's custom commands, skills and plugin
+/// commands, or Codex's skills.
+typedef SlashCommandLookup = Future<List<SlashCommand>> Function(
+  AgentKind agent,
+  String? cwd,
+);
 
 /// Marks each record of [slashCommandsCommand]'s output: the kind and the
 /// path follow. Lines before the first come from the shell's startup
@@ -114,13 +156,7 @@ String slashCommandsCommand(String? cwd) {
     "  head -c 262144 -- \"\$2\" | sed 's/^/$_contentMark/'",
     '  echo',
     '}',
-    'emit_md() {',
-    '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
-    '  echo "$slashMarker\$1 \$2"',
-    "  head -c 16384 -- \"\$2\" | awk 'NR == 1 && !/^---[[:space:]]*\$/ { exit }",
-    '    NR > 1 && /^---[[:space:]]*\$/ { exit }',
-    "    NR > 1 && NR <= 80 { print \"$_contentMark\" \$0 }'",
-    '}',
+    ..._emitMd,
     // Prints the command files of directory $1 of a plugin, $2 levels
     // below its commands/, as Claude Code reads them: a directory with a
     // SKILL.md, in any case, gives only that, and nothing below it.
@@ -188,9 +224,88 @@ String slashCommandsCommand(String? cwd) {
     'fi',
     'exit 0',
   ].join('\n');
+  return _shWithCwd(inner, cwd);
+}
+
+/// Prints a record of kind $1 for the file $2 with its frontmatter, at most
+/// 80 lines of its first 16 KiB; nothing for a file it cannot read.
+const _emitMd = [
+  'emit_md() {',
+  '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
+  '  echo "$slashMarker\$1 \$2"',
+  "  head -c 16384 -- \"\$2\" | awk 'NR == 1 && !/^---[[:space:]]*\$/ { exit }",
+  '    NR > 1 && /^---[[:space:]]*\$/ { exit }',
+  "    NR > 1 && NR <= 80 { print \"$_contentMark\" \$0 }'",
+  '}',
+];
+
+/// Prints, as records of [slashMarker] of kind `codex-skill`, the
+/// frontmatter of each `SKILL.md` that Codex finds, nearest first: in
+/// `.agents/skills` and `.codex/skills` of [cwd] and of each directory
+/// above it up to the root of its git repository (outside one, of [cwd]
+/// only), then in `skills` of CODEX_HOME (`~/.codex`), its own skills
+/// in `.system` among them, and in `~/.agents/skills`. As Codex does,
+/// it looks in subdirectories too and follows links; at most 200 files
+/// per directory. [cwd] as for [slashCommandsCommand].
+String codexSkillsCommand(String? cwd) {
+  final inner = [
+    'd="$codexHome"',
+    'cwd=\$1',
+    ..._emitMd,
+    'emit_skills() {',
+    '  [ -d "\$1" ] || return 0',
+    "  find -L \"\$1\" -maxdepth 6 -type f -name SKILL.md 2>/dev/null |",
+    '    head -n 200 | while IFS= read -r f; do emit_md codex-skill "\$f"; done',
+    '}',
+    'if [ -n "\$cwd" ] && [ -d "\$cwd" ]; then',
+    '  r=\$cwd',
+    '  while [ ! -e "\$r/.git" ] && [ "\$r" != / ]; do r=\$(dirname -- "\$r"); done',
+    '  [ -e "\$r/.git" ] || r=\$cwd',
+    '  p=\$cwd',
+    '  while :; do',
+    '    emit_skills "\$p/.agents/skills"',
+    '    emit_skills "\$p/.codex/skills"',
+    '    if [ "\$p" = "\$r" ] || [ "\$p" = / ]; then break; fi',
+    '    p=\$(dirname -- "\$p")',
+    '  done',
+    'fi',
+    'emit_skills "\$d/skills"',
+    'emit_skills "\$HOME/.agents/skills"',
+    'exit 0',
+  ].join('\n');
+  return _shWithCwd(inner, cwd);
+}
+
+/// The skills in [output] of [codexSkillsCommand], by name, typed after
+/// `$`. As in Codex, a skill needs a description, and one without a name
+/// is named by its directory; the first of each name counts. A name that
+/// could not be typed, with a space say, is left out.
+List<SlashCommand> parseCodexSkills(String output) {
+  final first = <String, SlashCommand>{};
+  for (final r in _records(output)) {
+    if (r.kind != 'codex-skill') continue;
+    final parts = r.path.split('/');
+    if (parts.length < 2 || parts.last != 'SKILL.md') continue;
+    final front = parseFrontmatter(r.content);
+    final description = _oneLine(front['description'] ?? '', 300);
+    if (description.isEmpty) continue;
+    final named = front['name']?.trim() ?? '';
+    final name = named.isEmpty ? parts[parts.length - 2] : named;
+    if (!slashCommandName.hasMatch(name)) continue;
+    first.putIfAbsent(
+      name,
+      () => SlashCommand(name, description: description, sign: r'$'),
+    );
+  }
+  return first.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+}
+
+/// [script] run by `sh`, because the login shell can be fish, with [cwd]
+/// as its one argument when [usableSlashCwd] takes it.
+String _shWithCwd(String script, String? cwd) {
   final dir = usableSlashCwd(cwd);
   final arg = dir == null ? '' : ' ${shQuote(dir)}';
-  return 'sh -c ${shQuote(inner)} sh$arg';
+  return 'sh -c ${shQuote(script)} sh$arg';
 }
 
 /// [cwd] when [slashCommandsCommand] can take it, else null.
@@ -506,69 +621,93 @@ String _unquote(String s) {
   return s;
 }
 
-/// A [SlashCommandLookup] that runs [slashCommandsCommand] on the remote
-/// host, on its own bounded exec channel. Reads at most [maxSlashOutput]
-/// bytes; a file cut inside a character does not fail the read. Parses on
-/// another isolate: a host can have thousands of command files.
+/// A [SlashCommandLookup] that runs [slashCommandsCommand], or for Codex
+/// [codexSkillsCommand], on the remote host, on its own bounded exec
+/// channel. Reads at most [maxSlashOutput] bytes; a file cut inside a
+/// character does not fail the read. Parses on another isolate: a host can
+/// have thousands of command files.
 SlashCommandLookup sshSlashCommandLookup(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 15),
-}) => (cwd) async {
+}) => (agent, cwd) async {
   final (out, _) = await sshExec(
     ssh,
-    slashCommandsCommand(cwd),
+    switch (agent) {
+      AgentKind.claude => slashCommandsCommand(cwd),
+      AgentKind.codex => codexSkillsCommand(cwd),
+    },
     timeout,
     maxBytes: maxSlashOutput,
     allowMalformed: true,
   );
-  return Isolate.run(_parse(out, usableSlashCwd(cwd)));
+  return Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
 };
 
-/// [parseSlashCommands] of [out], by a closure that holds only its input:
+/// The parse of [out] for [agent], by a closure that holds only its input:
 /// one made in the lookup would hold the SSH client, which no isolate
 /// message can carry.
-List<SlashCommand> Function() _parse(String out, String? cwd) =>
-    () => parseSlashCommands(out, cwd: cwd);
+List<SlashCommand> Function() _parse(
+  AgentKind agent,
+  String out,
+  String? cwd,
+) => switch (agent) {
+  AgentKind.claude => () => parseSlashCommands(out, cwd: cwd),
+  AgentKind.codex => () => parseCodexSkills(out),
+};
 
-/// The query of the menu: what follows the slash of [text] while [text] is
-/// a slash and a name being typed, else null.
-String? slashQuery(String text) {
-  if (!text.startsWith('/')) return null;
+/// The query of the menu while [text] is a sign and a name being typed:
+/// a slash, or for Codex the `$` of a skill. Null for anything else.
+({String sign, String query})? menuQuery(String text, AgentKind agent) {
+  if (text.isEmpty) return null;
+  final sign = text[0];
+  if (sign != '/' && (sign != r'$' || agent != AgentKind.codex)) return null;
   final query = text.substring(1);
   if (query.contains(_spaceOrSlash)) return null;
-  return query;
+  return (sign: sign, query: query);
 }
 
-/// The commands run lately in [items], the latest first: the names of
-/// prompts that start with a slash.
+/// The commands run lately in [items], the latest first, as typed
+/// (`/compact`, `$imagegen`): the first words of prompts that start
+/// with a slash or a `$`. Codex keeps no slash command in its rollout,
+/// only the prompts that name a skill.
 List<String> recentSlashCommands(List<ChatItem> items, {int max = 5}) {
   final recent = <String>[];
   for (final item in items.reversed) {
-    if (item is! ChatPrompt || !item.text.startsWith('/')) continue;
-    final name = item.text.substring(1).split(_spaces).first;
-    if (!slashCommandName.hasMatch(name) || recent.contains(name)) continue;
-    recent.add(name);
+    if (item is! ChatPrompt) continue;
+    final word = item.text.split(_spaces).first;
+    if (word.isEmpty || (word[0] != '/' && word[0] != r'$')) continue;
+    if (!slashCommandName.hasMatch(word.substring(1))) continue;
+    if (recent.contains(word)) continue;
+    recent.add(word);
     if (recent.length == max) break;
   }
   return recent;
 }
 
-/// The commands of [found] and the built-ins that match [query], in the
-/// menu's order. Names that start with it come first, then names with a
-/// part after a colon that starts with it, then names that contain it;
-/// within each, the [recent] ones (latest first), then the rest in the
-/// order of [found] and the built-ins. A recent command shows only while
-/// it is known: one that went, or a picker that is left out, does not.
+/// The commands of [found] and [agent]'s built-ins that match [query]
+/// after [sign], in the menu's order: after `$` only skills. Names that
+/// start with it come first, then names with a part after a colon that
+/// starts with it, then names that contain it; within each, the [recent]
+/// ones (latest first), then the rest in the order of [found] and the
+/// built-ins, for Codex the built-ins first: they are few, its skills can
+/// be many. A recent command shows only while it is known: one that went,
+/// or a picker that is left out, does not.
 List<SlashCommand> slashMatches(
   String query,
   List<SlashCommand> found, {
+  required AgentKind agent,
+  String sign = '/',
   List<String> recent = const [],
 }) {
   final q = query.toLowerCase();
+  final builtIns = builtInSlashCommandsOf(agent);
+  final ordered = agent == AgentKind.codex
+      ? [...builtIns, ...found]
+      : [...found, ...builtIns];
   final seen = <String>{};
   final all = [
-    for (final c in [...found, ...builtInSlashCommands])
-      if (seen.add(c.name)) c,
+    for (final c in ordered)
+      if ((sign == '/' || c.sign == sign) && seen.add(c.typed)) c,
   ];
   int? bucket(SlashCommand c) {
     final name = c.name.toLowerCase();
@@ -579,7 +718,7 @@ List<SlashCommand> slashMatches(
   }
 
   int rank(SlashCommand c) {
-    final i = recent.indexOf(c.name);
+    final i = recent.indexOf(c.typed);
     return i < 0 ? recent.length : i;
   }
 
@@ -597,10 +736,14 @@ List<SlashCommand> slashMatches(
   return [for (final m in matches) m.$4];
 }
 
+/// What [SlashCommands] reads for: an agent in a directory.
+typedef _Want = ({AgentKind agent, String? cwd});
+
 /// The commands that a lookup found, for one screen. Reads again when the
-/// menu wants them for another directory, or after [maxAge]; one read at a
-/// time. A read for another directory starts with none found. A failed read keeps what was found for the same directory, and is
-/// tried again after [maxAge].
+/// menu wants them for another agent or directory, or after [maxAge]; one
+/// read at a time. One wanted for another agent or directory while a read
+/// runs is read after it. A failed read keeps what was found before for the
+/// same agent and directory, and is tried again after [maxAge].
 class SlashCommands extends ChangeNotifier {
   SlashCommands({
     this.maxAge = const Duration(minutes: 1),
@@ -611,14 +754,19 @@ class SlashCommands extends ChangeNotifier {
   final DateTime Function() _now;
 
   var _found = const <SlashCommand>[];
+  _Want? _foundKey;
   var _loading = false;
   var _failed = false;
   var _disposed = false;
   DateTime? _at;
-  String? _cwd;
+  _Want? _key;
+  (SlashCommandLookup, _Want)? _next;
 
-  /// What the last read found; empty before it.
-  List<SlashCommand> get found => _found;
+  /// What the last read that did not fail found, when it was for [agent]
+  /// in [cwd]; empty otherwise. Another agent's commands, or another
+  /// directory's project ones, are not these.
+  List<SlashCommand> foundFor(AgentKind agent, String? cwd) =>
+      _foundKey == (agent: agent, cwd: cwd) ? _found : const [];
 
   /// A read runs.
   bool get loading => _loading;
@@ -626,25 +774,30 @@ class SlashCommands extends ChangeNotifier {
   /// The last read failed.
   bool get failed => _failed;
 
-  /// Starts a read with [lookup] unless one runs, or the last one for
-  /// [cwd] is younger than [maxAge]. Without [lookup], as with no link,
-  /// it does nothing.
-  void want(SlashCommandLookup? lookup, String? cwd) {
-    if (lookup == null || _loading || _disposed) return;
+  /// Starts a read with [lookup] of [agent]'s commands unless the last one
+  /// for [agent] and [cwd] is younger than [maxAge]. While a read runs, it
+  /// keeps only the last [agent] and [cwd] wanted, to read after. Without
+  /// [lookup], as with no link, it does nothing.
+  void want(SlashCommandLookup? lookup, AgentKind agent, String? cwd) {
+    if (lookup == null || _disposed) return;
+    final key = (agent: agent, cwd: cwd);
+    if (_loading) {
+      _next = (lookup, key);
+      return;
+    }
     final at = _at;
-    if (at != null && _cwd == cwd && _now().difference(at) < maxAge) return;
+    if (at != null && _key == key && _now().difference(at) < maxAge) return;
     _loading = true;
-    // Another directory's project commands are not this one's.
-    if (_cwd != cwd) _found = const [];
     notifyListeners();
-    unawaited(_load(lookup, cwd));
+    unawaited(_load(lookup, key));
   }
 
-  Future<void> _load(SlashCommandLookup lookup, String? cwd) async {
+  Future<void> _load(SlashCommandLookup lookup, _Want key) async {
     try {
-      final found = await lookup(cwd);
+      final found = await lookup(key.agent, key.cwd);
       if (_disposed) return;
       _found = List.unmodifiable(found);
+      _foundKey = key;
       _failed = false;
     } catch (e) {
       if (_disposed) return;
@@ -652,8 +805,13 @@ class SlashCommands extends ChangeNotifier {
       _failed = true;
     }
     _at = _now();
-    _cwd = cwd;
+    _key = key;
     _loading = false;
+    final next = _next;
+    _next = null;
+    if (next case (final lookup, final want)?) {
+      this.want(lookup, want.agent, want.cwd);
+    }
     notifyListeners();
   }
 
