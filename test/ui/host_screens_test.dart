@@ -746,6 +746,93 @@ void main() {
     });
   });
 
+  group('a prompt over the form while an action ends', () {
+    // A connection that is still on its way can show its host key prompt on
+    // the root navigator, over the form and its dialogs.
+    void cover() => unawaited(
+      showDialog<void>(
+        context: services.navigatorKey.currentContext!,
+        builder: (_) => const AlertDialog(title: Text('A prompt')),
+      ),
+    );
+
+    Future<void> uncover(WidgetTester tester) async {
+      services.navigatorKey.currentState!.pop();
+      await untilGone(tester, find.text('A prompt'));
+    }
+
+    testWidgets('an import that ends under it gives the key to the form', (
+      tester,
+    ) async {
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      final line = await services.keys.publicLine(id);
+      await services.keys.delete(id);
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await tapText(tester, 'Import key');
+      await untilFound(tester, find.text('Private key (PEM text)'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Private key (PEM text)'),
+        pem,
+      );
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Import');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      cover();
+      await untilFound(tester, find.text('A prompt'));
+      secrets.writeGate = null;
+      gate.complete();
+      await until(tester, () => secrets.waitingWrites == 0, 'the key write');
+      await uncover(tester);
+      await untilFound(tester, find.text(line));
+      expect(find.text('Private key (PEM text)'), findsNothing);
+      expect(await services.keys.ids(), hasLength(1));
+    });
+
+    testWidgets('a save that ends under it closes the form', (tester) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.enterText(hostField('Label'), 'renamed');
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => hosts.waiting == 1, 'the save');
+      cover();
+      await untilFound(tester, find.text('A prompt'));
+      hosts.gate = null;
+      gate.complete();
+      await until(tester, () => notify.syncs.isNotEmpty, 'the end of the save');
+      await uncover(tester);
+      await untilGone(tester, hostField('Label'));
+      expect(find.byType(HostListScreen), findsOneWidget);
+      expect((await services.hosts.list()).single.label, 'renamed');
+    });
+
+    testWidgets('a remove that ends under it closes the form', (tester) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.tap(find.byTooltip('Remove host'));
+      await untilFound(tester, find.text('Remove'));
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Remove');
+      await until(tester, () => hosts.waiting == 1, 'the remove');
+      cover();
+      await untilFound(tester, find.text('A prompt'));
+      hosts.gate = null;
+      gate.complete();
+      await until(
+        tester,
+        () => notify.syncs.isNotEmpty,
+        'the end of the remove',
+      );
+      await uncover(tester);
+      await untilFound(tester, find.text('No hosts yet. Add your PC.'));
+      expect(hostField('Label'), findsNothing);
+    });
+  });
+
   group('import', () {
     Future<void> openImport(WidgetTester tester) async {
       await tapText(tester, 'Import key');

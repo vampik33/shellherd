@@ -209,7 +209,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
       builder: (_) => _ImportKeyDialog(_services.keys),
     );
     if (id == null) return;
-    if (!mounted || !_isCurrent(context)) {
+    if (!mounted || _isClosed(context)) {
       return _services.keys.delete(id).ignore();
     }
     await _run('Cannot read the key', () => _useKey(id));
@@ -301,7 +301,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
       if (left.isNotEmpty) {
         _snack('Saved ${host.label}, but cannot delete ${_listed(left)}.');
       }
-      if (_isCurrent(context)) Navigator.of(context).pop();
+      _close(context);
     });
   }
 
@@ -321,7 +321,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
       if (left.isNotEmpty) {
         _snack('Removed ${host.label}, but cannot delete ${_listed(left)}.');
       }
-      if (_isCurrent(context)) Navigator.of(context).pop();
+      _close(context);
     });
   }
 
@@ -591,11 +591,24 @@ class _HostFormScreenState extends State<HostFormScreen> {
   }
 }
 
-/// Whether the route of the mounted [context] is still on top. A route
-/// that a tapped notification popped stays mounted while it slides out,
-/// and the pane is on top then: popping would close the pane.
-bool _isCurrent(BuildContext context) =>
-    ModalRoute.of(context)?.isCurrent ?? false;
+/// Whether the route of the mounted [context] was closed. A route that a
+/// tapped notification popped stays mounted while it slides out, with the
+/// pane on top; a route that only a prompt covers is still open.
+bool _isClosed(BuildContext context) =>
+    !(ModalRoute.of(context)?.isActive ?? false);
+
+/// Closes the route of the mounted [context] with [result]: pops it when
+/// it is on top, takes it out from under a prompt that covers it, and
+/// leaves a route that is closed already, so as not to pop another one.
+void _close(BuildContext context, [Object? result]) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  if (route.isCurrent) {
+    Navigator.of(context).pop(result);
+  } else {
+    Navigator.of(context).removeRoute(route, result);
+  }
+}
 
 /// Reads a pasted private key and stores it. Pops with the new key id.
 class _ImportKeyDialog extends StatefulWidget {
@@ -632,10 +645,10 @@ class _ImportKeyDialogState extends State<_ImportKeyDialog> {
       );
       // A tapped notification closes the dialog also while it stores, and
       // then pushes its pane while the dialog still slides out.
-      if (!mounted || !_isCurrent(context)) {
+      if (!mounted || _isClosed(context)) {
         return widget.keys.delete(id).ignore();
       }
-      Navigator.pop(context, id);
+      _close(context, id);
     } on KeyImportException catch (e) {
       // Not the parser's message: it can quote the pasted key.
       _fail(switch (e.problem) {
