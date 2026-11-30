@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
@@ -13,7 +14,7 @@ import '../support/fake_linux_notifications.dart';
 void main() {
   test('the lock screen shows that an alert came; the phone decides on its text', () {
     expect(
-      agentNotificationDetails.android!.visibility,
+      agentNotificationDetails('h1').android!.visibility,
       NotificationVisibility.private,
     );
   });
@@ -98,7 +99,7 @@ void main() {
             title: 'claude needs you',
             body: 'box · repo',
             payload: const PaneTarget('h1', 'p2').encode(),
-            details: agentNotificationDetails.linux,
+            details: agentNotificationDetails('h1').linux,
           ),
         ]);
         await notifier.cancel('h1', 'p2');
@@ -264,6 +265,105 @@ void main() {
     });
   }
 
+  group('on Android', () {
+    late _AndroidRecorder android;
+    final host = Host(
+      id: 'h1',
+      label: 'box',
+      address: 'box',
+      user: 'me',
+      keyId: 'k1',
+    );
+    const alert = AgentAlert(
+      paneId: 'p2',
+      status: AgentStatus.blocked,
+      agent: 'claude',
+      where: 'repo',
+    );
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      FlutterLocalNotificationsPlatform.instance = android = _AndroidRecorder();
+    });
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    test('tags an alert with its host, and its cancel takes back the alert '
+        'with or without the tag', () async {
+      final notifier = await LocalNotifier.init();
+      await notifier.show(host, alert);
+      final id = notificationId('h1', 'p2');
+      expect(android.shown, [(id, 'h1')]);
+      await notifier.cancel('h1', 'p2');
+      expect(
+        android.cancelled,
+        unorderedEquals([(id, 'h1'), (id, null)]),
+        reason: 'one an earlier version showed has no tag',
+      );
+    });
+
+    test('takes back the alerts of the host that the system still shows, '
+        'but those to keep', () async {
+      final notifier = await LocalNotifier.init();
+      android.active = [
+        ActiveNotification(id: notificationId('h1', 'p1'), tag: 'h1'),
+        ActiveNotification(id: notificationId('h1', 'p2'), tag: 'h1'),
+        ActiveNotification(id: notificationId('h2', 'p1'), tag: 'h2'),
+        ActiveNotification(id: notificationId('h1', 'p3')),
+        const ActiveNotification(id: reservedNotificationId),
+      ];
+      await notifier.cancelStale('h1', keep: () => {'p2'});
+      expect(android.cancelled, [(notificationId('h1', 'p1'), 'h1')]);
+    });
+
+    test('asks which panes to keep only once it has the list', () async {
+      final notifier = await LocalNotifier.init();
+      android
+        ..active = [
+          ActiveNotification(id: notificationId('h1', 'p1'), tag: 'h1'),
+        ]
+        ..listed = Completer<void>();
+      var keep = <String>{};
+      final cancelling = notifier.cancelStale('h1', keep: () => keep);
+      keep = {'p1'};
+      android.listed!.complete();
+      await cancelling;
+      expect(android.cancelled, isEmpty);
+    });
+
+    test('takes nothing back when keep says none may go', () async {
+      final notifier = await LocalNotifier.init();
+      android.active = [
+        ActiveNotification(id: notificationId('h1', 'p1'), tag: 'h1'),
+      ];
+      await notifier.cancelStale('h1', keep: () => null);
+      expect(android.cancelled, isEmpty);
+    });
+
+    test(
+      'a system that cannot list its notifications takes nothing back',
+      () async {
+        final notifier = await LocalNotifier.init();
+        android.listError = PlatformException(code: 'unsupported');
+        await expectLater(
+          notifier.cancelStale('h1', keep: () => {}),
+          throwsA(isA<PlatformException>()),
+        );
+        expect(android.cancelled, isEmpty);
+      },
+    );
+  });
+
+  test('takes nothing back on Linux, whose plugin cannot list the '
+      'notifications', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final linux = FlutterLocalNotificationsPlatform.instance =
+        FakeLinuxNotifications();
+    final notifier = await LocalNotifier.init();
+    await notifier.cancelStale('h1', keep: () => {});
+    expect(linux.cancelAsked, isEmpty);
+  });
+
   group('launchTarget', () {
     tearDown(() => debugDefaultTargetPlatformOverride = null);
 
@@ -311,6 +411,46 @@ NotificationAppLaunchDetails _launched(String payload) =>
 /// A platform with the interface's defaults, as the Linux plugin has for
 /// launch details: they throw [UnimplementedError].
 class _NoLaunchDetails extends FlutterLocalNotificationsPlatform {}
+
+/// The Android plugin, with no Android under it: it keeps the shows and
+/// cancels, and lists [active] as the notifications up.
+class _AndroidRecorder extends AndroidFlutterLocalNotificationsPlugin {
+  final shown = <(int, String?)>[];
+  final cancelled = <(int, String?)>[];
+  var active = <ActiveNotification>[];
+
+  /// When set, the list comes once it completes.
+  Completer<void>? listed;
+  Object? listError;
+
+  @override
+  Future<bool> initialize({
+    required AndroidInitializationSettings settings,
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+    DidReceiveBackgroundNotificationResponseCallback?
+    onDidReceiveBackgroundNotificationResponse,
+  }) async => true;
+
+  @override
+  Future<void> show({
+    required int id,
+    String? title,
+    String? body,
+    AndroidNotificationDetails? notificationDetails,
+    String? payload,
+  }) async => shown.add((id, notificationDetails?.tag));
+
+  @override
+  Future<void> cancel({required int id, String? tag}) async =>
+      cancelled.add((id, tag));
+
+  @override
+  Future<List<ActiveNotification>> getActiveNotifications() async {
+    await listed?.future;
+    if (listError case final e?) throw e;
+    return active;
+  }
+}
 
 class _AndroidLaunch extends AndroidFlutterLocalNotificationsPlugin {
   _AndroidLaunch(this._details);

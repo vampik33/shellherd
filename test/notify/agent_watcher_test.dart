@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -103,6 +102,15 @@ class _FailingNotifier implements Notifier {
 
   @override
   Future<void> cancel(String hostId, String paneId) async {
+    cancels++;
+    throw StateError('no notification server');
+  }
+
+  @override
+  Future<void> cancelStale(
+    String hostId, {
+    required Set<String>? Function() keep,
+  }) async {
     cancels++;
     throw StateError('no notification server');
   }
@@ -480,6 +488,68 @@ void main() {
       expect(_shown(fresh), [('h', 'w1:p4', AgentStatus.done)]);
     });
 
+    test('a new watcher takes back the alerts the system still shows of '
+        'agents gone, as a run before this one can leave them', () async {
+      final fresh = RecordingNotifier()
+        ..up['h'] = {'w1:p1', 'w1:p3', 'w1:p9'}
+        ..up['other'] = {'w1:p8'};
+      watcher.dispose();
+      links = _Links({'w1:p1': 'working', 'w1:p3': 'blocked'});
+      watcher = AgentWatcher(_host('h'), links.connection(), notifier: fresh)
+        ..start();
+      await live();
+      await until(
+        () => fresh.cancelled.contains(('h', 'w1:p9')),
+        "the gone agent's alert to go",
+      );
+      expect(
+        fresh.cancelled,
+        unorderedEquals([('h', 'w1:p1'), ('h', 'w1:p9')]),
+      );
+    });
+
+    test('an alert shown while the system lists its notifications '
+        'stays', () async {
+      final fresh = RecordingNotifier()..listed = Completer<void>();
+      watcher.dispose();
+      links = _Links({'w1:p1': 'working'});
+      watcher = AgentWatcher(_host('h'), links.connection(), notifier: fresh)
+        ..start();
+      await live();
+      // The first snapshot took back any alert of the working agent.
+      expect(fresh.cancelled, [('h', 'w1:p1')]);
+      // An agent that was not there yet comes, and needs the user.
+      links.change({'w1:p1': 'working', 'w1:p2': 'blocked'});
+      await until(() => fresh.shown.isNotEmpty, 'a notification');
+      fresh.up['h'] = {'w1:p2'};
+      fresh.listed!.complete();
+      await pumpEventQueue();
+      expect(fresh.cancelled, [('h', 'w1:p1')], reason: 'its alert stays');
+    });
+
+    test('a watcher replaced while the system lists its notifications takes '
+        'none back: it may not know the new alerts', () async {
+      final fresh = RecordingNotifier()..listed = Completer<void>();
+      watcher.dispose();
+      links = _Links({'w1:p1': 'working'});
+      watcher = AgentWatcher(_host('h'), links.connection(), notifier: fresh)
+        ..start();
+      await live();
+      expect(fresh.cancelled, [('h', 'w1:p1')]);
+      watcher.dispose();
+      // For tearDown, which disposes it.
+      watcher = AgentWatcher(
+        _host('h'),
+        _Links({}).connection(),
+        notifier: RecordingNotifier(),
+      );
+      // Its replacement showed an alert for a pane this one never saw.
+      fresh.up['h'] = {'w1:p2'};
+      fresh.listed!.complete();
+      await pumpEventQueue();
+      expect(fresh.cancelled, [('h', 'w1:p1')]);
+    });
+
     test('looks again for a herdr server that was not running', () async {
       await live();
       links.failWith = HerdrConnectException(
@@ -555,6 +625,63 @@ void main() {
       expect(
         notifier.cancelled,
         unorderedEquals([('a', 'w1:p1'), ('b', 'w1:p1'), ('c', 'w1:p1')]),
+      );
+    });
+
+    test('a host no longer watched loses every alert the system shows for '
+        'it, also while its watcher was still listing them', () async {
+      notifier
+        ..listed = Completer<void>()
+        ..up['a'] = {'w1:p9'};
+      hosts = [_host('a')];
+      await hub.reload();
+      await until(
+        () => connections.single.state.value is LinkLive,
+        'the watcher to go live',
+      );
+      hosts = [];
+      await hub.reload();
+      notifier.listed!.complete();
+      await pumpEventQueue();
+      expect(notifier.cancelled, contains(('a', 'w1:p9')));
+    });
+
+    test('close waits for the take-back of a host a reload stopped', () async {
+      notifier
+        ..listed = Completer<void>()
+        ..up['a'] = {'w1:p9'};
+      hosts = [_host('a')];
+      await hub.reload();
+      hosts = [];
+      await hub.reload();
+      var closed = false;
+      unawaited(hub.close().then((_) => closed = true));
+      await pumpEventQueue();
+      expect(closed, isFalse);
+      notifier.listed!.complete();
+      await until(() => closed, 'close to end');
+      expect(notifier.cancelled, contains(('a', 'w1:p9')));
+      // For the tearDown, which disposes it.
+      hub = WatchHub(
+        loadHosts: () async => [],
+        connect: (_) => throw StateError('not used'),
+        notifier: notifier,
+      );
+    });
+
+    test('close takes every alert the system shows of a host no longer '
+        'watched', () async {
+      notifier.up['b'] = {'w1:p9'};
+      hosts = [_host('a'), _host('b')];
+      await hub.reload();
+      hosts = [_host('a')];
+      await hub.close();
+      expect(notifier.cancelled, contains(('b', 'w1:p9')));
+      // For the tearDown, which disposes it.
+      hub = WatchHub(
+        loadHosts: () async => [],
+        connect: (_) => throw StateError('not used'),
+        notifier: notifier,
       );
     });
 

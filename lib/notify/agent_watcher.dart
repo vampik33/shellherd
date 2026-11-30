@@ -107,7 +107,9 @@ String _where(HerdrSnapshot s, Agent agent) {
 /// that it can no longer take back. So the first snapshot takes back those
 /// of the agents that neither alert nor are idle, and of the [alerted]
 /// panes that are gone; an idle agent's goes once it leaves idle for a
-/// status that does not alert, or goes away.
+/// status that does not alert, or goes away. Where the system lists its
+/// notifications (Android), the first snapshot also takes back the host's
+/// alerts of panes that are gone, as an earlier run leaves them.
 class AgentWatcher {
   AgentWatcher(
     this.host,
@@ -137,6 +139,7 @@ class AgentWatcher {
   final _idleAtStart = <String>{};
   String? _shown;
   Timer? _retry;
+  var _disposed = false;
 
   void start() {
     connection.snapshot.addListener(_onSnapshot);
@@ -179,6 +182,17 @@ class AgentWatcher {
       }
       _alerted.where((paneId) => !now.containsKey(paneId)).forEach(_cancel);
       _alerted = const {};
+      unawaited(
+        _logged(
+          'take back an earlier',
+          notifier.cancelStale(
+            host.id,
+            // Those of the panes still there were taken care of above. A
+            // watcher replaced meanwhile may not know a new alert: none go.
+            keep: () => _disposed ? null : {...?_last?.keys, ...alerted},
+          ),
+        ),
+      );
       return;
     }
     final changes = agentChanges(before, snapshot, idleAlerts: _idleAlerts);
@@ -209,11 +223,18 @@ class AgentWatcher {
   };
 
   /// Takes back the alerts of this host, which no longer is watched: no
-  /// watcher would take them back later. Completes when the notifier has
-  /// taken them.
-  Future<void> cancelAlerts() => Future.wait([
+  /// watcher would take them back later. With [all], also every other
+  /// alert of the host that the system shows, such as one an earlier run
+  /// left whose sweep this watcher did not finish. Completes when the
+  /// notifier has taken them.
+  Future<void> cancelAlerts({bool all = false}) => Future.wait([
     for (final paneId in alerted)
       _logged('cancel', notifier.cancel(host.id, paneId)),
+    if (all)
+      _logged(
+        'take back an earlier',
+        notifier.cancelStale(host.id, keep: () => const {}),
+      ),
   ]);
 
   void _onState() {
@@ -225,6 +246,7 @@ class AgentWatcher {
   }
 
   void dispose() {
+    _disposed = true;
     _retry?.cancel();
     connection.snapshot.removeListener(_onSnapshot);
     connection.state.removeListener(_onState);
