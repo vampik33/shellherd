@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -103,6 +102,15 @@ class _FailingNotifier implements Notifier {
 
   @override
   Future<void> cancel(String hostId, String paneId) async {
+    cancels++;
+    throw StateError('no notification server');
+  }
+
+  @override
+  Future<void> cancelStale(
+    String hostId, {
+    required Set<String> Function() keep,
+  }) async {
     cancels++;
     throw StateError('no notification server');
   }
@@ -478,6 +486,45 @@ void main() {
       await until(() => fresh.cancelled.length == 2, 'the cancel');
       expect(fresh.cancelled.last, ('h', 'w1:p2'));
       expect(_shown(fresh), [('h', 'w1:p4', AgentStatus.done)]);
+    });
+
+    test('a new watcher takes back the alerts the system still shows of '
+        'agents gone, as a run before this one can leave them', () async {
+      final fresh = RecordingNotifier()
+        ..up['h'] = {'w1:p1', 'w1:p3', 'w1:p9'}
+        ..up['other'] = {'w1:p8'};
+      watcher.dispose();
+      links = _Links({'w1:p1': 'working', 'w1:p3': 'blocked'});
+      watcher = AgentWatcher(_host('h'), links.connection(), notifier: fresh)
+        ..start();
+      await live();
+      await until(
+        () => fresh.cancelled.contains(('h', 'w1:p9')),
+        "the gone agent's alert to go",
+      );
+      expect(
+        fresh.cancelled,
+        unorderedEquals([('h', 'w1:p1'), ('h', 'w1:p9')]),
+      );
+    });
+
+    test('an alert shown while the system lists its notifications '
+        'stays', () async {
+      final fresh = RecordingNotifier()..listed = Completer<void>();
+      watcher.dispose();
+      links = _Links({'w1:p1': 'working'});
+      watcher = AgentWatcher(_host('h'), links.connection(), notifier: fresh)
+        ..start();
+      await live();
+      // The first snapshot took back any alert of the working agent.
+      expect(fresh.cancelled, [('h', 'w1:p1')]);
+      // An agent that was not there yet comes, and needs the user.
+      links.change({'w1:p1': 'working', 'w1:p2': 'blocked'});
+      await until(() => fresh.shown.isNotEmpty, 'a notification');
+      fresh.up['h'] = {'w1:p2'};
+      fresh.listed!.complete();
+      await pumpEventQueue();
+      expect(fresh.cancelled, [('h', 'w1:p1')], reason: 'its alert stays');
     });
 
     test('looks again for a herdr server that was not running', () async {

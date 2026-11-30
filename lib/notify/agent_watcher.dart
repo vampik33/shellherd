@@ -107,7 +107,9 @@ String _where(HerdrSnapshot s, Agent agent) {
 /// that it can no longer take back. So the first snapshot takes back those
 /// of the agents that neither alert nor are idle, and of the [alerted]
 /// panes that are gone; an idle agent's goes once it leaves idle for a
-/// status that does not alert, or goes away.
+/// status that does not alert, or goes away. Where the system lists its
+/// notifications (Android), the first snapshot also takes back the host's
+/// alerts of panes that are gone, as an earlier run leaves them.
 class AgentWatcher {
   AgentWatcher(
     this.host,
@@ -179,6 +181,16 @@ class AgentWatcher {
       }
       _alerted.where((paneId) => !now.containsKey(paneId)).forEach(_cancel);
       _alerted = const {};
+      unawaited(
+        _logged(
+          'take back an earlier',
+          notifier.cancelStale(
+            host.id,
+            // Those of the panes still there were taken care of above.
+            keep: () => {...?_last?.keys, ...alerted},
+          ),
+        ),
+      );
       return;
     }
     final changes = agentChanges(before, snapshot, idleAlerts: _idleAlerts);

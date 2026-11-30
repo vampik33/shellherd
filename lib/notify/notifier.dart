@@ -13,6 +13,15 @@ import 'agent_watcher.dart';
 abstract interface class Notifier {
   Future<void> show(Host host, AgentAlert alert);
   Future<void> cancel(String hostId, String paneId);
+
+  /// Takes back the alerts of [hostId] that the system still shows, such
+  /// as those a run of the app before this one left up, except those of
+  /// the panes [keep] returns once the system has listed them. Does
+  /// nothing where the system cannot list them, as on Linux.
+  Future<void> cancelStale(
+    String hostId, {
+    required Set<String> Function() keep,
+  });
 }
 
 /// The pane that a notification opens.
@@ -265,7 +274,7 @@ class LocalNotifier implements Notifier {
           title: text.title,
           body: text.body,
           payload: payload,
-          notificationDetails: agentNotificationDetails.linux,
+          notificationDetails: agentNotificationDetails(host.id).linux,
         ),
       );
     }
@@ -274,7 +283,7 @@ class LocalNotifier implements Notifier {
       title: text.title,
       body: text.body,
       payload: payload,
-      notificationDetails: agentNotificationDetails,
+      notificationDetails: agentNotificationDetails(host.id),
     );
   }
 
@@ -284,7 +293,29 @@ class LocalNotifier implements Notifier {
     if (_linux case final linux?) {
       return _inOrder(id, show: false, () => linux.cancel(id: id));
     }
-    return _plugin.cancel(id: id);
+    // One shown before alerts had a tag has none.
+    return Future.wait([
+      _plugin.cancel(id: id, tag: hostId),
+      _plugin.cancel(id: id),
+    ]);
+  }
+
+  @override
+  Future<void> cancelStale(
+    String hostId, {
+    required Set<String> Function() keep,
+  }) async {
+    // The Linux plugin cannot list the notifications.
+    if (_linux != null) return;
+    final up = await _plugin.getActiveNotifications();
+    // Only now: an alert shown while the list was on its way is in keep.
+    final kept = {for (final paneId in keep()) notificationId(hostId, paneId)};
+    await Future.wait([
+      for (final notification in up)
+        if (notification.id case final id?
+            when notification.tag == hostId && !kept.contains(id))
+          _plugin.cancel(id: id, tag: hostId),
+    ]);
   }
 }
 
@@ -308,21 +339,25 @@ class _LinuxQueue {
   int asked = 0;
 }
 
-/// How an agent alert shows.
-const agentNotificationDetails = NotificationDetails(
-  android: AndroidNotificationDetails(
-    _channelId,
-    'Agents',
-    channelDescription: 'An agent needs you or is done.',
-    importance: Importance.high,
-    priority: Priority.high,
-    category: AndroidNotificationCategory.status,
-    // A secure lock screen shows that shellherd has a notification, and
-    // hides its text (a title can hold code or file names) unless the
-    // phone is set to show sensitive content there.
-    visibility: NotificationVisibility.private,
-  ),
-  linux: LinuxNotificationDetails(
-    category: LinuxNotificationCategory.imReceived,
-  ),
-);
+/// How an alert of an agent on host [hostId] shows. On Android its tag is
+/// the host id: the system lists a notification with its id and tag, not
+/// its payload, so a later run can tell which alerts are the host's.
+NotificationDetails agentNotificationDetails(String hostId) =>
+    NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        'Agents',
+        channelDescription: 'An agent needs you or is done.',
+        importance: Importance.high,
+        priority: Priority.high,
+        category: AndroidNotificationCategory.status,
+        // A secure lock screen shows that shellherd has a notification, and
+        // hides its text (a title can hold code or file names) unless the
+        // phone is set to show sensitive content there.
+        visibility: NotificationVisibility.private,
+        tag: hostId,
+      ),
+      linux: const LinuxNotificationDetails(
+        category: LinuxNotificationCategory.imReceived,
+      ),
+    );
