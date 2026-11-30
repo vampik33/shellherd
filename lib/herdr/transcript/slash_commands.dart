@@ -388,20 +388,25 @@ String codexSkillsCommand(String? cwd) {
 
 /// Prints the `codex-plugin-skill`s, as [_emitSkills] reads them, of each
 /// directory of [roots]: those of [codexPluginRoots], which
-/// [codexSkillsCommand] does not read.
+/// [codexSkillsCommand] does not read. A root that [_quotable] does not
+/// take is left out.
 String codexPluginRootsCommand(List<String> roots) {
   final inner = [
     ..._emitSkills,
     'for r; do emit_skills codex-plugin-skill "\$r"; done',
     'exit 0',
   ].join('\n');
-  return 'sh -c ${shQuote(inner)} sh${roots.map((r) => ' ${shQuote(r)}').join()}';
+  final args = [
+    for (final r in roots)
+      if (_quotable(r)) ' ${shQuote(r)}',
+  ];
+  return 'sh -c ${shQuote(inner)} sh${args.join()}';
 }
 
 /// The skill directories that the manifests of the plugins counting in
 /// [output] of [codexSkillsCommand] name, other than `skills` and their
 /// migrated commands, which it has read: for [codexPluginRootsCommand].
-/// At most 50, and none with a control character.
+/// At most 50, and none that [_quotable] does not take.
 List<String> codexPluginRoots(String output) {
   final records = _records(output);
   final config = _CodexConfig.of(records);
@@ -413,7 +418,7 @@ List<String> codexPluginRoots(String output) {
       for (final root in value.roots)
         if (root != p.posix.normalize('$dir/skills') &&
             root != p.posix.normalize('$dir/$_migratedCommands') &&
-            !_hasControl(root))
+            _quotable(root))
           root,
   }.take(50).toList();
 }
@@ -805,12 +810,14 @@ String _shWithCwd(String script, String? cwd) {
 /// [cwd] when [slashCommandsCommand] can take it, else null.
 String? usableSlashCwd(String? cwd) {
   if (cwd == null || !cwd.startsWith('/')) return null;
-  if (cwd.contains(r'\') || _hasControl(cwd)) return null;
-  return cwd;
+  return _quotable(cwd) ? cwd : null;
 }
 
-/// [s] has a control character.
-bool _hasControl(String s) => s.codeUnits.any((c) => c < 0x20 || c == 0x7f);
+/// [s] can go to the remote shell in [shQuote]'s quotes: it has no
+/// backslash, which fish reads inside single quotes, and no control
+/// character.
+bool _quotable(String s) =>
+    !s.contains(r'\') && !s.codeUnits.any((c) => c < 0x20 || c == 0x7f);
 
 /// One record of [slashCommandsCommand]'s output.
 class _Record {

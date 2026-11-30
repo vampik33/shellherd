@@ -783,6 +783,11 @@ void main() {
         codexPluginRootsCommand(const ['/x']).replaceAll(r"'\''", ''),
         isNot(contains(r'\')),
       );
+      expect(
+        codexPluginRootsCommand(const ['/a', r'/b\', '/c\nd', '/e']),
+        endsWith(" sh '/a' '/e'"),
+        reason: 'fish reads a backslash inside single quotes',
+      );
     });
 
     group('run by sh', () {
@@ -1771,9 +1776,12 @@ name = "mine"
     );
 
     test("the directories a counting plugin's manifest names, but skills/, "
-        'and none with a control character', () {
+        'and none with a control character or a backslash', () {
       final out = [
-        plugin('a', r'{"skills": ["./skills", "./w", "./x\ny", "./w/"]}'),
+        plugin(
+          'a',
+          r'{"skills": ["./skills", "./w", "./x\ny", "./w/", "./b\\"]}',
+        ),
         plugin('off', '{"skills": "./w"}'),
         plugin('plain', '{"name": "n"}'),
         config(['a', 'plain']),
@@ -1783,6 +1791,29 @@ name = "mine"
         codexPluginRoots(plugin('plain', '{}') + config(['plain'])),
         isEmpty,
       );
+    });
+
+    test('under fish, a root with a backslash runs nothing', () async {
+      // fish reads \' and \\ inside single quotes: such a root would end
+      // its quotes and run the text of the next.
+      final fish = await Process.run('sh', ['-c', 'command -v fish']);
+      if (fish.exitCode != 0) {
+        markTestSkipped('no fish');
+        return;
+      }
+      final out = [
+        plugin('a', r'{"skills": ["./a\\", "./x;echo INJECTED;", "./c\\"]}'),
+        config(['a']),
+      ].join('\n');
+      final roots = codexPluginRoots(out);
+      final r = await Process.run('fish', [
+        '--no-config',
+        '-c',
+        codexPluginRootsCommand(roots),
+      ]);
+      expect('${r.stdout}${r.stderr}', isNot(contains('INJECTED')));
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(roots, ['/h/codex/plugins/cache/m/a/1.0.0/x;echo INJECTED;']);
     });
 
     test('at most 50', () {
