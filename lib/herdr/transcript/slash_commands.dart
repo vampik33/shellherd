@@ -1546,7 +1546,7 @@ SlashCommandLookup slashCommandLookupBy(
       AgentKind.codex => codexSkillsCommand(cwd),
     });
   } on SlashReadCut catch (e) {
-    out = e.output;
+    out = _wholeRecords(e.output);
     incomplete = e;
   }
   // A plugin's own skill and command paths, named in its manifest, take
@@ -1567,6 +1567,9 @@ SlashCommandLookup slashCommandLookupBy(
   if (more != null) {
     try {
       out = '$out\n${await run(more)}';
+    } on SlashReadCut catch (e) {
+      out = '$out\n${_wholeRecords(e.output)}';
+      incomplete ??= e;
     } catch (e) {
       // What the first read found is all there is.
       incomplete ??= e;
@@ -1576,6 +1579,14 @@ SlashCommandLookup slashCommandLookupBy(
   if (incomplete != null) throw SlashCommandsIncomplete(found, incomplete);
   return found;
 };
+
+/// [out] of a read cut at the cap without its last record, which the cut
+/// can have shortened: up to the last line that starts a record.
+String _wholeRecords(String out) {
+  final at = out.lastIndexOf('\n$slashMarker');
+  if (at >= 0) return out.substring(0, at);
+  return out.startsWith(slashMarker) ? '' : out;
+}
 
 /// [codexPluginRoots] of [out], by a closure that holds only its input, as
 /// [_parse].

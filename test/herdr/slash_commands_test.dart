@@ -2612,7 +2612,12 @@ name = "mine"
       final commands = <String>[];
       final cut = slashCommandLookupBy((command) async {
         commands.add(command);
-        if (commands.length == 1) throw SlashReadCut(first);
+        // Its last record was cut: it does not count.
+        if (commands.length == 1) {
+          throw SlashReadCut(
+            '$first\n${_rec('codex-skill', '/h/codex/skills/cut/SKILL.md', 'name: cut\ndescription: d')}',
+          );
+        }
         return '';
       });
       try {
@@ -2632,12 +2637,16 @@ name = "mine"
       );
     });
 
-    test('a second read cut at the cap is incomplete', () async {
+    test('a second read cut at the cap is incomplete with its whole '
+        'records, not the cut last one', () async {
       var reads = 0;
       final lookup = slashCommandLookupBy((command) async {
         if (++reads == 1) return first;
         throw SlashReadCut(
-          _rec('codex-plugin-skill', '$dir/w/x/SKILL.md', 'description: d'),
+          [
+            _rec('codex-plugin-skill', '$dir/w/x/SKILL.md', 'description: d'),
+            _rec('codex-plugin-skill', '$dir/w/y/SKILL.md', 'description: d'),
+          ].join('\n'),
         );
       });
       await expectLater(
@@ -2646,7 +2655,7 @@ name = "mine"
           isA<SlashCommandsIncomplete>().having(
             (e) => _names(e.found),
             'found',
-            ['mine'],
+            ['mine', 'r:x'],
           ),
         ),
       );
