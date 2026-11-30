@@ -8,6 +8,7 @@ import 'package:shellherd/notify/background_service.dart';
 import 'package:shellherd/notify/notify_control.dart';
 
 import '../support/memory_secret_store.dart';
+import '../support/poll.dart';
 import '../support/recording_notifier.dart';
 
 void main() {
@@ -47,6 +48,26 @@ void main() {
 
     test('nobody watches with no notification server', () {
       expect(notifyControl(services, null, android: false), isA<NoNotify>());
+    });
+
+    // A notification server can start after the app, or stall for a while.
+    test('watches once a notification server answers', () async {
+      var tries = 0;
+      final notifier = RecordingNotifier();
+      final got = await setUpNotify(
+        services,
+        () async {
+          if (++tries < 3) throw StateError('no notification server');
+          return notifier;
+        },
+        android: false,
+        retry: const Duration(milliseconds: 1),
+      );
+      expect(got, isNull);
+      expect(services.notify, isA<NoNotify>());
+      await until(() => services.notify is InProcessNotify, 'the watching');
+      expect(tries, 3);
+      expect((services.notify as InProcessNotify).hub.notifier, same(notifier));
     });
 
     test('a debug build emulating Android still watches in the app', () {
