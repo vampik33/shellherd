@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
+import 'package:shellherd/ssh/ssh_exec.dart';
 
 /// A record of the command's output.
 String _rec(String kind, String path, [String content = '']) => [
@@ -2581,6 +2582,74 @@ name = "mine"
         slashCommandsCommand(null),
         claudePluginPathsCommand([('c', tool, '$tool/cmds')]),
       ]);
+    });
+
+    test('slashOutput: a read that stopped at the cap is cut, one that did '
+        'not exit 0 failed', () {
+      expect(slashOutput('ok'.codeUnits, 0), 'ok');
+      final full = List.filled(maxSlashOutput, 0x61);
+      expect(
+        () => slashOutput(full, null),
+        throwsA(
+          isA<SlashReadCut>().having(
+            (e) => e.output.length,
+            'output',
+            maxSlashOutput,
+          ),
+        ),
+      );
+      for (final code in [1, 127, null]) {
+        expect(
+          () => slashOutput('part'.codeUnits, code),
+          throwsA(isA<ExecFailed>()),
+          reason: '$code',
+        );
+      }
+    });
+
+    test('a first read cut at the cap is incomplete with what it found; '
+        'one that failed fails the lookup', () async {
+      final commands = <String>[];
+      final cut = slashCommandLookupBy((command) async {
+        commands.add(command);
+        if (commands.length == 1) throw SlashReadCut(first);
+        return '';
+      });
+      try {
+        await cut(AgentKind.codex, null);
+        fail('the lookup did not fail');
+      } on SlashCommandsIncomplete catch (e) {
+        expect(_names(e.found), ['mine']);
+        expect(e.cause, isA<SlashReadCut>());
+      }
+      expect(commands, hasLength(2), reason: 'the second read still runs');
+      final failed = slashCommandLookupBy(
+        (command) async => throw const ExecFailed('read', 1, ''),
+      );
+      await expectLater(
+        failed(AgentKind.codex, null),
+        throwsA(isA<ExecFailed>()),
+      );
+    });
+
+    test('a second read cut at the cap is incomplete', () async {
+      var reads = 0;
+      final lookup = slashCommandLookupBy((command) async {
+        if (++reads == 1) return first;
+        throw SlashReadCut(
+          _rec('codex-plugin-skill', '$dir/w/x/SKILL.md', 'description: d'),
+        );
+      });
+      await expectLater(
+        lookup(AgentKind.codex, null),
+        throwsA(
+          isA<SlashCommandsIncomplete>().having(
+            (e) => _names(e.found),
+            'found',
+            ['mine'],
+          ),
+        ),
+      );
     });
 
     test('a failed first read fails the lookup', () async {

@@ -1489,36 +1489,66 @@ class SlashCommandsIncomplete implements Exception {
   String toString() => 'SlashCommandsIncomplete: $cause';
 }
 
+/// A read of these commands that stopped at [maxSlashOutput]: [output] is
+/// what came, which lacks the rest.
+class SlashReadCut implements Exception {
+  const SlashReadCut(this.output);
+  final String output;
+
+  @override
+  String toString() =>
+      'SlashReadCut: the read stopped at $maxSlashOutput bytes';
+}
+
+/// The output of a read of these commands, from its stdout [bytes] and
+/// exit [code], as [sshExecBytes] gives them with [maxSlashOutput]. Throws
+/// [SlashReadCut] for one that stopped there, [ExecFailed] for one that
+/// did not exit 0 (null: no exit came). A file cut inside a character
+/// does not fail it.
+String slashOutput(List<int> bytes, int? code) {
+  final out = utf8.decode(bytes, allowMalformed: true);
+  if (bytes.length >= maxSlashOutput) throw SlashReadCut(out);
+  if (code != 0) throw ExecFailed('slash command read', code ?? -1, '');
+  return out;
+}
+
 /// A [SlashCommandLookup] that runs [slashCommandsCommand] and then, where
 /// [claudePluginPaths] names any, [claudePluginPathsCommand], or for Codex
 /// [codexSkillsCommand] and then, where [codexPluginRoots] names any,
 /// [codexPluginRootsCommand], on the remote host, on its own bounded exec
-/// channel each. Reads at most [maxSlashOutput] bytes; a file cut inside a
-/// character does not fail the read. Parses on another isolate: a host can
-/// have thousands of command files.
+/// channel each, each read as [slashOutput] takes it. Parses on another
+/// isolate: a host can have thousands of command files.
 SlashCommandLookup sshSlashCommandLookup(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 15),
 }) => slashCommandLookupBy((command) async {
-  final (out, _) = await sshExec(
+  final (bytes, code) = await sshExecBytes(
     ssh,
     command,
     timeout,
     maxBytes: maxSlashOutput,
-    allowMalformed: true,
   );
-  return out;
+  return slashOutput(bytes, code);
 });
 
 /// The [SlashCommandLookup] of [sshSlashCommandLookup], with [run] for
-/// each command's output.
+/// each command's output. A first read that [run] fails fails it; one
+/// that stopped at the cap ([SlashReadCut]), or a second read that failed
+/// in any way, makes it [SlashCommandsIncomplete], with what came.
 SlashCommandLookup slashCommandLookupBy(
   Future<String> Function(String command) run,
 ) => (agent, cwd) async {
-  var out = await run(switch (agent) {
-    AgentKind.claude => slashCommandsCommand(cwd),
-    AgentKind.codex => codexSkillsCommand(cwd),
-  });
+  Object? incomplete;
+  String out;
+  try {
+    out = await run(switch (agent) {
+      AgentKind.claude => slashCommandsCommand(cwd),
+      AgentKind.codex => codexSkillsCommand(cwd),
+    });
+  } on SlashReadCut catch (e) {
+    out = e.output;
+    incomplete = e;
+  }
   // A plugin's own skill and command paths, named in its manifest, take
   // a second read.
   final String? more;
@@ -1538,12 +1568,13 @@ SlashCommandLookup slashCommandLookupBy(
     try {
       out = '$out\n${await run(more)}';
     } catch (e) {
-      // What the first read found, for want of better.
-      final found = await Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
-      throw SlashCommandsIncomplete(found, e);
+      // What the first read found is all there is.
+      incomplete ??= e;
     }
   }
-  return Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
+  final found = await Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
+  if (incomplete != null) throw SlashCommandsIncomplete(found, incomplete);
+  return found;
 };
 
 /// [codexPluginRoots] of [out], by a closure that holds only its input, as
