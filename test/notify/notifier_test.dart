@@ -181,6 +181,25 @@ void main() {
           await showing;
           expect(linux.visible, isEmpty);
         });
+
+        // The plugin forgets the desktop id as the cancel starts, so a newer
+        // show makes a new alert, which the late close leaves up (#39).
+        test('a cancel answered late leaves a newer alert up', () async {
+          final notifier = await init();
+          await notifier.show(host, alert);
+          final old = linux.desktopIds.single;
+          final cancelAnswer = linux.cancelAnswer = Completer();
+          final cancelling = notifier.cancel('h1', 'p2');
+          await notifier.show(host, alert);
+          expect(linux.visible, [id, id]);
+          final newer = linux.desktopIds.singleWhere((d) => d != old);
+          cancelAnswer.complete();
+          await cancelling;
+          expect(linux.cancelled, [id]);
+          expect(linux.desktopIds, [newer]);
+          await notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
+        });
       });
 
       test('the alert of another pane does not wait', () async {
@@ -244,7 +263,8 @@ NotificationAppLaunchDetails _launched(String payload) =>
 /// keeps one desktop id per notification and learns it only once the
 /// desktop answered a show, which replaces the notification of the id it
 /// had when it started: with [showAnswer], the next show waits for it. With
-/// [cancelAnswer], the next cancel waits for it.
+/// [cancelAnswer], the next cancel waits for it; like the real one, it
+/// forgets the desktop id as it starts and closes that alert when answered.
 class _Linux extends LinuxFlutterLocalNotificationsPlugin {
   Completer<void>? showAnswer;
   Completer<void>? cancelAnswer;
@@ -256,6 +276,9 @@ class _Linux extends LinuxFlutterLocalNotificationsPlugin {
 
   /// The ids of the notifications on the desktop, one per notification.
   List<int> get visible => _desktop.values.toList();
+
+  /// The desktop ids of the notifications on the desktop.
+  List<int> get desktopIds => _desktop.keys.toList();
   LinuxInitializationSettings? settings;
   DidReceiveNotificationResponseCallback? onResponse;
   final shown =
@@ -306,15 +329,12 @@ class _Linux extends LinuxFlutterLocalNotificationsPlugin {
 
   @override
   Future<void> cancel({required int id}) async {
-    final desktopId = _desktopIds[id];
+    final desktopId = _desktopIds.remove(id);
     final answer = cancelAnswer;
     cancelAnswer = null;
     await answer?.future;
     cancelled.add(id);
-    if (desktopId != null) {
-      _desktop.remove(desktopId);
-      _desktopIds.remove(id);
-    }
+    if (desktopId != null) _desktop.remove(desktopId);
   }
 }
 
