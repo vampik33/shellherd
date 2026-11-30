@@ -48,6 +48,32 @@ Future<void> main() async {
     return wrongHc.path;
   }
 
+  test(
+    'finds its core when the hc config puts sockets elsewhere',
+    skip: skip,
+    () async {
+      final dir = await Directory.systemTemp.createTemp('shellherd-hc-');
+      addTearDown(() => dir.delete(recursive: true));
+      File('${dir.path}/herdr-core/config.toml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('socket = "${dir.path}/elsewhere.sock"\n');
+      final hc = (await Process.run('which', ['hc'])).stdout.toString().trim();
+      // An hc with that config, as a user's own could be.
+      final configuredHc = File('${dir.path}/hc')
+        ..writeAsStringSync(
+          '#!/bin/sh\nXDG_CONFIG_HOME=${dir.path} exec $hc "\$@"\n',
+        );
+      await Process.run('chmod', ['+x', configuredHc.path]);
+
+      final session = await HcTestSession.start(program: configuredHc.path);
+      addTearDown(session.stop);
+      expect(await answers(session), isTrue);
+      await session.stop();
+      expect(await answers(session), isFalse);
+      expect(File('${dir.path}/elsewhere.sock').existsSync(), isFalse);
+    },
+  );
+
   test('stops nothing when hc started another core', skip: skip, () async {
     // A core of its own stands in for the user's.
     final other = await HcTestSession.start();

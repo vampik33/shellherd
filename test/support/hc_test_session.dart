@@ -5,15 +5,17 @@ import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_errors.dart';
 
 import 'herdr_test_session.dart';
+import 'poll.dart';
 
 /// A throwaway herdr-core in its own named session, with its own socket
 /// and state directory.
 ///
 /// It must never reach the user's own core. A shell inside the Herdr app
 /// has `HC_TERMINAL_SOCKET` pointing at that core, so every `hc` command
-/// here runs without the `HC_TERMINAL_*` variables, and [stop] sends
-/// `server.stop` over [socketPath] only to the core `hc server start`
-/// reported. [stop] also deletes its state directory.
+/// here runs without the `HC_TERMINAL_*` variables, with `HC_SOCKET` set
+/// to [socketPath] over any `socket` in the user's hc config, and [stop]
+/// sends `server.stop` over [socketPath] only to the core
+/// `hc server start` reported. [stop] also deletes its state directory.
 class HcTestSession {
   HcTestSession._(this.name, this.socketPath, this._program);
 
@@ -65,6 +67,7 @@ class HcTestSession {
     for (final MapEntry(:key, :value) in Platform.environment.entries)
       if (!key.startsWith('HC_')) key: value,
     'HC_SESSION': name,
+    'HC_SOCKET': socketPath,
   };
 
   /// Starts a core in a session of its own. [program] stands in for `hc`.
@@ -134,8 +137,16 @@ class HcTestSession {
 
   Future<void> stop() async {
     final coreId = _coreId;
-    _coreId = null;
-    if (coreId != null) await _coreAtSocket(stopIf: coreId);
+    if (coreId != null) {
+      await _coreAtSocket(stopIf: coreId);
+      // The core removes its socket as it stops; until then it may still
+      // run, so its id stays for another try.
+      await until(
+        () => !File(socketPath).existsSync(),
+        'the test core at $socketPath stopped',
+      );
+      _coreId = null;
+    }
     final state = Directory('$_stateDir/$name');
     if (name.startsWith('shellherd-test-') && state.existsSync()) {
       await state.delete(recursive: true);
