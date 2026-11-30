@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Table tests of verify.sh's pure parts: what auto picks, the bump rule and the hygiene
+# rules, plus the whole tracked tree as one added diff (it must pass hygiene).
+#   bash .claude/skills/verify/tests/pick_test.sh
+set -uo pipefail
+v="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/verify.sh"
+repo="$(cd "$(dirname "$v")/../../.." && pwd -P)"
+failed=0
+
+check() { # $1 = what, $2 = expected, $3 = got
+  if [ "$2" = "$3" ]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1: expected '$2', got '$3'"
+    failed=1
+  fi
+}
+
+picks() { # $1 = expected tiers, rest = changed paths
+  local want="$1"
+  shift
+  check "pick $*" "tiers: $want" "$("$v" --pick "$@")"
+}
+
+picks "" README.md
+picks "" REVIEW.md .claude/rules/herdr.md LICENSE
+picks "full run" # no change at all (main after a merge)
+picks "bump" pubspec.yaml#version
+picks "bump" pubspec.yaml#version CLAUDE.md
+picks "full run bump" pubspec.yaml#version lib/main.dart
+picks "full run apk" pubspec.yaml
+picks "full run apk" pubspec.lock
+picks "full run" lib/ssh/host.dart
+picks "quick" test/notify/notifier_test.dart
+picks "full" test/ui/app_flow_live_test.dart
+picks "full" test/herdr/hc_schema_contract_test.dart
+picks "full" test/ssh/pam_login_docker_test.dart
+picks "full" test/gone_test.dart
+picks "full" test/support/poll.dart
+picks "full" dart_test.yaml
+picks "quick run" integration_test/run_test.dart
+picks "quick run" linux/runner/my_application.cc
+picks "quick run" assets/fonts/Geist.ttf
+picks "quick apk" android/app/src/main/AndroidManifest.xml
+picks "quick" .github/workflows/ci.yml analysis_options.yaml
+picks "full run self-test" .claude/skills/verify/verify.sh
+picks "full run apk" README.md pubspec.yaml android/build.gradle.kts
+
+bump() { # $1 = expected exit code, rest = bump_check arguments
+  local want="$1" rc
+  shift
+  "$v" --bump-check "$@" >/dev/null
+  rc=$?
+  check "bump $*" "$want" "$rc"
+}
+
+bump 0 0.1.15+16 0.1.14+15
+bump 0 0.2.0+16 0.1.14+15
+bump 0 1.0.0+16 0.9.9+15
+bump 0 0.1.10+11 0.1.9+10
+bump 1 0.1.15+15 0.1.14+15
+bump 1 0.1.15+17 0.1.14+15
+bump 1 0.1.14+16 0.1.14+15
+bump 1 0.1.13+16 0.1.14+15
+bump 1 0.1.9+16 0.1.10+15
+bump 1 0.1.15 0.1.14+15
+bump 1 0.1.15+16 0.1.14+15 1
+
+hygiene() { # $1 = expected exit code, $2 = an added line
+  local rc
+  "$v" --hygiene-lines <<<"$2" >/dev/null
+  rc=$?
+  check "hygiene: $2" "$1" "$rc"
+}
+
+hygiene 0 "final dir = '/home/u/work';"
+hygiene 0 "ListenAddress 127.0.0.1"
+hygiene 0 "ssh-ed25519 AAAA key-comment@openssh.com"
+hygiene 0 "a@b.example and docs at 192.0.2.10"
+hygiene 0 "version 1.2.3 and 10.0 and 2026-11-30"
+hygiene 0 "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+# Each bad sample is split in two, so this file itself passes hygiene.
+hygiene 1 "cd /ho""me/someone/project"
+hygiene 1 "open /Us""ers/someone/Library"
+hygiene 1 "ssh dev@10.1.2"".3"
+hygiene 1 "server 8.8.8"".8"
+hygiene 1 "mail someone@gmail"".com"
+global=$(git config --global user.email 2>/dev/null || true)
+if [ -n "$global" ]; then
+  # The line is built here and never printed.
+  "$v" --hygiene-lines <<<"author $global" >/dev/null
+  check "hygiene: the global git email" 1 "$?"
+fi
+
+# Every tracked text file as an added diff: today's tree passes the rules.
+tree=$(cd "$repo" && git ls-files -z -- . ':(exclude)pubspec.lock' | xargs -0 grep -Ih '' | "$v" --hygiene-lines)
+check "hygiene: the whole tracked tree" "" "$tree"
+
+exit "$failed"
