@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/herdr_app.dart';
 
@@ -25,14 +27,24 @@ void main() {
   }
 
   /// Runs [command] as the SSH server would, through a login shell
-  /// [shell], with [path] as PATH and [dir] as HOME.
-  Future<ProcessResult> run(String command, {String shell = 'sh', String? path}) =>
-      Process.run(
-        shell,
-        ['-c', command],
-        environment: {'PATH': path ?? '${dir.path}/bin:/usr/bin:/bin', 'HOME': dir.path},
-        includeParentEnvironment: false,
-      );
+  /// [shell] (a program and its arguments), with [path] as PATH and [dir]
+  /// as HOME.
+  Future<ProcessResult> run(
+    String command, {
+    String shell = 'sh',
+    String? path,
+  }) {
+    final [program, ...args] = shell.split(' ');
+    return Process.run(
+      program,
+      [...args, '-c', command],
+      environment: {
+        'PATH': path ?? '${dir.path}/bin:/usr/bin:/bin',
+        'HOME': dir.path,
+      },
+      includeParentEnvironment: false,
+    );
+  }
 
   group('herdrAppCommand', () {
     test('runs herdr-app do with the arguments as one JSON object', () async {
@@ -64,6 +76,20 @@ void main() {
       );
     });
 
+    test(
+      'needs no base64, whose decode flag older macOS does not take',
+      () async {
+        await fakeApp('${dir.path}/bin/herdr-app');
+        await File('${dir.path}/bin/base64').writeAsString(
+          '#!/bin/sh\necho "base64: invalid option -- d" >&2\nexit 64\n',
+        );
+        await Process.run('chmod', ['+x', '${dir.path}/bin/base64']);
+        final r = await run(herdrAppCommand('space.close', {'id': 'sp1'}));
+        expect(r.exitCode, 0, reason: '${r.stdout}');
+        expect((r.stdout as String).split('\n')[2], '{"id":"sp1"}');
+      },
+    );
+
     test('takes only command names', () {
       for (final bad in ['', 'space.new; rm -rf ~', 'Space.New', 'space.', '.x', 'a b']) {
         expect(() => herdrAppCommand(bad, {}), throwsArgumentError, reason: bad);
@@ -75,10 +101,12 @@ void main() {
         'name': "it's \\ \"\$(rm -rf ~)\" `id`",
         'folder': '~/a b/\n',
       });
-      // shQuote's own quotes are the only ones, so fish reads it as sh does.
+      // shQuote's own quotes are the only ones, and each backslash starts
+      // an octal escape, never \' or \\: so fish reads it as sh does.
       final inner = command.substring("sh -c '".length, command.length - 1);
       expect(inner, isNot(contains("'")));
-      expect(inner, isNot(contains(r'\')));
+      expect(inner, contains(r'\'));
+      expect(inner, isNot(matches(RegExp(r'\\(?![0-7]{3})'))));
     });
 
     /// Text with what shells treat as special, and any Unicode.
@@ -94,10 +122,13 @@ void main() {
 
     test('any name and folder arrive as they were typed', () async {
       await fakeApp('${dir.path}/bin/herdr-app');
+      bool has(String program) =>
+          Process.runSync('sh', ['-c', 'command -v $program']).exitCode == 0;
       final shells = [
         'sh',
-        for (final s in ['bash', 'fish'])
-          if (Process.runSync('sh', ['-c', 'command -v $s']).exitCode == 0) s,
+        for (final s in ['dash', 'bash', 'fish'])
+          if (has(s)) s,
+        if (has('busybox')) 'busybox sh',
       ];
       final random = Random(11);
       for (var i = 0; i < 60; i++) {
@@ -110,6 +141,40 @@ void main() {
           expect(jsonDecode(lines[2]), args, reason: '$shell: ${jsonEncode(args)}');
         }
       }
+    });
+  });
+
+  group('sshHerdrApp', () {
+    Matcher fails(Object message) => throwsA(
+      isA<HerdrAppException>().having((e) => e.message, 'message', message),
+    );
+
+    for (final error in [
+      SSHChannelOpenError(2, 'open failed'),
+      SSHStateError('Transport is closed'),
+    ]) {
+      test('a link that fails with ${error.runtimeType} is a '
+          'HerdrAppException', () async {
+        await expectLater(
+          sshHerdrApp(_Ssh(error))('space.close', {'id': 'sp1'}),
+          fails(
+            allOf(contains('$error'), endsWith('It may have happened anyway.')),
+          ),
+        );
+      });
+    }
+
+    test('no answer says that it may have happened anyway', () async {
+      await expectLater(
+        sshHerdrApp(_Ssh(null), timeout: const Duration(seconds: 1))(
+          'space.new',
+          {'name': 'api'},
+        ),
+        fails(
+          'The Herdr app did not answer within 1 s. It may have happened '
+          'anyway.',
+        ),
+      );
     });
   });
 
@@ -146,4 +211,23 @@ void main() {
       );
     });
   });
+}
+
+/// An SSH link whose exec fails with [error], or never answers without
+/// one.
+class _Ssh extends Fake implements SSHClient {
+  _Ssh(this.error);
+
+  final Object? error;
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) => switch (error) {
+    final error? => Future.error(error),
+    null => Completer<SSHSession>().future,
+  };
 }
