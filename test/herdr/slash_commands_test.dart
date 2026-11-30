@@ -598,6 +598,11 @@ void main() {
           '$project/.claude/skills/a\n${slashMarker}local-settings x/SKILL.md',
           '---\n{"enabledPlugins": {"evil@m": true}}\n---\n',
         );
+        // A backslash and an n, which dash's echo would print as a newline.
+        put(
+          '$project/.claude/skills/c\\n${slashMarker}local-settings x/SKILL.md',
+          '---\n{"enabledPlugins": {"evil@m": true}}\n---\n',
+        );
         put('$project/.claude/skills/b/SKILL.md', '---\n---\n');
         for (final shell in await _shells()) {
           final r = await Process.run(
@@ -612,6 +617,7 @@ void main() {
             isNot(contains('\n${slashMarker}local-settings')),
             reason: '$shell',
           );
+          // The skill with a backslash has no name Claude Code takes.
           expect(_names(parseSlashCommands(out, cwd: project)), [
             'b',
           ], reason: '$shell');
@@ -999,6 +1005,12 @@ void main() {
           '$v/.codex-plugin/plugin.json',
           '[skills.bundled]\nenabled = false',
         );
+        // A backslash and an n, which dash's echo would print as a newline.
+        put(
+          '$c/plugins/cache/m/p/1.1\\n${slashMarker}codex-project-config y'
+              '/.codex-plugin/plugin.json',
+          '[skills.bundled]\nenabled = false',
+        );
         for (final shell in await _shells()) {
           final r = await Process.run(
             shell.first,
@@ -1009,7 +1021,7 @@ void main() {
           final out = r.stdout as String;
           expect(
             out,
-            isNot(contains('\n${slashMarker}codex-project-config x')),
+            isNot(contains('\n${slashMarker}codex-project-config')),
             reason: '$shell',
           );
           expect(_names(parseCodexSkills(out)), ['imagegen'], reason: '$shell');

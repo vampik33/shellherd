@@ -314,13 +314,14 @@ const _walkPlugin = [
 
 /// Defines `rec`, which prints the line that starts a record of kind $1
 /// for the path $2. A path with a newline would start another record after
-/// it: for one, it prints nothing and fails.
+/// it: for one, it prints nothing and fails. Through `printf %s`: dash's
+/// echo turns a backslash and an n in its argument into a newline.
 const _record = [
   "nl='",
   "'",
   'rec() {',
   '  case \$2 in *"\$nl"*) return 1 ;; esac',
-  '  echo "$slashMarker\$1 \$2"',
+  '  printf %s "$slashMarker\$1 \$2"; echo',
   '}',
 ];
 
