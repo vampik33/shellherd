@@ -26,7 +26,7 @@ void main() {
   Host host(SshAuth auth) => Host(
     id: 'h1',
     label: 'workbox',
-    address: 'workbox.invalid',
+    address: 'workbox',
     user: 'dev',
     auth: auth,
     keyId: auth == SshAuth.key ? 'k1' : null,
@@ -50,11 +50,11 @@ void main() {
       ('is no JSON', 'x'),
       (
         'has an entry without a fingerprint',
-        '{"workbox.invalid:22": {"type": "ssh-ed25519"}}',
+        '{"workbox:22": {"type": "ssh-ed25519"}}',
       ),
       // Not a first use: a pin that does not read is no missing pin.
-      ('has an entry that is no object', '{"workbox.invalid:22": "x"}'),
-      ('has an empty entry', '{"workbox.invalid:22": null}'),
+      ('has an entry that is no object', '{"workbox:22": "x"}'),
+      ('has an empty entry', '{"workbox:22": null}'),
     ]) {
       test(
         'a known hosts file that $what fails as SshKnownHostsError',
@@ -77,17 +77,14 @@ void main() {
     ]) {
       test('a ${auth.name} host whose $what is gone fails as '
           'SshSecretsMissing, not as a refused login', () async {
-        await KnownHosts(JsonFile(knownHostsFile())).trust(
-          'workbox.invalid',
-          22,
-          const HostKey('ssh-ed25519', 'SHA256:x'),
-        );
+        await KnownHosts(JsonFile(knownHostsFile()))
+            .trust('workbox', 22, const HostKey('ssh-ed25519', 'SHA256:x'));
         final error = await failure(host(auth));
         expect(error, isA<SshSecretsMissing>());
         final banner = sshFailureBanner(error, ('Retry', () {}));
         expect(
           banner.message,
-          'The saved $what for dev@workbox.invalid is missing or does not '
+          'The saved $what for dev@workbox is missing or does not '
           'read on this phone. Edit the host.',
         );
         expect(banner.action, isNull, reason: 'trying again cannot help');
@@ -96,15 +93,14 @@ void main() {
 
     test('a host with no trusted key and no saved key fails before it asks '
         'or reaches the network', () async {
-      // connector() fails a trust prompt; workbox.invalid has no address.
+      // connector() fails a trust prompt, and the login fails first.
       final error = await failure(host(SshAuth.key));
       expect(error, isA<SshSecretsMissing>());
     });
 
     test('a saved key that does not parse shows none of it', () async {
-      await KnownHosts(
-        JsonFile(knownHostsFile()),
-      ).trust('workbox.invalid', 22, const HostKey('ssh-ed25519', 'SHA256:x'));
+      await KnownHosts(JsonFile(knownHostsFile()))
+          .trust('workbox', 22, const HostKey('ssh-ed25519', 'SHA256:x'));
       const secret = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmU';
       final secrets = MemorySecretStore()
         ..values['ssh-key.k1'] =
@@ -119,7 +115,7 @@ void main() {
       }
       expect(
         banner.message,
-        'The saved key for dev@workbox.invalid is missing or does not read '
+        'The saved key for dev@workbox is missing or does not read '
         'on this phone. Edit the host.',
       );
     });
