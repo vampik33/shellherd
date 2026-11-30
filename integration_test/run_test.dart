@@ -365,8 +365,10 @@ void main() {
       );
       // The watcher, on its own link, may still be on its way to that turn.
       // A marker agent that blocks after it comes to the watcher in a later
-      // snapshot; its Close later still. The plugin sends its calls in
-      // order, so a Notify for the turn would be in notify.log by then.
+      // snapshot; its Close later still. The notifier orders calls only per
+      // notification, so a Notify for the turn can still land after that
+      // Close: the log is read once, here, and the next check counts every
+      // Notify after this read.
       final marker = await hc.run(['sh', '-c', HcTestSession.agentScript]);
       await HcPaneApi(hc).submit(
         marker,
@@ -379,22 +381,22 @@ void main() {
         from: paneOpen,
       );
       await hc.request('terminal.kill', {'terminal': marker});
-      final markerClosed = await notified(
+      await notified(
         (l) => l == 'Close ${markerShown.split(' ')[1]}',
         'Close of the marker agent\'s notification once it ended',
         from: paneOpen,
       );
-      final whileOpen = notifyLines()
+      final beforeLeaving = notifyLines();
+      final whileOpen = beforeLeaving
           .skip(paneOpen)
-          .takeWhile((l) => l != markerClosed)
           .where((l) => l.startsWith('Notify ') && l != markerShown);
       if (whileOpen.isNotEmpty) {
         fail('a turn that ended with its pane open notified: $whileOpen');
       }
 
       // One that ends with the screen of hcbox open but not the pane is
-      // done, and notifies.
-      final left = notifyLines().length;
+      // done, and notifies, once.
+      final left = beforeLeaving.length;
       await backToHosts();
       await tester.tap(find.text('hcbox'));
       await untilFound(tester, find.text('Pick a pane'));
