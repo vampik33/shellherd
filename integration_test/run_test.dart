@@ -58,13 +58,6 @@ String? unsafe(Map<String, String> env, int uid) {
   return null;
 }
 
-/// [part] in a text or rich text on the screen.
-Finder showing(String part) => find.byWidgetPredicate(
-  (w) =>
-      (w is RichText && w.text.toPlainText().contains(part)) ||
-      (w is Text && (w.data ?? '').contains(part)),
-);
-
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   final env = Platform.environment;
@@ -275,12 +268,12 @@ void main() {
       await untilFound(tester, find.text('working'));
 
       await tester.tap(find.text('work › 1').first);
-      await untilFound(tester, showing('agent-ready'));
+      await untilFound(tester, find.textContaining('agent-ready', findRichText: true));
       await untilFound(tester, find.byType(TextField));
       await tester.enterText(find.byType(TextField), 'hello-run');
       await tester.pump();
       await tester.tap(find.byTooltip('Send'));
-      await untilFound(tester, showing('got hello-run'));
+      await untilFound(tester, find.textContaining('got hello-run', findRichText: true));
       await screenshot(tester, 'pane');
 
       await tester.pumpWidget(const SizedBox()); // closes the connections
