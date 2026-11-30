@@ -80,7 +80,7 @@ class HcClient {
   Future<List<HcTerminal>> terminals() async {
     const method = 'terminal.list';
     final r = await request(method);
-    return jsonList(r, 'terminals', HcTerminal.fromJson);
+    return jsonEntries(r, 'terminals', HcTerminal.fromJson);
   }
 
   /// [terminal] as the core sees it now.
