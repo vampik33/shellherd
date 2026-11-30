@@ -100,6 +100,40 @@ void main() {
       expect(sessions.known, isEmpty);
     });
 
+    test('one lookup that misses a known session keeps it, as a file read '
+        'while it is rewritten; two in a row drop it', () async {
+      start(refresh: const Duration(milliseconds: 40));
+      sessions.want({1});
+      await until(() => changes == 1, 'the first lookup');
+      var gate = hold = Completer();
+      final lookups = asked.length;
+      await until(() => asked.length == lookups + 1, 'a refresh');
+      // Gone for this lookup only.
+      files.remove(1);
+      final miss = gate;
+      gate = hold = Completer();
+      miss.complete();
+      await until(() => asked.length == lookups + 2, 'the next refresh');
+      expect(sessions.known, {1: _id1}, reason: 'one miss');
+      expect(changes, 1);
+      files[1] = _id1;
+      var found = gate;
+      gate = hold = Completer();
+      found.complete();
+      await until(() => asked.length == lookups + 3, 'one more');
+      files.remove(1);
+      found = gate;
+      gate = hold = Completer();
+      found.complete();
+      await until(() => asked.length == lookups + 4, 'one more');
+      expect(sessions.known, {1: _id1}, reason: 'a miss after a hit');
+      expect(changes, 1);
+      hold = null;
+      gate.complete();
+      await until(() => changes == 2, 'the second miss in a row');
+      expect(sessions.known, isEmpty);
+    });
+
     test('a failed lookup keeps what was known and tries again', () async {
       start(refresh: const Duration(milliseconds: 40));
       sessions.want({1});
