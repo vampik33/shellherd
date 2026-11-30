@@ -829,9 +829,11 @@ Map<String, ({String namespace, List<String> roots})> _activePlugins(
 
 /// The directories, normalized, whose skills count for the plugin
 /// version [dir] with the manifest [json], as Codex reads its `skills`: a
-/// path or a list of paths, each `./` and more, without a `..` segment.
-/// Other entries are left out; with none left, or another type, `skills`.
-/// The commands Codex made skills on install count too.
+/// path or a list of paths, each as [_inPlugin] takes it. Others are left
+/// out; with none that [_pluginPathForm] takes, or another type, `skills`:
+/// one that only the remote shell could misread is not read, but replaces
+/// `skills` all the same, as in Codex. The commands Codex made skills on
+/// install count too.
 List<String> _pluginSkillRoots(String dir, Object? json) {
   final declared = switch (json) {
     {'skills': final String path} => [path],
@@ -840,16 +842,10 @@ List<String> _pluginSkillRoots(String dir, Object? json) {
       paths.cast<String>(),
     _ => const <String>[],
   };
-  final roots = [
-    for (final path in declared)
-      if (path.startsWith('./') &&
-          path.length > 2 &&
-          !path.startsWith('/', 2) &&
-          !path.substring(2).split('/').contains('..'))
-        p.posix.normalize('$dir/$path'),
-  ];
+  final roots = [for (final path in declared) ?_inPlugin(dir, path)];
+  final replaced = declared.any((path) => _pluginPathForm(path));
   return [
-    if (roots.isEmpty) p.posix.normalize('$dir/skills') else ...roots,
+    if (!replaced) p.posix.normalize('$dir/skills') else ...roots,
     p.posix.normalize('$dir/$_migratedCommands'),
   ];
 }
@@ -1173,17 +1169,23 @@ _Manifest _manifest(String dir, Object? json) {
   );
 }
 
-/// [path] of a manifest, as Claude Code takes one, in the plugin's [dir],
-/// normalized: `./` and more, with no `..` segment; with [root], also `.`
-/// or `./` for [dir]. Null for another, or for one that [_quotable] does
-/// not take.
+/// [path] of a plugin's manifest in the plugin's [dir], normalized, as
+/// Claude Code and Codex take one ([_pluginPathForm]) and one that
+/// [_quotable] takes, which goes to the remote shell. Null for another.
 String? _inPlugin(String dir, String path, {bool root = false}) {
-  if (root && (path == '.' || path == './')) return p.posix.normalize(dir);
-  if (!path.startsWith('./') || path.length <= 2 || path.startsWith('/', 2)) {
-    return null;
-  }
-  if (path.split('/').contains('..') || !_quotable(path)) return null;
+  if (!_pluginPathForm(path, root: root) || !_quotable(path)) return null;
   return p.posix.normalize('$dir/$path');
+}
+
+/// [path] of a plugin's manifest has the form Claude Code and Codex take:
+/// `./` and more, with no `..` segment; with [root], also `.` or `./`,
+/// the plugin's own directory.
+bool _pluginPathForm(String path, {bool root = false}) {
+  if (root && (path == '.' || path == './')) return true;
+  return path.startsWith('./') &&
+      path.length > 2 &&
+      !path.startsWith('/', 2) &&
+      !path.split('/').contains('..');
 }
 
 /// A command or a skill of [r], a `plugin-command` or `plugin-skill` of

@@ -1989,6 +1989,36 @@ name = "mine"
       expect(roots, ['/h/codex/plugins/cache/m/a/1.0.0/x;echo INJECTED;']);
     });
 
+    test('a root that is not read still replaces skills/, as in Codex', () {
+      for (final manifest in [
+        r'{"skills": ["./b\\"]}',
+        r'{"skills": "./x\ty"}',
+      ]) {
+        final out = [
+          plugin('a', manifest),
+          _rec(
+            'codex-plugin-skill',
+            '/h/codex/plugins/cache/m/a/1.0.0/skills/s/SKILL.md',
+            'description: d',
+          ),
+          config(['a']),
+        ].join('\n');
+        expect(codexPluginRoots(out), isEmpty, reason: manifest);
+        expect(parseCodexSkills(out), isEmpty, reason: manifest);
+      }
+      // A root with none such left: skills/.
+      final out = [
+        plugin('a', r'{"skills": ["../up", "x"]}'),
+        _rec(
+          'codex-plugin-skill',
+          '/h/codex/plugins/cache/m/a/1.0.0/skills/s/SKILL.md',
+          'description: d',
+        ),
+        config(['a']),
+      ].join('\n');
+      expect(_names(parseCodexSkills(out)), ['a:s']);
+    });
+
     test('at most 50', () {
       final many = [for (var i = 0; i < 60; i++) '"./r$i"'].join(', ');
       final out = [
