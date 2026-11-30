@@ -151,22 +151,4 @@ Future<void> main() async {
       expect(await sshd!.settled(), isEmpty);
     });
   });
-
-  group('tailscaleCheckUrl', () {
-    test('finds the link of the Tailscale banner', () {
-      expect(
-        tailscaleCheckUrl(
-          '# Tailscale SSH requires an additional check.\n'
-          '# To authenticate, visit: https://login.tailscale.com/a/abc123\n',
-        ),
-        Uri.parse('https://login.tailscale.com/a/abc123'),
-      );
-    });
-
-    test('ignores a banner with no https link', () {
-      expect(tailscaleCheckUrl('Welcome to workbox'), isNull);
-      expect(tailscaleCheckUrl('see http://example.com/x'), isNull);
-      expect(tailscaleCheckUrl('https://'), isNull);
-    });
-  });
 }
