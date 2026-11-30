@@ -192,9 +192,14 @@ class SshShellSession implements ShellSession {
 /// Turns off what a program of an earlier session left on: a program that
 /// lost its connection (vim, less) never left the alternate screen or
 /// turned off mouse reports or a hidden cursor. xterm.dart has no full
-/// reset (RIS), so this sets each mode that it supports.
+/// reset (RIS), so this sets each mode that it supports. Line drawing left
+/// on would print letters as lines: G0 and G1 go back to ASCII, and G0 is
+/// in use.
 void resetTerminalModes(Terminal t) => t
   ..useMainBuffer()
+  ..designateCharset(0, _ascii)
+  ..designateCharset(1, _ascii)
+  ..shiftIn()
   ..resetCursorStyle()
   ..setMargins(0)
   ..setCursorKeysMode(false)
@@ -212,3 +217,6 @@ void resetTerminalModes(Terminal t) => t
   ..setInsertMode(false)
   ..setLineFeedMode(false)
   ..notifyListeners();
+
+/// The name of the ASCII character set in ESC ( B.
+final _ascii = 'B'.codeUnitAt(0);
