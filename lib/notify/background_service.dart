@@ -169,15 +169,27 @@ class _WatchTask extends TaskHandler {
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     _log('onStart, started by ${starter.name}');
-    final services = AppServices(
-      dataDir: await getApplicationSupportDirectory(),
-      secrets: SecureSecretStore(),
-    );
-    final hub = _hub = WatchHub.ssh(
-      services.hosts,
-      services.watchConnector,
-      await LocalNotifier.init(),
-    );
+    final WatchHub hub;
+    try {
+      final services = AppServices(
+        dataDir: await getApplicationSupportDirectory(),
+        secrets: SecureSecretStore(),
+      );
+      hub = _hub = WatchHub.ssh(
+        services.hosts,
+        services.watchConnector,
+        await LocalNotifier.init(),
+      );
+    } catch (e) {
+      // Not a service that runs, with its notification, watching nothing.
+      _log('cannot start: $e: stopping');
+      unawaited(
+        FlutterForegroundTask.stopService().then(
+          (result) => _log('stop after a failed start: ${_describe(result)}'),
+        ),
+      );
+      return;
+    }
     hub.summary.addListener(
       () => unawaited(
         FlutterForegroundTask.updateService(
@@ -245,7 +257,12 @@ class _WatchTask extends TaskHandler {
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     _log('onDestroy${isTimeout ? ', timed out' : ''}');
-    _hub?.dispose();
+    final hub = _hub;
     _hub = null;
+    try {
+      await hub?.close();
+    } catch (e) {
+      debugPrint('shellherd watch: cannot read the hosts: $e');
+    }
   }
 }

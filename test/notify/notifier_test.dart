@@ -59,6 +59,36 @@ void main() {
         expect(taps, [const PaneTarget('h1', 'p2')]);
       });
 
+      // The plugin's D-Bus client never connects again after a failed
+      // connect, so a set-up that fails must not have set it up.
+      test('a failed set-up leaves the plugin to a later one', () async {
+        linux.answerCapabilities = () async =>
+            throw StateError('no notification server');
+        await expectLater(LocalNotifier.init(), throwsStateError);
+        expect(linux.settings, isNull);
+        linux.answerCapabilities = () async {};
+        await LocalNotifier.init();
+        expect(linux.settings?.defaultActionName, 'Open');
+      });
+
+      // The plugin connects to the desktop only on its first call.
+      test('a desktop with no notification server fails the set-up', () async {
+        linux.answerCapabilities = () async =>
+            throw StateError('no notification server');
+        await expectLater(LocalNotifier.init(), throwsStateError);
+      });
+
+      test(
+        'a notification server that does not answer fails the set-up',
+        () async {
+          linux.answerCapabilities = () => Completer<void>().future;
+          await expectLater(
+            LocalNotifier.init(linuxDeadline: const Duration(milliseconds: 10)),
+            throwsA(isA<TimeoutException>()),
+          );
+        },
+      );
+
       test('shows and cancels alerts on the Linux plugin', () async {
         final notifier = await LocalNotifier.init();
         await notifier.show(host, alert);
@@ -97,7 +127,7 @@ void main() {
         answer.completeError(StateError('no notification server'));
         await expectLater(showing, throwsStateError);
         await cancelling;
-        expect(linux.cancelled, [id]);
+        expect(linux.cancelAsked, [id]);
       });
 
       group('with the desktop late', () {
@@ -109,12 +139,12 @@ void main() {
           linux.showAnswer = Completer();
           unawaited(notifier.show(host, alert));
           await notifier.cancel('h1', 'p2');
-          expect(linux.cancelled, [id]);
+          expect(linux.cancelAsked, [id]);
           unawaited(notifier.show(host, alert));
           await pumpEventQueue();
           expect(linux.shown, hasLength(1));
           await notifier.cancel('h1', 'p2');
-          expect(linux.cancelled, [id, id]);
+          expect(linux.cancelAsked, [id, id]);
           expect(linux.shown, hasLength(1));
         });
 
@@ -138,10 +168,11 @@ void main() {
           final answer = linux.showAnswer = Completer();
           final showing = notifier.show(host, alert);
           await notifier.cancel('h1', 'p2');
-          expect(linux.cancelled, [id]);
+          expect(linux.cancelAsked, [id]);
           answer.complete();
           await showing;
-          expect(linux.cancelled, [id, id]);
+          expect(linux.cancelAsked, [id, id]);
+          expect(linux.cancelled, [id]);
           expect(linux.visible, isEmpty);
         });
 
@@ -153,8 +184,22 @@ void main() {
           final again = notifier.show(host, alert);
           answer.complete();
           await Future.wait([showing, again]);
-          expect(linux.cancelled, [id]);
+          expect(linux.cancelAsked, [id]);
           expect(linux.visible, [id]);
+        });
+
+        test('a failed close of a show it answered late does not fail the '
+            'show', () async {
+          final notifier = await init();
+          final answer = linux.showAnswer = Completer();
+          final showing = notifier.show(host, alert);
+          await notifier.cancel('h1', 'p2');
+          final close = linux.cancelAnswer = Completer();
+          answer.complete();
+          await pumpEventQueue();
+          expect(linux.cancelAsked, [id, id]);
+          close.completeError(StateError('no notification server'));
+          await showing;
         });
 
         test('a show that fails late is not closed again', () async {
@@ -164,12 +209,14 @@ void main() {
           await notifier.cancel('h1', 'p2');
           answer.completeError(StateError('no notification server'));
           await expectLater(showing, throwsStateError);
-          expect(linux.cancelled, [id]);
+          expect(linux.cancelAsked, [id]);
         });
 
         // The late cancel's cleanup must not drop the queue of a later show.
         test('a cancel answered late leaves a newer show in order', () async {
           final notifier = await init();
+          // Only a cancel with a desktop id to close asks the desktop.
+          await notifier.show(host, alert);
           final cancelAnswer = linux.cancelAnswer = Completer();
           final cancelling = notifier.cancel('h1', 'p2');
           await notifier.cancel('h1', 'p2');
@@ -209,7 +256,7 @@ void main() {
         final answer = linux.showAnswer = Completer();
         final showing = notifier.show(host, alert);
         await notifier.cancel('h1', 'p3');
-        expect(linux.cancelled, [notificationId('h1', 'p3')]);
+        expect(linux.cancelAsked, [notificationId('h1', 'p3')]);
         answer.complete();
         await showing;
         expect(linux.visible, [id]);

@@ -67,11 +67,20 @@ class WatchHub {
     ];
     if (_disposed) return;
     final wanted = {for (final h in hosts) h.id: h};
+    final alerted = <String, Set<String>>{};
     for (final MapEntry(key: id, value: watcher) in _watchers.entries.toList()) {
       final host = wanted[id];
       if (host != null && _settings(host) == _settings(watcher.host)) {
         watcher.connection.connect();
       } else {
+        // A changed host gets a new watcher, which takes its alerts over
+        // if it watches the same agents; one that points elsewhere could
+        // find other agents under the same pane ids.
+        if (host != null && _sameAgents(host, watcher.host)) {
+          alerted[id] = watcher.alerted;
+        } else {
+          unawaited(watcher.cancelAlerts());
+        }
         _stop(id);
       }
     }
@@ -81,6 +90,7 @@ class WatchHub {
         host,
         connect(host),
         notifier: notifier,
+        alerted: alerted[host.id] ?? const {},
       );
       watcher.connection.state.addListener(_summarize);
       watcher.start();
@@ -90,6 +100,15 @@ class WatchHub {
   }
 
   static String _settings(Host host) => jsonEncode(host.toJson());
+
+  /// Whether [a] and [b] reach the same herdr or herdr-core.
+  static bool _sameAgents(Host a, Host b) =>
+      a.address == b.address &&
+      a.port == b.port &&
+      a.user == b.user &&
+      a.herdrKind == b.herdrKind &&
+      a.herdrSession == b.herdrSession &&
+      a.herdrSocket == b.herdrSocket;
 
   void _stop(String id) {
     final watcher = _watchers.remove(id)!;
@@ -122,6 +141,24 @@ class WatchHub {
     LinkNoServer() => '${host.herdrKind.label} is not running',
     LinkFailed() => 'stopped, open the host in the app',
   };
+
+  /// Stops watching and takes back the alerts of the hosts no longer
+  /// watched, as [reload] would: the app stops the background service
+  /// itself when the last watched host goes. It stops first, so that no
+  /// snapshot or reload brings an alert after its cancels. The service's
+  /// isolate ends once this completes, so it waits for the cancels.
+  Future<void> close() async {
+    final watchers = Map.of(_watchers);
+    dispose();
+    final watched = {
+      for (final h in await loadHosts())
+        if (h.watched) h.id,
+    };
+    await Future.wait([
+      for (final MapEntry(key: id, value: watcher) in watchers.entries)
+        if (!watched.contains(id)) watcher.cancelAlerts(),
+    ]);
+  }
 
   void dispose() {
     _disposed = true;

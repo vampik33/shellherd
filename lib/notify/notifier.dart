@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dbus/dbus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../herdr/api/herdr_client.dart';
@@ -157,13 +159,21 @@ class LocalNotifier implements Notifier {
       }
     }
     if (late && show && !queue.wantShown) {
-      await _inOrder(id, show: false, () => _linux!.cancel(id: id));
+      // The show went through: a failed close does not fail it.
+      try {
+        await _inOrder(id, show: false, () => _linux!.cancel(id: id));
+      } catch (e) {
+        debugPrint('shellherd: cannot close a late notification: $e');
+      }
     }
   }
 
   /// Sets the plugin up in this isolate. [onTap] gets the taps on
   /// notifications while the app runs; only the main isolate gets them.
   /// [linuxDeadline] is how long one Linux call holds up the next of its id.
+  ///
+  /// On Linux it throws when the desktop has no notification server, or
+  /// one that does not answer within [linuxDeadline].
   static Future<LocalNotifier> init({
     void Function(PaneTarget target)? onTap,
     Duration linuxDeadline = const Duration(seconds: 5),
@@ -181,6 +191,17 @@ class LocalNotifier implements Notifier {
     );
     if (FlutterLocalNotificationsPlatform.instance
         case final LinuxFlutterLocalNotificationsPlugin linux) {
+      // The plugin connects to the desktop only on its first call, and its
+      // D-Bus client never connects again after a failed connect (dbus
+      // 0.8.0 leaves the connect pending), which its set-up starts. So ask
+      // the notification server first, and set the plugin up only once it
+      // answers: a later try then starts clean. A subclass of the plugin,
+      // as the tests' fake, answers for the server itself.
+      if (linux.runtimeType == LinuxFlutterLocalNotificationsPlugin) {
+        await _askNotificationServer(linuxDeadline);
+      } else {
+        await linux.getCapabilities().timeout(linuxDeadline);
+      }
       await linux.initialize(
         settings: linuxSettings,
         onDidReceiveNotificationResponse: onResponse,
@@ -196,6 +217,28 @@ class LocalNotifier implements Notifier {
       onDidReceiveNotificationResponse: onResponse,
     );
     return LocalNotifier._(plugin, null, linuxDeadline);
+  }
+
+  /// Asks the desktop's notification server for its capabilities, within
+  /// [deadline], on a session bus connection of its own that it closes.
+  static Future<void> _askNotificationServer(Duration deadline) async {
+    final client = DBusClient.session();
+    try {
+      await DBusRemoteObject(
+            client,
+            name: 'org.freedesktop.Notifications',
+            path: DBusObjectPath('/org/freedesktop/Notifications'),
+          )
+          .callMethod(
+            'org.freedesktop.Notifications',
+            'GetCapabilities',
+            [],
+            replySignature: DBusSignature('as'),
+          )
+          .timeout(deadline);
+    } finally {
+      await client.close();
+    }
   }
 
   /// The pane of the notification that started the app, if one did. Only

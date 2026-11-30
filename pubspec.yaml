@@ -9,6 +9,7 @@ environment:
 dependencies:
   dart_mosh: 0.0.4
   dartssh2: ^4.1.0
+  dbus: ^0.8.0
   flutter:
     sdk: flutter
   flutter_foreground_task: ^11.0.3

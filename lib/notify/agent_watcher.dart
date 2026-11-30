@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../herdr/api/herdr_client.dart';
 import '../herdr/herdr_connection.dart';
 import '../ssh/host.dart';
@@ -100,12 +102,19 @@ String _where(HerdrSnapshot s, Agent agent) {
 /// watch on does not notify about what is already on the screen. The
 /// statuses stay over a lost link, so a change during the gap notifies once
 /// the link is back, and nothing notifies twice.
+///
+/// A watcher before this one, or an earlier run, may have left alerts up
+/// that it can no longer take back. So the first snapshot takes back those
+/// of the agents that neither alert nor are idle, and of the [alerted]
+/// panes that are gone; an idle agent's goes once it leaves idle for a
+/// status that does not alert, or goes away.
 class AgentWatcher {
   AgentWatcher(
     this.host,
     this.connection, {
     required this.notifier,
     this.noServerRetry = const Duration(minutes: 1),
+    this._alerted = const {},
   });
 
   final Host host;
@@ -118,6 +127,14 @@ class AgentWatcher {
 
   Map<String, AgentStatus>? _last;
   Set<String> _idleAlerts = const {};
+
+  /// The panes whose alert a watcher of this host before this one may have
+  /// left up, until the first snapshot.
+  Set<String> _alerted;
+
+  /// The agents idle in the first snapshot and since: an earlier watcher
+  /// may have left their done alert up.
+  final _idleAtStart = <String>{};
   String? _shown;
   Timer? _retry;
 
@@ -131,24 +148,73 @@ class AgentWatcher {
   /// and its notification goes.
   set shownPane(String? paneId) {
     _shown = paneId;
-    if (paneId != null) unawaited(notifier.cancel(host.id, paneId));
+    if (paneId != null) _cancel(paneId);
+  }
+
+  void _cancel(String paneId) =>
+      unawaited(_logged('cancel', notifier.cancel(host.id, paneId)));
+
+  /// Waits for [call]; a failure, as on a desktop with no notification
+  /// server, is only logged.
+  static Future<void> _logged(String what, Future<void> call) async {
+    try {
+      await call;
+    } catch (e) {
+      debugPrint('shellherd watch: cannot $what a notification: $e');
+    }
   }
 
   void _onSnapshot() {
     final snapshot = connection.snapshot.value;
     if (snapshot == null) return;
     final before = _last;
-    _last = {for (final a in snapshot.agents) a.paneId: a.status};
-    if (before == null) return;
+    final now = _last = {for (final a in snapshot.agents) a.paneId: a.status};
+    if (before == null) {
+      for (final MapEntry(key: paneId, value: status) in now.entries) {
+        if (status == AgentStatus.idle) {
+          _idleAtStart.add(paneId);
+        } else if (!alertStatuses.contains(status)) {
+          _cancel(paneId);
+        }
+      }
+      _alerted.where((paneId) => !now.containsKey(paneId)).forEach(_cancel);
+      _alerted = const {};
+      return;
+    }
     final changes = agentChanges(before, snapshot, idleAlerts: _idleAlerts);
     _idleAlerts = changes.idleAlerts;
-    for (final paneId in changes.cancel) {
-      unawaited(notifier.cancel(host.id, paneId));
-    }
+    changes.cancel.forEach(_cancel);
+    _idleAtStart.removeWhere((paneId) {
+      final status = now[paneId];
+      if (status == AgentStatus.idle) return false;
+      if (status == null || !alertStatuses.contains(status)) _cancel(paneId);
+      return true;
+    });
     for (final alert in changes.show) {
-      if (alert.paneId != _shown) unawaited(notifier.show(host, alert));
+      if (alert.paneId != _shown) {
+        unawaited(_logged('show', notifier.show(host, alert)));
+      }
     }
   }
+
+  /// The panes that may have an alert up: for the watcher that replaces
+  /// this one, or to take back.
+  Set<String> get alerted => {
+    ..._alerted,
+    for (final MapEntry(key: paneId, value: status) in (_last ?? {}).entries)
+      if (alertStatuses.contains(status) ||
+          _idleAlerts.contains(paneId) ||
+          _idleAtStart.contains(paneId))
+        paneId,
+  };
+
+  /// Takes back the alerts of this host, which no longer is watched: no
+  /// watcher would take them back later. Completes when the notifier has
+  /// taken them.
+  Future<void> cancelAlerts() => Future.wait([
+    for (final paneId in alerted)
+      _logged('cancel', notifier.cancel(host.id, paneId)),
+  ]);
 
   void _onState() {
     _retry?.cancel();
