@@ -92,15 +92,24 @@ void main() {
     }
 
     /// A process that holds [files] open; with [child], a process under
-    /// it does, as node's child does in an npm install of Codex.
-    Future<int> hold(List<String> files, {bool child = false}) async {
-      final open = [for (final (i, _) in files.indexed) '${i + 3}<"\$${i + 1}"']
-          .join(' ');
-      final script = child
-          ? "trap 'kill \$! 2>/dev/null; exit 0' TERM; "
-                '(exec $open; exec sleep 60) & wait'
-          : 'exec $open; exec sleep 60';
-      final p = await Process.start('sh', ['-c', script, 'sh', ...files]);
+    /// it holds those, as node's child does in an npm install of Codex.
+    Future<int> hold(List<String> files, {List<String>? child}) async {
+      String open(List<String> names, int from) =>
+          [for (final (i, _) in names.indexed) '${i + 3}<"\${${from + i + 1}}"']
+              .join(' ');
+      final mine = open(files, 0);
+      final script = child == null
+          ? 'exec $mine; exec sleep 60'
+          : "trap 'kill \$! 2>/dev/null; exit 0' TERM; "
+                '(exec ${open(child, files.length)}; exec sleep 60) & '
+                'exec $mine; wait';
+      final p = await Process.start('sh', [
+        '-c',
+        script,
+        'sh',
+        ...files,
+        ...?child,
+      ]);
       held.add(p);
       return p.pid;
     }
@@ -133,7 +142,13 @@ void main() {
     test('finds the thread a process holds, and one held under it', () async {
       final old = now.subtract(const Duration(minutes: 10));
       final p1 = await hold([lock(a), rollout(a, changed: old)]);
-      final p2 = await hold([lock(b), rollout(b, changed: old)], child: true);
+      final p2 = await hold(
+        [],
+        child: [
+          lock(b),
+          rollout(b, changed: old),
+        ],
+      );
       final p3 = await hold([]);
       await finds([p1, p2, p3], {p1: a, p2: b});
     });
@@ -146,8 +161,28 @@ void main() {
       }
       final old = now.subtract(const Duration(minutes: 10));
       final p1 = await hold([lock(a), rollout(a, changed: old)]);
-      final p2 = await hold([lock(b)], child: true);
+      final p2 = await hold([], child: [lock(b)]);
       await finds([p1, p2], {p1: a, p2: b}, lsof: true);
+    });
+
+    test('only the files of the first process that holds a lock', () async {
+      final old = now.subtract(const Duration(minutes: 10));
+      // A Codex run by a tool, with its own thread.
+      final nested = await hold(
+        [lock(a), rollout(a, changed: old)],
+        child: [
+          lock(b),
+          rollout(b, changed: now),
+        ],
+      );
+      // A tool that reads another thread's rollout.
+      final reader = await hold(
+        [lock(a), rollout(a, changed: old)],
+        child: [rollout(sub, changed: now)],
+      );
+      // Rollouts without a lock: no Codex.
+      final none = await hold([rollout(b, changed: now)]);
+      await finds([nested, reader, none], {nested: a, reader: a});
     });
 
     test('after /new the new thread, before its first message', () async {
@@ -221,6 +256,7 @@ void main() {
       final out = [
         'Welcome to the box',
         'motd ${_line(5, 'lock $a')}',
+        _line(6, 'lock $b'),
         _line(6, rollout(b, t)),
         _line(8, 'lock $sub'),
         '${codexSessionMarker}9',
@@ -230,6 +266,47 @@ void main() {
         _line(12, 'rollout $t "id":"../x"'),
       ].join('\n');
       expect(parseCodexSessions(out, [5, 6, 9, 10, 11, 12]), {5: a, 6: b});
+    });
+
+    test('a rollout counts only with its lock', () {
+      final out = [
+        _line(5, 'lock $a'),
+        _line(5, rollout(b, t)),
+        _line(6, rollout(b, t)),
+      ].join('\n');
+      expect(parseCodexSessions(out, [5, 6]), {5: a});
+    });
+
+    test('a thread seen only by its lock counts a little before its start', () {
+      // On whole seconds, as a rollout's last change is.
+      final start = DateTime.fromMillisecondsSinceEpoch(t * 1000 + 900);
+      final spawned = _v7(start, 4);
+      final started = _v7(start.add(const Duration(minutes: 1)), 5);
+      // A subagent whose rollout is not there yet: the spawn call changed
+      // the foreground thread's rollout a second before it started.
+      expect(
+        parseCodexSessions(
+          [
+            _line(5, 'lock $a'),
+            _line(5, rollout(a, t - 1)),
+            _line(5, 'lock $spawned'),
+          ].join('\n'),
+          [5],
+        ),
+        {5: a},
+      );
+      // A thread started with /new a minute later.
+      expect(
+        parseCodexSessions(
+          [
+            _line(5, 'lock $a'),
+            _line(5, rollout(a, t)),
+            _line(5, 'lock $started'),
+          ].join('\n'),
+          [5],
+        ),
+        {5: started},
+      );
     });
 
     test('a subagent without the thread that started it counts for none', () {
@@ -297,6 +374,7 @@ void main() {
           'banner',
           _line(4, 'lock $a'),
           _line(1, 'lock not/an/id'),
+          _line(1, rollout(_v7(now, 1 << 30), t + 60)),
         ]..shuffle(random);
         expect(
           parseCodexSessions(noisy.join('\n'), [1, 2, 3]),
