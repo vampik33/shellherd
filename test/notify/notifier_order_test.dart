@@ -1,12 +1,12 @@
 /// Random orders of shows, cancels and desktop answers for one notification
 /// on Linux, against what must hold whatever the order (the class of
-/// 895d60f, 7f673d1, 5d2864a and c9be046): the desktop never holds two
-/// notifications for one id; once everything is answered, nothing is up
-/// after a last cancel, and every call has ended. A last show that the
-/// desktop answers stays up when the calls ran in order: within their
-/// deadline, or answered in the order they were made. Past its deadline a
-/// call no longer holds up the next (`LocalNotifier._inOrder`), so answers
-/// that overtake each other can take that show down again.
+/// 895d60f, 7f673d1, 5d2864a and c9be046): the plugin never keeps two
+/// notifications up for one id; once everything is answered, nothing is up
+/// after a last cancel, a last show that the desktop answers is up, in
+/// whatever order it answered, and every call has ended. Past its deadline
+/// a call no longer holds up the next (`LocalNotifier._inOrder`), so a
+/// newer show can go up while the close of the old one is still on its way
+/// (#39), which must not take the newer one down.
 library;
 
 import 'dart:async';
@@ -85,7 +85,13 @@ void main() {
                 script.add('wait');
                 await pumpEventQueue();
             }
-            expect(desktop.visible.length, lessThanOrEqualTo(1), reason: why());
+            // Past the deadline a newer show can go up before the desktop
+            // has answered the close of the old one.
+            expect(
+              (late ? desktop.tracked : desktop.visible).length,
+              lessThanOrEqualTo(1),
+              reason: why(),
+            );
           }
           // The desktop answers everything it ever will.
           for (var i = 0; i < 100; i++) {
@@ -97,7 +103,7 @@ void main() {
           expect(desktop.visible.length, lessThanOrEqualTo(1), reason: why());
           if (last == 'cancel') expect(desktop.visible, isEmpty, reason: why());
           if (reliable) {
-            if (last == 'show' && inOrder) {
+            if (last == 'show') {
               expect(desktop.visible, [id], reason: why());
             }
             expect(ended, asked, reason: 'calls left hanging: ${why()}');
@@ -111,8 +117,8 @@ void main() {
 /// The Linux plugin against a desktop that answers when told to, in the
 /// order of the calls or in any order. Like the real plugin, it keeps one desktop id per notification and
 /// learns it only from the answer to a show, which replaces the notification
-/// of the desktop id it had when it was called; a cancel closes the desktop
-/// id it had when it was called.
+/// of the desktop id it had when it was called; a cancel forgets the
+/// desktop id at once and closes it when answered.
 class _Desktop extends LinuxFlutterLocalNotificationsPlugin {
   _Desktop(
     this._random, {
@@ -133,11 +139,21 @@ class _Desktop extends LinuxFlutterLocalNotificationsPlugin {
   final _pending = <({Completer<void> answer, bool never})>[];
   final _desktop = <int, int>{};
   final _desktopIds = <int, int>{};
+
+  /// Desktop ids a cancel has forgotten and asked the desktop to close.
+  final _closing = <int>{};
   var _nextDesktopId = 1;
   final log = <String>[];
 
   /// The ids of the notifications on the desktop, one per notification.
   List<int> get visible => _desktop.values.toList();
+
+  /// The ids of the notifications on the desktop that no close is on its
+  /// way to.
+  List<int> get tracked => [
+    for (final MapEntry(:key, :value) in _desktop.entries)
+      if (!_closing.contains(key)) value,
+  ];
 
   @override
   Future<bool?> initialize({
@@ -167,14 +183,15 @@ class _Desktop extends LinuxFlutterLocalNotificationsPlugin {
 
   @override
   Future<void> cancel({required int id}) async {
-    final desktopId = _desktopIds[id];
+    final desktopId = _desktopIds.remove(id);
+    if (desktopId != null) _closing.add(desktopId);
     log.add('cancel');
     final answer = Completer<void>();
     _pending.add((answer: answer, never: false));
     await answer.future;
     if (desktopId != null) {
       _desktop.remove(desktopId);
-      _desktopIds.remove(id);
+      _closing.remove(desktopId);
     }
   }
 
