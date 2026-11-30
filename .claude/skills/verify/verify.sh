@@ -30,14 +30,18 @@ uid="$(id -u)"
 app_id=io.github.vampik33.shellherd
 live_tags='herdr|hc|sshd|docker'
 
-# The user's own herdr and herdr-core sessions, keyring and app data: hidden in the sandbox.
+# The user's own herdr and herdr-core sessions, keyring and app data, and Claude Code's and
+# Codex's files (sessions, transcripts, commands, skills): hidden in the sandbox. The box has
+# its own pid namespace, so a test agent's pid can be that of one of the user's sessions.
 masks=()
 for d in "$HOME/.config/herdr" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr" \
   "$HOME/.config/herdr-core" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core" \
   "$HOME/.local/state/herdr" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr" \
   "$HOME/.local/state/herdr-core" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core" \
   "$HOME/.local/share/keyrings" "${XDG_DATA_HOME:-$HOME/.local/share}/keyrings" \
-  "${XDG_DATA_HOME:-$HOME/.local/share}/$app_id"; do
+  "${XDG_DATA_HOME:-$HOME/.local/share}/$app_id" \
+  "$HOME/.claude" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+  "$HOME/.codex" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.agents"; do
   [[ " ${masks[*]} " == *" $d "* ]] || masks+=("$d")
 done
 
