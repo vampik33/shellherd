@@ -71,6 +71,18 @@ class SshConnector {
   /// user to approve a check in a browser.
   final Duration checkTimeout;
 
+  /// This connector with no one to ask: it trusts no new key, and a login
+  /// that needs a Tailscale check fails at once. For a connection that no
+  /// screen waits for, such as the one that ends a mosh-server after its
+  /// screen closed.
+  SshConnector get unattended => SshConnector(
+    knownHosts: knownHosts,
+    keys: keys,
+    askTrust: (_, _) async => false,
+    timeout: timeout,
+    checkTimeout: checkTimeout,
+  );
+
   /// Throws a [SshConnectException]. The caller closes the client.
   Future<SSHClient> open(Host host) async {
     final known = await knownHosts.lookup(host.address, host.port);

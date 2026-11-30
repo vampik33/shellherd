@@ -114,6 +114,21 @@ Future<void> main() async {
       expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
     });
 
+    test('unattended never shows a check: it fails at once', () async {
+      final host = await serve(PasswordMode.stuck);
+      // Trusts the server key; unattended would trust no new key.
+      await failure(connector(), host);
+      final checks = <TailscaleCheck>[];
+      final watch = Stopwatch()..start();
+      final error = await failure(
+        connector(onCheck: checks.add).unattended,
+        host,
+      );
+      expect(error, isA<SshTailscaleCheckNeeded>());
+      expect(checks, isEmpty);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+
     test('cancel gives up the login', () async {
       final host = await serve(PasswordMode.stuck);
       final results = <Future<bool>>[];

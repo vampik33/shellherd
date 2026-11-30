@@ -299,6 +299,32 @@ void main() {
         );
       });
 
+      testWidgets('leaving never prompts, also when the end of mosh-server '
+          'would have to ask', (tester) async {
+        await knownHosts.trust('127.0.0.1', sshd.port, sshd.hostKey);
+        await pumpScreen(tester, mosh: true);
+        await untilFound(tester, chipStarting('mosh'));
+        await runsCommands(tester, 'q');
+        // mosh-server ends over a new login after the screen is gone; with
+        // the key forgotten, that login meets a new server key.
+        await knownHosts.forget('127.0.0.1', sshd.port);
+        final logged = <String>[];
+        final print = debugPrint;
+        debugPrint = (message, {wrapWidth}) => logged.add(message ?? '');
+        try {
+          await closeScreen(tester);
+          await until(
+            tester,
+            () => logged.any((l) => l.contains('cannot end mosh-server')),
+            'the end of mosh-server to give up',
+          );
+        } finally {
+          debugPrint = print;
+        }
+        expect(prompts, 0);
+        expect(logged.join('\n'), contains('SshHostKeyRejected'));
+      });
+
       testWidgets('exit ends the session; reconnect starts a new one', (
         tester,
       ) async {
