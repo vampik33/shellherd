@@ -8,6 +8,8 @@ import 'package:shellherd/notify/agent_watcher.dart';
 import 'package:shellherd/notify/notifier.dart';
 import 'package:shellherd/ssh/host.dart';
 
+import '../support/fake_linux_notifications.dart';
+
 void main() {
   test('the lock screen shows that an alert came; the phone decides on its text', () {
     expect(
@@ -20,7 +22,7 @@ void main() {
   // Linux debug build that emulates Android it would drop every call.
   for (final emulated in [TargetPlatform.linux, TargetPlatform.android]) {
     group('on Linux, with ${emulated.name} as the target platform', () {
-      late _Linux linux;
+      late FakeLinuxNotifications linux;
       final taps = <PaneTarget>[];
       final host = Host(
         id: 'h1',
@@ -39,7 +41,7 @@ void main() {
 
       setUp(() {
         debugDefaultTargetPlatformOverride = emulated;
-        FlutterLocalNotificationsPlatform.instance = linux = _Linux();
+        FlutterLocalNotificationsPlatform.instance = linux = FakeLinuxNotifications();
         taps.clear();
       });
       tearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -258,85 +260,6 @@ NotificationAppLaunchDetails _launched(String payload) =>
         payload: payload,
       ),
     );
-
-/// The Linux plugin, recording what it is asked to do. Like the real one, it
-/// keeps one desktop id per notification and learns it only once the
-/// desktop answered a show, which replaces the notification of the id it
-/// had when it started: with [showAnswer], the next show waits for it. With
-/// [cancelAnswer], the next cancel waits for it; like the real one, it
-/// forgets the desktop id as it starts and closes that alert when answered.
-class _Linux extends LinuxFlutterLocalNotificationsPlugin {
-  Completer<void>? showAnswer;
-  Completer<void>? cancelAnswer;
-
-  /// The notifications on the desktop: their ids by desktop id.
-  final _desktop = <int, int>{};
-  final _desktopIds = <int, int>{};
-  var _nextDesktopId = 1;
-
-  /// The ids of the notifications on the desktop, one per notification.
-  List<int> get visible => _desktop.values.toList();
-
-  /// The desktop ids of the notifications on the desktop.
-  List<int> get desktopIds => _desktop.keys.toList();
-  LinuxInitializationSettings? settings;
-  DidReceiveNotificationResponseCallback? onResponse;
-  final shown =
-      <
-        ({
-          int id,
-          String? title,
-          String? body,
-          String? payload,
-          LinuxNotificationDetails? details,
-        })
-      >[];
-  final cancelled = <int>[];
-
-  @override
-  Future<bool?> initialize({
-    required LinuxInitializationSettings settings,
-    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
-  }) async {
-    this.settings = settings;
-    onResponse = onDidReceiveNotificationResponse;
-    return true;
-  }
-
-  @override
-  Future<void> show({
-    required int id,
-    String? title,
-    String? body,
-    LinuxNotificationDetails? notificationDetails,
-    String? payload,
-  }) async {
-    shown.add((
-      id: id,
-      title: title,
-      body: body,
-      payload: payload,
-      details: notificationDetails,
-    ));
-    final replaces = _desktopIds[id];
-    final answer = showAnswer;
-    showAnswer = null;
-    await answer?.future;
-    final desktopId = replaces ?? _nextDesktopId++;
-    _desktop[desktopId] = id;
-    _desktopIds[id] = desktopId;
-  }
-
-  @override
-  Future<void> cancel({required int id}) async {
-    final desktopId = _desktopIds.remove(id);
-    final answer = cancelAnswer;
-    cancelAnswer = null;
-    await answer?.future;
-    cancelled.add(id);
-    if (desktopId != null) _desktop.remove(desktopId);
-  }
-}
 
 /// A platform with the interface's defaults, as the Linux plugin has for
 /// launch details: they throw [UnimplementedError].
