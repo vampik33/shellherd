@@ -46,6 +46,10 @@ class WatchHub {
   final summary = ValueNotifier<String>('');
 
   final _watchers = <String, AgentWatcher>{};
+
+  /// The take-backs of hosts no longer watched that still run: [close]
+  /// waits for them too.
+  final _takingBack = <Future<void>>{};
   PaneTarget? _shown;
   final _reloads = OneAtATime();
   var _disposed = false;
@@ -81,7 +85,7 @@ class WatchHub {
         } else {
           // A host still watched has a new watcher, which may show an alert
           // before a sweep of all its alerts ends.
-          unawaited(watcher.cancelAlerts(all: host == null));
+          _takeBack(watcher, all: host == null);
         }
         _stop(id);
       }
@@ -99,6 +103,14 @@ class WatchHub {
       watcher.shownPane = _paneOf(host.id);
     }
     _summarize();
+  }
+
+  void _takeBack(AgentWatcher watcher, {required bool all}) {
+    late final Future<void> done;
+    done = watcher
+        .cancelAlerts(all: all)
+        .whenComplete(() => _takingBack.remove(done));
+    _takingBack.add(done);
   }
 
   static String _settings(Host host) => jsonEncode(host.toJson());
@@ -159,6 +171,7 @@ class WatchHub {
     await Future.wait([
       for (final MapEntry(key: id, value: watcher) in watchers.entries)
         if (!watched.contains(id)) watcher.cancelAlerts(all: true),
+      ..._takingBack,
     ]);
   }
 

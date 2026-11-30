@@ -646,6 +646,29 @@ void main() {
       expect(notifier.cancelled, contains(('a', 'w1:p9')));
     });
 
+    test('close waits for the take-back of a host a reload stopped', () async {
+      notifier
+        ..listed = Completer<void>()
+        ..up['a'] = {'w1:p9'};
+      hosts = [_host('a')];
+      await hub.reload();
+      hosts = [];
+      await hub.reload();
+      var closed = false;
+      unawaited(hub.close().then((_) => closed = true));
+      await pumpEventQueue();
+      expect(closed, isFalse);
+      notifier.listed!.complete();
+      await until(() => closed, 'close to end');
+      expect(notifier.cancelled, contains(('a', 'w1:p9')));
+      // For the tearDown, which disposes it.
+      hub = WatchHub(
+        loadHosts: () async => [],
+        connect: (_) => throw StateError('not used'),
+        notifier: notifier,
+      );
+    });
+
     test('close takes every alert the system shows of a host no longer '
         'watched', () async {
       notifier.up['b'] = {'w1:p9'};
