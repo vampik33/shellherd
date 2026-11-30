@@ -73,11 +73,13 @@ class WatchHub {
       if (host != null && _settings(host) == _settings(watcher.host)) {
         watcher.connection.connect();
       } else {
-        // A changed host gets a new watcher, which takes its alerts over.
-        if (host == null) {
-          unawaited(watcher.cancelAlerts());
-        } else {
+        // A changed host gets a new watcher, which takes its alerts over
+        // if it watches the same agents; one that points elsewhere could
+        // find other agents under the same pane ids.
+        if (host != null && _sameAgents(host, watcher.host)) {
           alerted[id] = watcher.alerted;
+        } else {
+          unawaited(watcher.cancelAlerts());
         }
         _stop(id);
       }
@@ -98,6 +100,15 @@ class WatchHub {
   }
 
   static String _settings(Host host) => jsonEncode(host.toJson());
+
+  /// Whether [a] and [b] reach the same herdr or herdr-core.
+  static bool _sameAgents(Host a, Host b) =>
+      a.address == b.address &&
+      a.port == b.port &&
+      a.user == b.user &&
+      a.herdrKind == b.herdrKind &&
+      a.herdrSession == b.herdrSession &&
+      a.herdrSocket == b.herdrSocket;
 
   void _stop(String id) {
     final watcher = _watchers.remove(id)!;

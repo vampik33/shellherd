@@ -620,6 +620,45 @@ void main() {
       );
     });
 
+    test(
+      'a host edited to other agents takes its alerts back at once',
+      () async {
+        var session = {'w1:p1': 'working'};
+        final opened = <_Links>[];
+        hub.dispose();
+        hub = WatchHub(
+          loadHosts: () async => hosts,
+          connect: (host) {
+            final l = _Links(session);
+            opened.add(l);
+            return l.connection();
+          },
+          notifier: notifier,
+        );
+        hosts = [_host('a')];
+        await hub.reload();
+        await until(() => hub.summary.value == 'box-a: watching', 'live');
+        opened.last.change({'w1:p1': 'blocked'});
+        await until(() => notifier.shown.isNotEmpty, 'the alert');
+        notifier.cancelled.clear();
+        // Another computer, with an unrelated agent in a pane of that id.
+        session = {'w1:p1': 'blocked'};
+        final h = _host('a');
+        hosts = [
+          Host(
+            id: h.id,
+            label: h.label,
+            address: 'other',
+            user: h.user,
+            keyId: h.keyId,
+            notify: true,
+          ),
+        ];
+        await hub.reload();
+        expect(notifier.cancelled, [('a', 'w1:p1')]);
+      },
+    );
+
     // The background service's isolate ends once close completes.
     test('close ends once the notifier has taken the alerts back', () async {
       final held = _HeldCancels();
