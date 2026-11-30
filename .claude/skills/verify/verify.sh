@@ -531,8 +531,9 @@ if want run; then
 
   t0=$SECONDS
   data="$out/run/data/$app_id"
-  [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$data/hosts.json" 2>/dev/null)" = "hcbox sshbox" ] ||
-    fail run-inspect /dev/null "hosts.json does not hold exactly hcbox and sshbox: $(head -c 300 "$data/hosts.json" 2>/dev/null)"
+  # sshbox was removed in the run.
+  [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$data/hosts.json" 2>/dev/null)" = "hcbox" ] ||
+    fail run-inspect /dev/null "hosts.json does not hold exactly hcbox: $(head -c 300 "$data/hosts.json" 2>/dev/null)"
   secret='PRIVATE KEY|BEGIN OPENSSH|"(password|pem|privateKey)"'
   if grep -qiE "$secret" "$data"/*.json; then
     fail run-inspect /dev/null "key material in $(grep -liE "$secret" "$data"/*.json | tr '\n' ' ')"
@@ -552,10 +553,10 @@ if want run; then
     colours=$(identify -format '%k' "$f" 2>/dev/null || echo 0)
     [ "$colours" -ge 100 ] || fail run-inspect /dev/null "$f has $colours colours: the app drew nothing"
   done
-  [ "$shots" -eq 5 ] || fail run-inspect /dev/null "$shots screenshots in $out/run/shots, expected 5"
+  [ "$shots" -eq 7 ] || fail run-inspect /dev/null "$shots screenshots in $out/run/shots, expected 7"
   passed run-inspect "$t0"
   isolation_step
-  echo "run: evidence in $out/run/ (shots/, notify.log, app.log, data/)"
+  echo "run: evidence in $out/run/ (shots/, notify.log, app.log, data/, claude/, codex/)"
 fi
 
 if want apk; then

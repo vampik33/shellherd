@@ -5,6 +5,11 @@ It owns org.freedesktop.Notifications on the session bus it is started on
 log named by its first argument: "Notify <id> <summary> | <body>" and
 "Close <id>", or "Close <id> unknown" for an id it has not given out or has
 closed. It shows nothing.
+
+A test clicks a notification with Invoke(id) on the interface VERIFY:
+"Invoke <id>", then, as a desktop does, the signal ActionInvoked(id,
+"default") and NotificationClosed(id, 2); "Invoke <id> unknown" and no
+signal for an id that is not shown.
 """
 
 import sys
@@ -16,6 +21,7 @@ from gi.repository import GLib
 
 NAME = "org.freedesktop.Notifications"
 PATH = "/org/freedesktop/Notifications"
+VERIFY = "io.github.vampik33.shellherd.Verify"
 
 
 class Server(dbus.service.Object):
@@ -54,8 +60,22 @@ class Server(dbus.service.Object):
         self.write(f"Close {int(nid)}")
         self.NotificationClosed(nid, dbus.UInt32(3))
 
+    @dbus.service.method(VERIFY, in_signature="u", out_signature="")
+    def Invoke(self, nid):
+        if int(nid) not in self.live:
+            self.write(f"Invoke {int(nid)} unknown")
+            return
+        self.live.discard(int(nid))
+        self.write(f"Invoke {int(nid)}")
+        self.ActionInvoked(nid, "default")
+        self.NotificationClosed(nid, dbus.UInt32(2))
+
     @dbus.service.signal(NAME, signature="uu")
     def NotificationClosed(self, nid, reason):
+        pass
+
+    @dbus.service.signal(NAME, signature="us")
+    def ActionInvoked(self, nid, key):
         pass
 
 
