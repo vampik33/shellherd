@@ -188,10 +188,6 @@ class AgentSession {
   /// The session id or the path of its transcript, by [kind]. For Claude
   /// Code herdr keeps the id, even when its hook also reports the path.
   final String value;
-
-  /// The id of a Claude Code session, when that is what this is.
-  String? get claudeSession =>
-      agent == 'claude' && kind == AgentSessionKind.id ? value : null;
 }
 
 enum AgentSessionKind {

@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_cache.dart';
@@ -167,7 +168,7 @@ Future<void> main() async {
       addTearDown(cache.close);
       await cache.start();
       String? shown() =>
-          snapshots.last.panes.single.agentSession?.claudeSession;
+          snapshots.last.panes.single.agentSession?.transcript?.id;
       await until(() => shown() == id1, 'the session');
       session(id2);
       await until(() => shown() == id2, 'the session after /clear');

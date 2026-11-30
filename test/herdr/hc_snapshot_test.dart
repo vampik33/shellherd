@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_snapshot.dart';
@@ -241,7 +242,7 @@ void main() {
         claudeSessions: {41: id, 42: id, 44: id},
       );
       final sessions = {
-        for (final p in s.panes) p.id: p.agentSession?.claudeSession,
+        for (final p in s.panes) p.id: p.agentSession?.transcript?.id,
       };
       expect(sessions, {'t1': id, 't2': null, 't3': null, 't4': null});
     });

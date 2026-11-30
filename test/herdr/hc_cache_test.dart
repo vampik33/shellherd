@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_cache.dart';
@@ -141,7 +142,8 @@ void main() {
     String? sessionOf(String pane) => published.last.panes
         .singleWhere((p) => p.id == pane)
         .agentSession
-        ?.claudeSession;
+        ?.transcript
+        ?.id;
 
     setUp(() {
       lookups = [];

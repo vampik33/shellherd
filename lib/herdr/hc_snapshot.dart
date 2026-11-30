@@ -1,6 +1,6 @@
+import 'agent_kind.dart';
 import 'api/hc_client.dart';
 import 'api/herdr_client.dart';
-import 'transcript/claude_sessions.dart';
 
 /// The Herdr app's session as a [HerdrSnapshot], so the lists, the pane
 /// screen and the notifications serve both servers.

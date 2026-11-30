@@ -8,6 +8,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/earlier_load.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
@@ -25,7 +26,7 @@ void main() {
   late ValueNotifier<int> changes;
   TranscriptOpener? opener;
   TranscriptRangeReader? rangeReader;
-  String? session;
+  TranscriptSession? session;
   late TranscriptStream stream;
 
   setUp(() {
@@ -33,7 +34,7 @@ void main() {
     changes = ValueNotifier(0);
     opener = transcripts.open;
     rangeReader = null;
-    session = 's1';
+    session = claudeSession('s1');
     stream = TranscriptStream(
       () => opener,
       () => session,
@@ -369,7 +370,7 @@ void main() {
     transcripts.last.file([claudeUser('old')]);
     await until(() => items() != null, 'items() != null');
     final old = transcripts.last;
-    session = 's2';
+    session = claudeSession('s2');
     change();
     expect(items(), isNull);
     expect(old.closed, isTrue);
@@ -650,7 +651,7 @@ void main() {
       await opened(1);
       transcripts.last.file([claudeUser('one')]);
       await until(() => items()?.length == 1, 'one item');
-      session = 's2';
+      session = claudeSession('s2');
       change();
       await opened(2);
       expect(transcripts.last.from, isNull);
@@ -683,7 +684,7 @@ void main() {
         // The last read went on in a file written again since its mark.
         var wentOnRewritten = false;
         Future<TranscriptChannel> open(
-          String session,
+          TranscriptSession session,
           TranscriptMark? from,
         ) async {
           final last = ++reads > drops;
@@ -732,7 +733,7 @@ void main() {
 
         final reader = TranscriptStream(
           () => open,
-          () => 's',
+          () => claudeSession('s'),
           changes: changes,
           retryDelay: const Duration(milliseconds: 1),
           maxRetryDelay: const Duration(milliseconds: 4),
@@ -831,7 +832,7 @@ void main() {
       expect(stream.view.value.keys, keysOf([2, 3]));
       await stream.loadEarlier();
       expect(ranges.asked, [
-        ('s1', (inode: '1', from: 0, to: lineStart(lines, 2))),
+        (claudeSession('s1'), (inode: '1', from: 0, to: lineStart(lines, 2))),
       ]);
       expect(items(), prompts([0, 1, 2, 3]));
       expect(stream.view.value.startsCut, isFalse);
@@ -1008,7 +1009,7 @@ void main() {
       await readCut(lines, lineStart(lines, 1) + 2);
       ranges.hold = Completer();
       final load = stream.loadEarlier();
-      session = 's2';
+      session = claudeSession('s2');
       change();
       expect(items(), isNull);
       ranges.hold!.complete();

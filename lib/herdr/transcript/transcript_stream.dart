@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../../ssh/ssh_exec.dart';
+import '../agent_kind.dart';
 import '../api/herdr_client.dart';
 import '../earlier_load.dart';
 import 'chat_items.dart';
@@ -21,13 +22,13 @@ typedef TranscriptChannel = ExecChannel;
 /// line of a file.
 typedef TranscriptMark = ({String inode, int line, int offset});
 
-/// Starts a read of the transcript of Claude Code session [session] on the
-/// remote host: at the line of [from] when it is still the file there and
-/// [from] is not too far behind its end, else at its end. A read that goes
+/// Starts a read of the transcript of [session] on the remote host: at the
+/// line of [from] when it is still the file there and [from] is not too
+/// far behind its end, else at its end. A read that goes
 /// on sends the last line read again, so that the reader can check that
 /// the file still has it there.
 typedef TranscriptOpener = Future<TranscriptChannel> Function(
-  String session,
+  TranscriptSession session,
   TranscriptMark? from,
 );
 
@@ -145,11 +146,11 @@ class ByteLines {
 typedef TranscriptRange = ({String inode, int from, int to});
 
 /// Reads the bytes [TranscriptRange.from] to [TranscriptRange.to] of the
-/// transcript of Claude Code session [session] on the remote host. Throws
+/// transcript of [session] on the remote host. Throws
 /// when the file is not the one with the range's inode any more, or is
 /// shorter than its end.
 typedef TranscriptRangeReader = Future<List<int>> Function(
-  String session,
+  TranscriptSession session,
   TranscriptRange range,
 );
 
@@ -334,8 +335,9 @@ class TranscriptStream {
   /// The opener of the current link; null without one.
   final TranscriptOpener? Function() _opener;
 
-  /// The Claude Code session of the pane; null while it has none.
-  final String? Function() _session;
+  /// The session of the pane whose transcript the chat reads; null while
+  /// it has none.
+  final TranscriptSession? Function() _session;
 
   /// The range reads of the current link, for [loadEarlier]; null without
   /// a link, or where it has none.
@@ -366,7 +368,7 @@ class TranscriptStream {
   String? _why;
 
   TranscriptOpener? _lastOpener;
-  String? _lastSession;
+  TranscriptSession? _lastSession;
 
   /// What the reads of the session made so far.
   _Kept? _kept;
@@ -532,7 +534,11 @@ class TranscriptStream {
     unawaited(_read(_opener()!, _session()!, ++_run));
   }
 
-  Future<void> _read(TranscriptOpener opener, String session, int run) async {
+  Future<void> _read(
+    TranscriptOpener opener,
+    TranscriptSession session,
+    int run,
+  ) async {
     bool current() => run == _run && !_closed;
     var kept = _kept;
     final from = kept?.mark;

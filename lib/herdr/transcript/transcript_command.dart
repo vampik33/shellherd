@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dartssh2/dartssh2.dart';
 
 import '../../ssh/ssh_exec.dart';
+import '../agent_kind.dart';
 import 'transcript_stream.dart';
 
 /// A [TranscriptOpener] that runs [transcriptCommand] on the remote host,
@@ -12,9 +13,22 @@ TranscriptOpener sshTranscriptOpener(
   Duration timeout = const Duration(seconds: 15),
 }) =>
     (session, from) async => SshExecChannel(
-      await openExec(ssh, transcriptCommand(session, from: from), timeout),
+      await openExec(
+        ssh,
+        transcriptCommand(_claudeId(session), from: from),
+        timeout,
+      ),
       'transcript read',
     );
+
+/// The id of [session]. The commands read only Claude Code's transcripts:
+/// throws [ArgumentError] for a session of another agent.
+String _claudeId(TranscriptSession session) {
+  if (session.kind != AgentKind.claude) {
+    throw ArgumentError.value(session, 'session', 'not a Claude Code session');
+  }
+  return session.id;
+}
 
 /// Claude Code session ids are UUIDs. Only these characters reach the
 /// command: a quote or a backslash would also break the quoting for
@@ -148,7 +162,7 @@ TranscriptRangeReader sshTranscriptRangeReader(
 }) => (session, range) async {
   final (out, code) = await sshExecBytes(
     ssh,
-    transcriptRangeCommand(session, range),
+    transcriptRangeCommand(_claudeId(session), range),
     timeout,
     readTimeout: readTimeout,
     maxBytes: range.to - range.from + _maxNoise,

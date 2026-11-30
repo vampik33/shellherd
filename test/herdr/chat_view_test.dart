@@ -114,7 +114,7 @@ void main() {
       () => transcripts.opened.isNotEmpty,
       'a transcript read',
     );
-    expect(transcripts.last.session, _session1);
+    expect(transcripts.last.session, claudeSession(_session1));
     transcripts.last.file(_lines);
     await untilFound(tester, paneText('fix the login bug'));
   }

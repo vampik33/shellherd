@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 
 /// A [TranscriptOpener] whose reads the test drives: it hands out a
@@ -21,7 +22,10 @@ class FakeTranscripts {
 
   late final TranscriptOpener open = _open;
 
-  Future<TranscriptChannel> _open(String session, TranscriptMark? from) async {
+  Future<TranscriptChannel> _open(
+    TranscriptSession session,
+    TranscriptMark? from,
+  ) async {
     if (failOpen case final error?) {
       failOpen = null;
       throw error;
@@ -38,8 +42,8 @@ class FakeTranscripts {
 class FakeTranscriptChannel implements TranscriptChannel {
   FakeTranscriptChannel(this.session, this.from);
 
-  /// The Claude Code session whose transcript this reads.
-  final String session;
+  /// The session whose transcript this reads.
+  final TranscriptSession session;
 
   /// Where the stream asked the read to go on.
   final TranscriptMark? from;
@@ -91,7 +95,7 @@ class FakeTranscriptRanges {
   String inode = '1';
 
   /// Each read asked for, in order.
-  final asked = <(String, TranscriptRange)>[];
+  final asked = <(TranscriptSession, TranscriptRange)>[];
 
   /// When set, the next read throws it.
   Object? failNext;
@@ -101,7 +105,10 @@ class FakeTranscriptRanges {
 
   late final TranscriptRangeReader read = _read;
 
-  Future<List<int>> _read(String session, TranscriptRange range) async {
+  Future<List<int>> _read(
+    TranscriptSession session,
+    TranscriptRange range,
+  ) async {
     asked.add((session, range));
     await hold?.future;
     if (failNext case final error?) {
@@ -117,6 +124,9 @@ class FakeTranscriptRanges {
     return file.sublist(range.from, range.to);
   }
 }
+
+/// The Claude Code session [id].
+TranscriptSession claudeSession(String id) => (kind: AgentKind.claude, id: id);
 
 /// The bytes of a transcript of [lines].
 List<int> transcriptFile(List<String> lines) =>
