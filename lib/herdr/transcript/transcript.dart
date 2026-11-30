@@ -13,6 +13,12 @@ typedef ParsedLine = ({String? uuid, List<TranscriptEvent> events});
 /// Reads one line of an agent's transcript.
 typedef TranscriptParser = ParsedLine? Function(String line);
 
+/// The parser of [kind]'s transcript lines.
+TranscriptParser transcriptParser(AgentKind kind) => switch (kind) {
+  AgentKind.claude => parseClaudeLine,
+  AgentKind.codex => parseCodexLine,
+};
+
 /// Turns the lines of an agent's transcript (JSONL, one record a line) into
 /// [ChatItem]s, one line at a time, with the parser of its agent
 /// ([parseClaudeLine], [parseCodexLine]).
@@ -28,10 +34,7 @@ class Transcript {
   /// Keeps what each line read says for [prepend] with [keepRecords],
   /// until [dropRecords].
   Transcript(AgentKind kind, {bool keepRecords = true})
-    : this._withParser(switch (kind) {
-        AgentKind.claude => parseClaudeLine,
-        AgentKind.codex => parseCodexLine,
-      }, keepRecords: keepRecords);
+    : this._withParser(transcriptParser(kind), keepRecords: keepRecords);
 
   Transcript._withParser(this._parse, {bool keepRecords = true})
     : _records = keepRecords ? [] : null,
@@ -76,8 +79,11 @@ class Transcript {
 
   /// Reads one line. A line that is no record, such as a cut-off one, is
   /// dropped.
-  void add(String line) {
-    final parsed = _parse(line);
+  void add(String line) => addParsed(_parse(line));
+
+  /// Takes a line as [add] does, as [transcriptParser] of its agent read
+  /// it, maybe on another isolate.
+  void addParsed(ParsedLine? parsed) {
     if (parsed == null) return;
     final record = (uuid: parsed.uuid, number: _next++, events: parsed.events);
     _records?.add(record);
@@ -91,10 +97,15 @@ class Transcript {
   ///
   /// Lines that share no record and no tool call with those read go in
   /// front as they are; others read all the records again.
-  int prepend(Iterable<String> lines) {
+  int prepend(Iterable<String> lines) =>
+      prependParsed([for (final line in lines) _parse(line)]);
+
+  /// Takes lines as [prepend] does, as [transcriptParser] of its agent
+  /// read them, maybe on another isolate.
+  int prependParsed(List<ParsedLine?> lines) {
     final records = _records;
     if (records == null) throw StateError('no records kept to prepend to');
-    final parsed = [for (final line in lines) ?_parse(line)];
+    final parsed = [for (final line in lines) ?line];
     if (parsed.isEmpty) return 0;
     _first -= parsed.length;
     final earlier = [

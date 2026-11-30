@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -85,6 +86,32 @@ Duration retryWait(int failures, Duration first, Duration most) {
 /// newline. A longer one, such as a record with a large inline image, is
 /// dropped: the phone would hold it several times over.
 const maxTranscriptLine = 8 * 1024 * 1024;
+
+/// Transcript lines of at least this many bytes are parsed on another
+/// isolate: a record can be megabytes, and its parse would stall the UI.
+/// The others, most lines, are parsed in place, which costs less than an
+/// isolate.
+const offIsolateLine = 256 * 1024;
+
+/// Runs [parse], a parse of transcript lines, by default on another
+/// isolate (see [offIsolateLine]).
+typedef TranscriptParseRunner = Future<List<ParsedLine?>> Function(
+  List<ParsedLine?> Function() parse,
+);
+
+Future<List<ParsedLine?>> _onIsolate(List<ParsedLine?> Function() parse) =>
+    Isolate.run(parse);
+
+/// The parse of [lines] of [kind]'s transcript, by a closure that holds
+/// only its input: one made in the stream would hold the stream, which no
+/// isolate message can carry.
+List<ParsedLine?> Function() _parseLines(
+  AgentKind kind,
+  List<List<int>> lines,
+) => () {
+  final parse = transcriptParser(kind);
+  return [for (final l in lines) parse(utf8.decode(l, allowMalformed: true))];
+};
 
 /// A line that [ByteLines] split off: its bytes without the newline, null
 /// for a line that was dropped, and how many bytes it took with the
@@ -330,6 +357,7 @@ class TranscriptStream {
     this.openTimeout = const Duration(seconds: 15),
     this.retryDelay = const Duration(seconds: 1),
     this.maxRetryDelay = const Duration(seconds: 30),
+    this._parseRunner = _onIsolate,
   }) {
     changes.addListener(_follow);
     _lastOpener = _opener();
@@ -355,6 +383,10 @@ class TranscriptStream {
 
   final Duration retryDelay;
   final Duration maxRetryDelay;
+
+  /// Parses the lines of [offIsolateLine] bytes or more, and the earlier
+  /// lines that [loadEarlier] reads.
+  final TranscriptParseRunner _parseRunner;
 
   final view = ValueNotifier(const TranscriptView());
 
@@ -451,9 +483,11 @@ class TranscriptStream {
         inLine: kept.inLine,
       );
       if (!current()) return;
-      kept.transcript.prepend(
-        found.lines.map((l) => utf8.decode(l, allowMalformed: true)),
-      );
+      final parsed = found.lines.isEmpty
+          ? const <ParsedLine?>[]
+          : await _parseRunner(_parseLines(session.kind, found.lines));
+      if (!current()) return;
+      kept.transcript.prependParsed(parsed);
       kept.earlierBytes += start - found.start;
       kept.start = found.start;
       kept.inLine = found.inLine;
@@ -609,12 +643,11 @@ class TranscriptStream {
       await for (final chunk in channel.output) {
         if (!current()) return;
         for (final (:bytes, size: length) in splitter.add(chunk)) {
-          final line = bytes == null
-              ? null
-              : utf8.decode(bytes, allowMalformed: true);
           if (!header) {
-            if (line == null) continue;
-            final at = transcriptStart(line);
+            if (bytes == null) continue;
+            final at = transcriptStart(
+              utf8.decode(bytes, allowMalformed: true),
+            );
             if (at == null) continue;
             header = true;
             if (unavailable.value) {
@@ -657,8 +690,18 @@ class TranscriptStream {
               break read;
             }
             // Already in the transcript.
-          } else if (line != null && (received > 0 || !dropFirst)) {
-            transcript.add(line);
+          } else if (bytes != null && (received > 0 || !dropFirst)) {
+            if (bytes.length < offIsolateLine) {
+              transcript.add(utf8.decode(bytes, allowMalformed: true));
+            } else {
+              // Awaited here, which pauses the read: no later line
+              // overtakes it.
+              final [parsed] = await _parseRunner(
+                _parseLines(session.kind, [bytes]),
+              );
+              if (!current()) return;
+              transcript.addParsed(parsed);
+            }
           }
           final lineStart = start + received;
           received += length;
