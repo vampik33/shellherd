@@ -60,6 +60,18 @@ void main() {
         expect(taps, [const PaneTarget('h1', 'p2')]);
       });
 
+      // The plugin's D-Bus client never connects again after a failed
+      // connect, so a set-up that fails must not have set it up.
+      test('a failed set-up leaves the plugin to a later one', () async {
+        linux.answerCapabilities = () async =>
+            throw StateError('no notification server');
+        await expectLater(LocalNotifier.init(), throwsStateError);
+        expect(linux.settings, isNull);
+        linux.answerCapabilities = () async {};
+        await LocalNotifier.init();
+        expect(linux.settings?.defaultActionName, 'Open');
+      });
+
       // The plugin connects to the desktop only on its first call.
       test('a desktop with no notification server fails the set-up', () async {
         linux.answerCapabilities = () async =>

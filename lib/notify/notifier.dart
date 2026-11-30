@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dbus/dbus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
@@ -250,13 +251,21 @@ class LocalNotifier implements Notifier {
     );
     if (FlutterLocalNotificationsPlatform.instance
         case final LinuxFlutterLocalNotificationsPlugin linux) {
+      // The plugin connects to the desktop only on its first call, and its
+      // D-Bus client never connects again after a failed connect (dbus
+      // 0.8.0 leaves the connect pending), which its set-up starts. So ask
+      // the notification server first, and set the plugin up only once it
+      // answers: a later try then starts clean. A subclass of the plugin,
+      // as the tests' fake, answers for the server itself.
+      if (linux.runtimeType == LinuxFlutterLocalNotificationsPlugin) {
+        await _askNotificationServer(linuxDeadline);
+      } else {
+        await linux.getCapabilities().timeout(linuxDeadline);
+      }
       await linux.initialize(
         settings: linuxSettings,
         onDidReceiveNotificationResponse: onResponse,
       );
-      // The plugin connects to the desktop only on its first call, so ask
-      // the notification server something now.
-      await linux.getCapabilities().timeout(linuxDeadline);
       return LocalNotifier._(
         plugin,
         linux,
@@ -274,6 +283,28 @@ class LocalNotifier implements Notifier {
       onDidReceiveNotificationResponse: onResponse,
     );
     return LocalNotifier._(plugin, null, linuxDeadline, linuxLostAfter, {});
+  }
+
+  /// Asks the desktop's notification server for its capabilities, within
+  /// [deadline], on a session bus connection of its own that it closes.
+  static Future<void> _askNotificationServer(Duration deadline) async {
+    final client = DBusClient.session();
+    try {
+      await DBusRemoteObject(
+            client,
+            name: 'org.freedesktop.Notifications',
+            path: DBusObjectPath('/org/freedesktop/Notifications'),
+          )
+          .callMethod(
+            'org.freedesktop.Notifications',
+            'GetCapabilities',
+            [],
+            replySignature: DBusSignature('as'),
+          )
+          .timeout(deadline);
+    } finally {
+      await client.close();
+    }
   }
 
   /// The pane of the notification that started the app, if one did. Only
