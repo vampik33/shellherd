@@ -312,11 +312,15 @@ class TranscriptView {
 ///
 /// A new opener (a new link) or a new session (after `/clear`) starts a
 /// new read. When a read fails before its header, for example because the
-/// transcript cannot be found, [unavailable] turns true and stays so until
-/// the next link or session: the pane shows its text then. A read that
-/// ends after its header, because the link stalled, starts again after
-/// [retryDelay], doubled for each read in a row that brought nothing new,
-/// up to [maxRetryDelay].
+/// open timed out or the agent has no directory of transcripts before its
+/// first one, [unavailable] turns true: the pane shows its text then. It
+/// is tried again, whether the chat runs or not, after [retryDelay],
+/// doubled for each failure in a row, up to [maxRetryDelay], and
+/// [unavailable] turns false once a try has its header. Only a read whose
+/// command cannot be made for the session stays failed until the next
+/// link or session. A read that ends after its header, because the link
+/// stalled, starts again after the same waits, counted in reads in a row
+/// that brought nothing new.
 class TranscriptStream {
   TranscriptStream(
     this._opener,
@@ -382,6 +386,10 @@ class TranscriptStream {
   TranscriptChannel? _channel;
   Timer? _retry;
 
+  /// The next try of a read that failed before its header: it runs while
+  /// the chat does not, as the pane screen stops it while [unavailable].
+  Timer? _heal;
+
   /// Shows the records that came in one turn of the event loop at once.
   Timer? _publish;
   var _running = false;
@@ -402,6 +410,7 @@ class TranscriptStream {
   void dispose() {
     _closed = true;
     changes.removeListener(_follow);
+    _heal?.cancel();
     _stop();
     view.dispose();
     unavailable.dispose();
@@ -506,6 +515,8 @@ class TranscriptStream {
   void _reset() {
     // Stopped first: clearing [unavailable] can start a read at once.
     _stop();
+    _heal?.cancel();
+    _heal = null;
     _why = null;
     _failures = 0;
     unavailable.value = false;
@@ -532,6 +543,17 @@ class TranscriptStream {
     if (_reading || _retry != null) return;
     _reading = true;
     unawaited(_read(_opener()!, _session()!, ++_run));
+  }
+
+  /// Tries the read again after it failed before its header, though it
+  /// does not run: see [_heal].
+  void _tryAgain() {
+    _heal = null;
+    final opener = _opener();
+    final session = _session();
+    if (_closed || _reading || opener == null || session == null) return;
+    _reading = true;
+    unawaited(_read(opener, session, ++_run));
   }
 
   Future<void> _read(
@@ -595,6 +617,18 @@ class TranscriptStream {
             final at = transcriptStart(line);
             if (at == null) continue;
             header = true;
+            if (unavailable.value) {
+              // A try after a failure: the read works again. The pane
+              // screen runs the chat now, if it shows it.
+              _why = null;
+              _failures = 0;
+              unavailable.value = false;
+              if (!current()) return;
+              if (!_running) {
+                _stop();
+                return;
+              }
+            }
             start = at.start;
             inode = at.inode;
             initial = at.size - start;
@@ -669,6 +703,17 @@ class TranscriptStream {
       debugPrint('shellherd: no transcript for session $session: $why');
       _why = why.trim().split('\n').first;
       unavailable.value = true;
+      // Only a command that cannot be made for the session fails for
+      // good; anything else, a link too slow or a transcript directory
+      // not made yet, can heal.
+      if (failure is! ArgumentError) {
+        _failures++;
+        _heal?.cancel();
+        _heal = Timer(
+          retryWait(_failures, retryDelay, maxRetryDelay),
+          _tryAgain,
+        );
+      }
       return;
     }
     _failures = received > initial ? 0 : _failures + 1;

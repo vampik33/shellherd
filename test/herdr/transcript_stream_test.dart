@@ -14,6 +14,7 @@ import 'package:shellherd/herdr/earlier_load.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/transcript.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
+import 'package:shellherd/ssh/ssh_exec.dart';
 
 import '../support/fake_transcripts.dart';
 import '../support/poll.dart';
@@ -294,7 +295,7 @@ void main() {
   });
 
   test(
-    'a read that fails before its header falls back, until a new link',
+    'a read that fails before its header falls back; a new link clears it',
     () async {
       stream.running = true;
       await until(
@@ -307,14 +308,71 @@ void main() {
       await until(() => stream.unavailable.value, 'stream.unavailable.value');
       expect(stream.whyUnavailable, contains('cannot read'));
       expect(stream.canRead, isFalse);
-      change();
-      await Future<void>.delayed(_settle);
-      expect(transcripts.opened, hasLength(1), reason: 'no retry on the link');
       opener = FakeTranscripts().open;
       change();
       expect(stream.unavailable.value, isFalse);
     },
   );
+
+  test('a read that fails before its header is tried again ever later '
+      'while the pane shows its text, until one has its header', () async {
+    // As the pane screen does: no read runs while the read is unavailable.
+    stream.unavailable.addListener(
+      () => stream.running = !stream.unavailable.value,
+    );
+    stream.running = true;
+    Future<void> opened(int n) =>
+        until(() => transcripts.opened.length == n, '$n reads');
+    await opened(1);
+    // Before the agent's first transcript, its directory can be missing.
+    transcripts.last.fail(
+      const ExecFailed('transcript read', 66, 'no Claude Code transcripts'),
+    );
+    await until(() => stream.unavailable.value, 'stream.unavailable.value');
+    expect(stream.whyUnavailable, contains('no Claude Code transcripts'));
+    await opened(2);
+    expect(stream.unavailable.value, isTrue, reason: 'no header yet');
+    transcripts.last.fail(StateError('channel refused'));
+    await opened(3);
+    expect(stream.whyUnavailable, contains('channel refused'));
+    transcripts.last.file([claudeUser('hi')]);
+    await until(() => !stream.unavailable.value, 'the read works again');
+    expect(stream.whyUnavailable, isNull);
+    await until(() => items()?.length == 1, 'items()?.length == 1');
+    expect(transcripts.opened, hasLength(3), reason: 'the same read goes on');
+    expect(transcripts.last.closed, isFalse);
+    final gaps = [
+      for (var i = 1; i < 3; i++)
+        transcripts.openedAt[i].difference(transcripts.openedAt[i - 1]),
+    ];
+    expect(gaps.last, greaterThan(gaps.first * 1.5), reason: '$gaps');
+  });
+
+  test('a try that has its header while the chat does not run ends, and '
+      'the next run reads', () async {
+    stream.running = true;
+    await until(() => transcripts.opened.length == 1, 'the read');
+    transcripts.last.fail(StateError('channel refused'));
+    await until(() => stream.unavailable.value, 'stream.unavailable.value');
+    stream.running = false;
+    await until(() => transcripts.opened.length == 2, 'the try');
+    transcripts.last.file([claudeUser('hi')]);
+    await until(() => !stream.unavailable.value, 'the read works again');
+    expect(transcripts.last.closed, isTrue);
+    stream.running = true;
+    await until(() => transcripts.opened.length == 3, 'the next read');
+    transcripts.last.file([claudeUser('hi')]);
+    await until(() => items()?.length == 1, 'items()?.length == 1');
+  });
+
+  test('a read whose command cannot be made for the session is not tried '
+      'again', () async {
+    transcripts.failOpen = ArgumentError.value('x', 'session');
+    stream.running = true;
+    await until(() => stream.unavailable.value, 'stream.unavailable.value');
+    await Future<void>.delayed(_settle * 3);
+    expect(transcripts.opened, isEmpty);
+  });
 
   test('a read without a header in time falls back', () async {
     stream.running = true;
