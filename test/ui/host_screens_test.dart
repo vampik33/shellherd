@@ -413,6 +413,35 @@ void main() {
     expect(await services.keys.ids(), [saved.keyId]);
   });
 
+  testWidgets('a Save whose old key cannot be deleted says what is saved and '
+      'what is left', (tester) async {
+    final host = await savedHost();
+    await pumpApp(tester);
+    await openEdit(tester, host);
+    await tapText(tester, 'Generate key');
+    await untilFound(tester, find.text('Replace'));
+    await tapText(tester, 'Replace');
+    await until(tester, () => secrets.values.length == 2, 'the new key');
+    await untilGone(tester, find.text('Replace'));
+    secrets.failDeletes = true;
+    await tapText(tester, 'Save');
+    await untilFound(
+      tester,
+      find.text(
+        'Saved label-h1, but cannot delete its old private key and its old '
+        'password.',
+      ),
+    );
+    await untilGone(tester, hostField('Label'));
+    secrets.failDeletes = false;
+    final saved = (await services.hosts.list()).single;
+    expect(saved.keyId, isNot(host.keyId));
+    expect(
+      await services.keys.ids(),
+      unorderedEquals([host.keyId, saved.keyId]),
+    );
+  });
+
   testWidgets('leaving an edit keeps the old key and drops the new one', (
     tester,
   ) async {
@@ -1507,6 +1536,13 @@ void main() {
       await File('${dir.path}/known_hosts.json').writeAsString('{not json');
       await tester.enterText(hostField('Address'), 'new.example');
       await tapText(tester, 'Save');
+      await untilFound(
+        tester,
+        find.text(
+          'Saved label-h1, but cannot delete the trusted key of its old '
+          'server.',
+        ),
+      );
       await untilGone(tester, hostField('Label'));
       expect((await services.hosts.list()).single.address, 'new.example');
     });

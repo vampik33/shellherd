@@ -231,6 +231,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
     if (!valid || missingKey) return;
     await _run('Cannot save the host', () async {
       final old = widget.host;
+      final label = _label.text.trim();
       final moshServer = _moshServer.text.trim();
       final server = KnownHosts.entryOf(
         _address.text.trim(),
@@ -248,7 +249,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
         await _services.hosts.save(
           Host(
             id: _id,
-            label: _label.text.trim(),
+            label: label,
             address: _address.text.trim(),
             port: int.parse(_port.text.trim()),
             user: _user.text.trim(),
@@ -274,20 +275,35 @@ class _HostFormScreenState extends State<HostFormScreen> {
         rethrow;
       }
       _unsavedKeys.remove(keyId); // the host owns it now
+      // The host is saved: what fails from here on is only left behind.
+      final left = <String>[];
       if (old?.keyId case final oldKey? when oldKey != keyId) {
-        await _services.keys.delete(oldKey);
+        await cleanUp(
+          left,
+          'its old private key',
+          () => _services.keys.delete(oldKey),
+        );
       }
-      if (!byPassword) await _services.keys.deletePassword(_id);
+      if (!byPassword) {
+        await cleanUp(
+          left,
+          'its old password',
+          () => _services.keys.deletePassword(_id),
+        );
+      }
       if (old != null && KnownHosts.entryOf(old.address, old.port) != server) {
-        // The host is saved already; a key left behind is only stale.
-        try {
-          await _services.forgetUnusedServerKey(old.address, old.port);
-        } catch (e) {
-          debugPrint('shellherd: cannot forget the old server key: $e');
-        }
+        await cleanUp(
+          left,
+          'the trusted key of its old server',
+          () => _services.forgetUnusedServerKey(old.address, old.port),
+        );
       }
       await _syncNotify(ask: _notify);
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (left.isNotEmpty) {
+        _snack('Saved $label, but cannot delete ${_listed(left)}.');
+      }
+      Navigator.of(context).pop();
     });
   }
 
@@ -305,14 +321,16 @@ class _HostFormScreenState extends State<HostFormScreen> {
       await _syncNotify();
       if (!mounted) return;
       if (left.isNotEmpty) {
-        final what = left.length == 1
-            ? left.single
-            : '${left.take(left.length - 1).join(', ')} and ${left.last}';
-        _snack('Removed ${host.label}, but cannot delete $what.');
+        _snack('Removed ${host.label}, but cannot delete ${_listed(left)}.');
       }
       Navigator.of(context).pop();
     });
   }
+
+  /// [items] in a sentence: "a", "a and b", "a, b and c".
+  static String _listed(List<String> items) => items.length == 1
+      ? items.single
+      : '${items.take(items.length - 1).join(', ')} and ${items.last}';
 
   /// The host is saved already, so a failure here only tells the user.
   Future<void> _syncNotify({bool ask = false}) async {

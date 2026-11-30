@@ -124,20 +124,12 @@ class AppServices {
   Future<List<String>> removeHost(Host host) async {
     await hosts.remove(host.id);
     final left = <String>[];
-    Future<void> delete(String what, Future<void> Function() step) async {
-      try {
-        await step();
-      } catch (e) {
-        debugPrint('shellherd: cannot delete $what of ${host.id}: $e');
-        left.add(what);
-      }
-    }
-
     if (host.keyId case final keyId?) {
-      await delete('its private key', () => keys.delete(keyId));
+      await cleanUp(left, 'its private key', () => keys.delete(keyId));
     }
-    await delete('its password', () => keys.deletePassword(host.id));
-    await delete(
+    await cleanUp(left, 'its password', () => keys.deletePassword(host.id));
+    await cleanUp(
+      left,
       'the trusted server key',
       () => forgetUnusedServerKey(host.address, host.port),
     );
@@ -152,6 +144,21 @@ class AppServices {
       (h) => KnownHosts.entryOf(h.address, h.port) == entry,
     );
     if (!shared) await knownHosts.forget(address, port);
+  }
+}
+
+/// Runs one cleanup [step] after a change that is done already. A failure
+/// is logged and adds [what] to [left], and the next step still runs.
+Future<void> cleanUp(
+  List<String> left,
+  String what,
+  Future<void> Function() step,
+) async {
+  try {
+    await step();
+  } catch (e) {
+    debugPrint('shellherd: cannot delete $what: $e');
+    left.add(what);
   }
 }
 
