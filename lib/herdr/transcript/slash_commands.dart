@@ -152,6 +152,7 @@ String slashCommandsCommand(String? cwd) {
   final inner = [
     'd="$claudeConfigDir"',
     'cwd=\$1',
+    ..._record,
     ..._emitFile,
     ..._emitMd,
     // Prints the command files of directory $1 of a plugin, $2 levels
@@ -224,12 +225,25 @@ String slashCommandsCommand(String? cwd) {
   return _shWithCwd(inner, cwd);
 }
 
+/// Defines `rec`, which prints the line that starts a record of kind $1
+/// for the path $2. A path with a newline would start another record after
+/// it: for one, it prints nothing and fails.
+const _record = [
+  "nl='",
+  "'",
+  'rec() {',
+  '  case \$2 in *"\$nl"*) return 1 ;; esac',
+  '  echo "$slashMarker\$1 \$2"',
+  '}',
+];
+
 /// Prints a record of kind $1 for the file $2 with its frontmatter, at most
-/// 80 lines of its first 16 KiB; nothing for a file it cannot read.
+/// 80 lines of its first 16 KiB; nothing for a file it cannot read. Needs
+/// [_record].
 const _emitMd = [
   'emit_md() {',
   '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
-  '  echo "$slashMarker\$1 \$2"',
+  '  rec "\$1" "\$2" || return 0',
   "  head -c 16384 -- \"\$2\" | awk 'NR == 1 && !/^---[[:space:]]*\$/ { exit }",
   '    NR > 1 && /^---[[:space:]]*\$/ { exit }',
   "    NR > 1 && NR <= 80 { print \"$_contentMark\" \$0 }'",
@@ -237,11 +251,11 @@ const _emitMd = [
 ];
 
 /// Prints a record of kind $1 for the file $2 with its content, at most
-/// 256 KiB; nothing for a file it cannot read.
+/// 256 KiB; nothing for a file it cannot read. Needs [_record].
 const _emitFile = [
   'emit_file() {',
   '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
-  '  echo "$slashMarker\$1 \$2"',
+  '  rec "\$1" "\$2" || return 0',
   "  head -c 262144 -- \"\$2\" | sed 's/^/$_contentMark/'",
   '  echo',
   '}',
@@ -252,13 +266,14 @@ const _emitFile = [
 /// resolved: `emit_skills <kind> <dir>`, as Codex scans a skills
 /// directory: in it and its subdirectories down to 6 levels, following
 /// directory links, but not into hidden directories below it nor to a
-/// `SKILL.md` that is a link; at most 200 files, links not counted.
+/// `SKILL.md` that is a link; at most 200 files, links not counted. Needs
+/// [_record].
 const _emitSkills = [
   ..._emitMd,
   'emit_skill() {',
   '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
   '  emit_md "\$1" "\$2"',
-  '  rp=\$(realpath -- "\$2" 2>/dev/null) && echo "${slashMarker}real \$rp"',
+  '  rp=\$(realpath -- "\$2" 2>/dev/null) && rec real "\$rp"',
   '}',
   'emit_skills() {',
   '  [ -d "\$2" ] || return 0',
@@ -309,6 +324,7 @@ String codexSkillsCommand(String? cwd) {
     'cwd=\$1',
     // The project's config files, for the plugin check below.
     'set --',
+    ..._record,
     ..._emitFile,
     ..._emitSkills,
     'real() { (cd -P -- "\$1" 2>/dev/null && pwd); }',
@@ -329,8 +345,8 @@ String codexSkillsCommand(String? cwd) {
     '    [ "\$r" = / ] && { r=\$cwd; break; }',
     '    r=\$(dirname -- "\$r")',
     '  done',
-    '  echo "${slashMarker}codex-project-root \$r"',
-    '  rp=\$(real "\$r") && echo "${slashMarker}real \$rp"',
+    '  rec codex-project-root "\$r"',
+    '  rp=\$(real "\$r") && rec real "\$rp"',
     // A worktree's .git names its git directory, worktrees/<name> in the
     // main checkout's .git, which must name this .git back and have the
     // main checkout's .git as its commondir, as Codex checks.
@@ -345,7 +361,7 @@ String codexSkillsCommand(String? cwd) {
     '      [ "\$(real "\${b%/*}/")" = "\$rp" ] && [ -n "\$c" ] &&',
     '      [ "\$(real "\$c")" = "\$cm" ] && [ -n "\$mg" ] &&',
     '      [ "\$(real "\$mg")" = "\$cm" ]; then',
-    '      echo "${slashMarker}codex-repo-root \$m"',
+    '      rec codex-repo-root "\$m"',
     '    fi',
     '  fi',
     '  home=\$(real "\$d")',
@@ -354,7 +370,7 @@ String codexSkillsCommand(String? cwd) {
     '    c=\$p/.codex/config.toml',
     '    if [ -f "\$c" ] && [ -r "\$c" ] && [ "\$(real "\$p/.codex")" != "\$home" ]; then',
     '      emit_file codex-project-config "\$c"',
-    '      rp=\$(real "\$p") && echo "${slashMarker}real \$rp"',
+    '      rp=\$(real "\$p") && rec real "\$rp"',
     '      set -- "\$@" "\$c"',
     '    fi',
     '    emit_skills codex-skill "\$p/.agents/skills"',
@@ -374,7 +390,7 @@ String codexSkillsCommand(String? cwd) {
     '  grep -qF -- "\$k" "\$d/config.toml" "\$@" 2>/dev/null || continue',
     '  n=\$((n + 1))',
     '  [ "\$n" -le 100 ] || break',
-    '  echo "${slashMarker}codex-plugin \$v"',
+    '  rec codex-plugin "\$v" || continue',
     '  for m in .codex-plugin .claude-plugin .cursor-plugin; do',
     '    emit_file codex-plugin-manifest "\$v/\$m/plugin.json"',
     '  done',
@@ -392,6 +408,7 @@ String codexSkillsCommand(String? cwd) {
 /// take is left out.
 String codexPluginRootsCommand(List<String> roots) {
   final inner = [
+    ..._record,
     ..._emitSkills,
     'for r; do emit_skills codex-plugin-skill "\$r"; done',
     'exit 0',
