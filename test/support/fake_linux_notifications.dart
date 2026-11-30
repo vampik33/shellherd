@@ -21,6 +21,10 @@ class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
   Completer<void>? showAnswer;
   Completer<void>? cancelAnswer;
 
+  /// How the desktop answers getCapabilities: at once by default. A
+  /// desktop with no notification server fails it.
+  Future<void> Function() answerCapabilities = () async {};
+
   LinuxInitializationSettings? settings;
   DidReceiveNotificationResponseCallback? onResponse;
   final shown =
@@ -85,6 +89,24 @@ class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
     this.settings = settings;
     onResponse = onDidReceiveNotificationResponse;
     return true;
+  }
+
+  @override
+  Future<LinuxServerCapabilities> getCapabilities() async {
+    await answerCapabilities();
+    return const LinuxServerCapabilities(
+      otherCapabilities: {},
+      body: true,
+      bodyHyperlinks: false,
+      bodyImages: false,
+      bodyMarkup: false,
+      iconMulti: false,
+      iconStatic: false,
+      persistence: false,
+      sound: false,
+      actions: true,
+      actionIcons: false,
+    );
   }
 
   @override

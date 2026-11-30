@@ -59,6 +59,21 @@ void main() {
         expect(taps, [const PaneTarget('h1', 'p2')]);
       });
 
+      // The plugin connects to the desktop only on its first call.
+      test('a desktop with no notification server fails the set-up', () async {
+        linux.answerCapabilities = () async =>
+            throw StateError('no notification server');
+        await expectLater(LocalNotifier.init(), throwsStateError);
+      });
+
+      test('a notification server that does not answer fails the set-up', () async {
+        linux.answerCapabilities = () => Completer<void>().future;
+        await expectLater(
+          LocalNotifier.init(linuxDeadline: const Duration(milliseconds: 10)),
+          throwsA(isA<TimeoutException>()),
+        );
+      });
+
       test('shows and cancels alerts on the Linux plugin', () async {
         final notifier = await LocalNotifier.init();
         await notifier.show(host, alert);

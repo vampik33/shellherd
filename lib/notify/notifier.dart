@@ -164,6 +164,9 @@ class LocalNotifier implements Notifier {
   /// Sets the plugin up in this isolate. [onTap] gets the taps on
   /// notifications while the app runs; only the main isolate gets them.
   /// [linuxDeadline] is how long one Linux call holds up the next of its id.
+  ///
+  /// On Linux it throws when the desktop has no notification server, or
+  /// one that does not answer within [linuxDeadline].
   static Future<LocalNotifier> init({
     void Function(PaneTarget target)? onTap,
     Duration linuxDeadline = const Duration(seconds: 5),
@@ -185,6 +188,9 @@ class LocalNotifier implements Notifier {
         settings: linuxSettings,
         onDidReceiveNotificationResponse: onResponse,
       );
+      // The plugin connects to the desktop only on its first call, so ask
+      // the notification server something now.
+      await linux.getCapabilities().timeout(linuxDeadline);
       return LocalNotifier._(plugin, linux, linuxDeadline);
     }
     await plugin.initialize(
