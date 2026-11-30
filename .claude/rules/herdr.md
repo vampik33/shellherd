@@ -16,7 +16,8 @@ paths:
   1000 lines, whatever `lines` asks, and counts the blank lines at the
   end of the screen in `lines` but leaves them out of the text.
 - The chat reads Claude Code's transcript, or Codex's rollout
-  (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`), over an SSH
+  (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`, or after a
+  rewind the newest `rollout-*-<id>_*.jsonl`), over an SSH
   exec (`transcriptCommand` in lib/herdr/transcript/transcript_command.dart);
   lib/herdr/transcript/transcript.dart is the shared reader, with a line
   parser per agent. herdr's Codex hook reports only the session id.

@@ -41,8 +41,9 @@ final claudeSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 ///
 /// The file is opened once, and the header and the read are of what was
 /// opened, not of the path: a file renamed over it does not join the
-/// read. The read ends, within 2 s, once the path names another file or
-/// none: the next read starts over.
+/// read. The read ends, within 2 s, once the newest transcript of the
+/// session is another file (a rewound Codex session writes a new one) or
+/// there is none: the next read starts over.
 ///
 /// Through `sh`, because the login shell can be fish. Throws
 /// [ArgumentError] for an id or a mark it does not take.
@@ -79,7 +80,7 @@ String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
       'tail -c +\$((start + 1)) -f /dev/fd/4 & t=\$!; '
       'trap \'kill \$t 2>/dev/null; exit 143\' TERM; '
       'while kill -0 \$t 2>/dev/null; do sleep 2; '
-      '[ "\$f" -ef /dev/fd/4 ] || { kill \$t; exit 0; }; done; }',
+      'find_f; [ "\$f" -ef /dev/fd/4 ] || { kill \$t; exit 0; }; done; }',
     ),
   ].join('\n');
   return 'sh -c ${shQuote(inner)}';
@@ -99,19 +100,23 @@ const _openTranscript = [
 ///
 /// - Claude Code: `<config>/projects/<project>/<id>.jsonl`, with the config
 ///   directory in CLAUDE_CONFIG_DIR or `~/.claude`;
-/// - Codex: `<home>/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, with
-///   its home in CODEX_HOME or `~/.codex`.
+/// - Codex: `<home>/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, and
+///   `rollout-<time>-<id>_<rollout id>.jsonl` for each rewind, with its
+///   home in CODEX_HOME or `~/.codex`.
 ({List<String> dir, String files}) _transcripts(TranscriptSession session) {
   final (dir, name, files) = switch (session.kind) {
     AgentKind.claude => (
       '$claudeConfigDir/projects',
       'Claude Code',
-      '*/${session.id}.jsonl',
+      ['*/${session.id}.jsonl'],
     ),
     AgentKind.codex => (
       '$codexHome/sessions',
       'Codex',
-      '*/*/*/rollout-*-${session.id}.jsonl',
+      [
+        '*/*/*/rollout-*-${session.id}.jsonl',
+        '*/*/*/rollout-*-${session.id}_*.jsonl',
+      ],
     ),
   };
   return (
@@ -119,7 +124,7 @@ const _openTranscript = [
       'd="$dir"',
       '[ -d "\$d" ] || { echo "no $name transcripts in \$d" >&2; exit 66; }',
     ],
-    files: '"\$d"/$files',
+    files: [for (final f in files) '"\$d"/$f'].join(' '),
   );
 }
 

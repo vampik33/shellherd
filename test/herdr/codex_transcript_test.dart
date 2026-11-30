@@ -230,6 +230,121 @@ void main() {
       ]);
     });
 
+    test('a rewound rollout starts with a note', () {
+      final base = {
+        'thread_id': '01a22b93-5829-7cb0-9d96-7ab0d288c868',
+        'end_ordinal_exclusive': 18,
+        'end_byte_offset': 56587,
+      };
+      expect(
+        parse([
+          codexLine('session_meta', {
+            'id': 'x',
+            'history_mode': 'paginated',
+            'history_base': base,
+          }, ordinal: 18),
+        ]),
+        const [
+          ChatNote('Conversation rewound; earlier messages are not shown.'),
+        ],
+      );
+      // A rewind to the start keeps nothing.
+      expect(
+        parse([
+          codexLine('session_meta', {'id': 'x', 'history_mode': 'paginated'}),
+          codexLine('session_meta', {'id': 'x', 'history_base': null}),
+        ]),
+        isEmpty,
+      );
+    });
+
+    test('the session_meta of a new session adds nothing', () {
+      final line = File('test/herdr/fixtures/codex_rollout.jsonl')
+          .readAsLinesSync()
+          .first;
+      expect(line, contains('"type":"session_meta"'));
+      expect(parse([line]), isEmpty);
+    });
+
+    test('a failed turn shows its error', () {
+      String failed(Object? error) => codexLine('event_msg', {
+        'type': 'task_complete',
+        'last_agent_message': null,
+        'error': error,
+      });
+      expect(
+        parse([
+          failed({
+            'message': jsonEncode({
+              'error': {'message': ' Rejected. ', 'type': 'invalid_request'},
+            }),
+            'codex_error_info': 'other',
+          }),
+          failed({'message': '  \x1b[31mstream disconnected\x1b[0m\n'}),
+          failed({'message': '{"error": "not an object"}'}),
+          failed({
+            'message': jsonEncode({
+              'error': {'message': ' '},
+            }),
+          }),
+          failed({'message': ' '}),
+          failed({'message': 3}),
+          failed({'codex_error_info': 'other'}),
+          failed('text'),
+          failed(null),
+          codexLine('event_msg', {
+            'type': 'task_complete',
+            'last_agent_message': 'done',
+          }),
+        ]),
+        const [
+          ChatNote('Rejected.'),
+          ChatNote('stream disconnected'),
+          ChatNote('{"error": "not an object"}'),
+          ChatNote('{"error":{"message":" "}}'),
+        ],
+      );
+    });
+
+    test('a long error is cut', () {
+      final items = parse([
+        codexLine('event_msg', {
+          'type': 'task_complete',
+          'error': {'message': 'e' * (toolTextCap + 10)},
+        }),
+      ]);
+      final note = (items.single as ChatNote).text;
+      expect(note, startsWith('e' * toolTextCap));
+      expect(note, endsWith('(10 more characters)'));
+    });
+
+    test('a turn stopped for another reason than an interrupt says why', () {
+      String aborted(Map<String, Object?> fields) =>
+          codexLine('event_msg', {'type': 'turn_aborted', ...fields});
+      expect(
+        parse([
+          aborted({'reason': 'interrupted'}),
+          aborted({}),
+          aborted({'reason': 'replaced'}),
+          aborted({
+            'reason': 'review_ended',
+            'error': {'message': ' the review failed '},
+          }),
+          aborted({
+            'reason': 'interrupted',
+            'error': {'message': 'ignored'},
+          }),
+        ]),
+        const [
+          ChatNote('Interrupted'),
+          ChatNote('Interrupted'),
+          ChatNote('Stopped: replaced'),
+          ChatNote('Stopped: review ended: the review failed'),
+          ChatNote('Interrupted'),
+        ],
+      );
+    });
+
     test('a long output is cut', () {
       final items = parse([
         codexCall('c', 'exec_command', {'cmd': 'yes'}),
@@ -239,6 +354,18 @@ void main() {
       expect(result, startsWith('y' * toolTextCap));
       expect(result, endsWith('(10 more characters)'));
     });
+  });
+
+  test('the scrubbed rewound rollout reads as the part it has', () {
+    final lines = File('test/herdr/fixtures/codex_rewound_rollout.jsonl')
+        .readAsLinesSync();
+    expect(parse(lines), const [
+      ChatNote('Conversation rewound; earlier messages are not shown.'),
+      ChatPrompt('two edited'),
+      ChatReply('A plain reply.'),
+      ChatPrompt('please fail'),
+      ChatNote('Your request was rejected by the fake server.'),
+    ]);
   });
 
   group('the scrubbed real rollout', () {

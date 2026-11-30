@@ -8,9 +8,13 @@ import 'transcript.dart';
 //
 // The format is Codex's own: only the shapes read here are kept and
 // anything else is dropped. The conversation is in the `response_item`
-// records; the `event_msg` records repeat it for the terminal, so only an
-// interrupt (`turn_aborted`) is read from them. Payload ids repeat within
-// a rollout, so a record is keyed by its `ordinal`.
+// records; the `event_msg` records repeat it for the terminal, so only a
+// turn that failed (`task_complete` with an `error`) or was stopped
+// (`turn_aborted`) is read from them. Payload ids repeat within a rollout,
+// so a record is keyed by its `ordinal`.
+//
+// A rewind writes a new rollout, whose `session_meta` names the part of
+// the older one it keeps (`history_base`); only a note says so.
 
 /// What [line], a line of a Codex rollout, says; null for a line that is no
 /// record this reads.
@@ -28,9 +32,17 @@ ParsedLine? parseCodexLine(String line) {
   switch (json['type']) {
     case 'response_item' when payload is Map<String, Object?>:
       _responseItem(payload, events);
+    case 'session_meta' when payload is Map<String, Object?>:
+      if (payload['history_base'] is Map<String, Object?>) {
+        events.add(
+          const ItemEvent(
+            ChatNote('Conversation rewound; earlier messages are not shown.'),
+          ),
+        );
+      }
     case 'event_msg' when payload is Map<String, Object?>:
-      if (payload['type'] == 'turn_aborted') {
-        events.add(const ItemEvent(ChatNote('Interrupted')));
+      if (_turnNote(payload) case final note?) {
+        events.add(ItemEvent(ChatNote(note)));
       }
     case 'compacted':
       events.add(
@@ -41,6 +53,42 @@ ParsedLine? parseCodexLine(String line) {
   final key = ordinal is int ? 'o$ordinal' : null;
   if (key == null && events.isEmpty) return null;
   return (uuid: key, events: events);
+}
+
+/// The note for an [event] that ends a turn that failed or was stopped;
+/// null for any other.
+String? _turnNote(Map<String, Object?> event) {
+  switch (event['type']) {
+    case 'task_complete':
+      return _errorMessage(event['error']);
+    case 'turn_aborted':
+      final reason = event['reason'];
+      if (reason is! String || reason.isEmpty || reason == 'interrupted') {
+        return 'Interrupted';
+      }
+      final stopped = 'Stopped: ${reason.replaceAll('_', ' ')}';
+      return switch (_errorMessage(event['error'])) {
+        final message? => '$stopped: $message',
+        null => stopped,
+      };
+  }
+  return null;
+}
+
+/// The message of an [error] (`{message, …}`); null without one. A
+/// message that is a JSON error body (`{"error": {"message": …}}`) gives
+/// the message in it.
+String? _errorMessage(Object? error) {
+  if (error is! Map<String, Object?>) return null;
+  final message = error['message'];
+  if (message is! String) return null;
+  var text = stripAnsi(message).trim();
+  if (text.isEmpty) return null;
+  if (_jsonObject(text) case {'error': {'message': final String inner}}) {
+    final shown = stripAnsi(inner).trim();
+    if (shown.isNotEmpty) text = shown;
+  }
+  return capToolText(text);
 }
 
 void _responseItem(Map<String, Object?> item, List<TranscriptEvent> events) {

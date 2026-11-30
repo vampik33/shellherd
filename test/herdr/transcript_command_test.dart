@@ -635,6 +635,7 @@ void main() {
   group('a Codex session', skip: Platform.isLinux ? false : 'needs sh', () {
     late Directory home;
     const id = '01a22b65-fe94-7cf0-9fb3-79c1c4597309';
+    const rewindId = '01a22b65-5829-7cb0-9d96-7ab0d288c868';
 
     setUp(() async {
       home = await Directory.systemTemp.createTemp('shellherd-txc-');
@@ -642,19 +643,27 @@ void main() {
     });
 
     /// A rollout of session [sessionId] in the date folders of [codexHome],
-    /// by default ~/.codex.
+    /// by default ~/.codex; with [rewind], the one a rewind writes, of that
+    /// rollout id.
     Future<File> rollout(
       String text, {
       String? codexHome,
       String day = '2026/11/30',
       String sessionId = id,
+      String? rewind,
     }) async {
       final dir = await Directory(
         '${codexHome ?? '${home.path}/.codex'}/sessions/$day',
       ).create(recursive: true);
-      return File('${dir.path}/rollout-2026-11-30T08-40-34-$sessionId.jsonl')
-        ..writeAsStringSync(text);
+      final suffix = rewind == null ? '' : '_$rewind';
+      return File(
+        '${dir.path}/rollout-2026-11-30T08-40-34-$sessionId$suffix.jsonl',
+      )..writeAsStringSync(text);
     }
+
+    /// Sets the time [file] was last written to [ago] before now.
+    void writtenAgo(File file, Duration ago) =>
+        file.setLastModifiedSync(DateTime.now().subtract(ago));
 
     Future<ProcessResult> runRead(
       String command, {
@@ -751,6 +760,63 @@ void main() {
         transcriptRangeCommand(codexSession('01a22b65-0000'), range),
       );
       expect(none.exitCode, 65);
+    });
+
+    test('after a rewind, reads the newest rollout of the session', () async {
+      final first = await rollout('{"old":1}\n');
+      final rewound = await rollout('{"new":1}\n', rewind: rewindId);
+      // Another session's rewind, written last.
+      await rollout(
+        '{"other":1}\n',
+        sessionId: '01a22b65-0000-7000-8000-000000000000',
+        rewind: rewindId,
+      );
+      writtenAgo(first, const Duration(hours: 1));
+      writtenAgo(rewound, const Duration(minutes: 1));
+      final inode = await inodeOf(rewound);
+      expect(await read(codexSession(id)), [
+        '${transcriptHeader}10 0 $inode',
+        '{"new":1}',
+      ]);
+    });
+
+    test('a read ends once a rewind writes a newer rollout', () async {
+      final first = await rollout('{"old":1}\n');
+      writtenAgo(first, const Duration(hours: 1));
+      final process = await Process.start(
+        '/bin/sh',
+        ['-c', transcriptCommand(codexSession(id))],
+        environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin'},
+        includeParentEnvironment: false,
+      );
+      final out = StreamIterator(
+        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      );
+      for (final line in [
+        '${transcriptHeader}10 0 ${await inodeOf(first)}',
+        '{"old":1}',
+      ]) {
+        expect(await out.moveNext(), isTrue, reason: 'no line $line');
+        expect(out.current, line);
+      }
+      await rollout('{"new":1}\n', rewind: rewindId);
+      // Stdin stays open: the read ends of itself.
+      expect(await process.exitCode.timeout(const Duration(seconds: 8)), 0);
+      expect(await out.moveNext(), isFalse);
+      expect(await _tailsOf(first.path), isEmpty);
+    });
+
+    test('a range of a rewound rollout, by its inode', () async {
+      final first = await rollout('{"old":1}\n');
+      writtenAgo(first, const Duration(hours: 1));
+      final file = await rollout('{"a":1}\n{"b":2}\n', rewind: rewindId);
+      final range = (inode: await inodeOf(file), from: 8, to: 16);
+      final r = await runRead(transcriptRangeCommand(codexSession(id), range));
+      expect(r.exitCode, 0);
+      expect(
+        utf8.decode(transcriptRangeBody(r.stdout as List<int>, range)),
+        '{"b":2}\n',
+      );
     });
 
     test('refuses an id it cannot pass safely', () {
