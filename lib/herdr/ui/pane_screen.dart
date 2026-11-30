@@ -165,8 +165,9 @@ class _PaneScreenState extends State<PaneScreen> {
   var _appShown = true;
   ValueListenable<TickerModeData>? _uncovered;
 
-  /// The animation of the route the pane is on: a route that closes takes
-  /// the pane off the screen as its close starts.
+  /// The route the pane is on, and its animation: a route that closes
+  /// takes the pane off the screen as its close starts.
+  ModalRoute<Object?>? _modalRoute;
   Animation<double>? _route;
   var _shown = true;
 
@@ -247,7 +248,8 @@ class _PaneScreenState extends State<PaneScreen> {
     // A screen pushed on top, such as the terminal from a wide herdr
     // screen, turns the tickers of this one off.
     final uncovered = TickerMode.getValuesNotifier(context);
-    final route = ModalRoute.of(context)?.animation;
+    _modalRoute = ModalRoute.of(context);
+    final route = _modalRoute?.animation;
     if (uncovered == _uncovered && route == _route) return;
     _uncovered?.removeListener(_followShown);
     _uncovered = uncovered..addListener(_followShown);
@@ -265,10 +267,14 @@ class _PaneScreenState extends State<PaneScreen> {
 
   /// Polls and tells [PaneScreen.onShown] only while the pane can be seen.
   void _followShown() {
-    final closing = switch (_route?.status) {
-      AnimationStatus.reverse || AnimationStatus.dismissed => true,
-      _ => false,
-    };
+    // A popped route is no longer active; a predictive back gesture that
+    // commits restarts its close from the end, which passes "completed".
+    final closing =
+        !(_modalRoute?.isActive ?? true) ||
+        switch (_route?.status) {
+          AnimationStatus.reverse || AnimationStatus.dismissed => true,
+          _ => false,
+        };
     final shown = _appShown && (_uncovered?.value.enabled ?? true) && !closing;
     if (shown == _shown) return;
     _shown = shown;

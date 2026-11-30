@@ -27,11 +27,13 @@ class RecordingNotifier implements Notifier {
   @override
   Future<void> cancelStale(
     String hostId, {
-    required Set<String> Function() keep,
+    required Set<String>? Function() keep,
   }) async {
     await listed?.future;
     final listedUp = {...?up[hostId]};
-    for (final paneId in listedUp.difference(keep())) {
+    final kept = keep();
+    if (kept == null) return;
+    for (final paneId in listedUp.difference(kept)) {
       cancelled.add((hostId, paneId));
     }
   }

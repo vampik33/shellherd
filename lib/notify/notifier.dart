@@ -16,11 +16,12 @@ abstract interface class Notifier {
 
   /// Takes back the alerts of [hostId] that the system still shows, such
   /// as those a run of the app before this one left up, except those of
-  /// the panes [keep] returns once the system has listed them. Does
-  /// nothing where the system cannot list them, as on Linux.
+  /// the panes [keep] returns once the system has listed them; when [keep]
+  /// returns null then, it takes back none. Does nothing where the system
+  /// cannot list them, as on Linux.
   Future<void> cancelStale(
     String hostId, {
-    required Set<String> Function() keep,
+    required Set<String>? Function() keep,
   });
 }
 
@@ -303,13 +304,15 @@ class LocalNotifier implements Notifier {
   @override
   Future<void> cancelStale(
     String hostId, {
-    required Set<String> Function() keep,
+    required Set<String>? Function() keep,
   }) async {
     // The Linux plugin cannot list the notifications.
     if (_linux != null) return;
     final up = await _plugin.getActiveNotifications();
     // Only now: an alert shown while the list was on its way is in keep.
-    final kept = {for (final paneId in keep()) notificationId(hostId, paneId)};
+    final panes = keep();
+    if (panes == null) return;
+    final kept = {for (final paneId in panes) notificationId(hostId, paneId)};
     await Future.wait([
       for (final notification in up)
         if (notification.id case final id?

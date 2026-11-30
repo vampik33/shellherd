@@ -139,6 +139,7 @@ class AgentWatcher {
   final _idleAtStart = <String>{};
   String? _shown;
   Timer? _retry;
+  var _disposed = false;
 
   void start() {
     connection.snapshot.addListener(_onSnapshot);
@@ -186,8 +187,9 @@ class AgentWatcher {
           'take back an earlier',
           notifier.cancelStale(
             host.id,
-            // Those of the panes still there were taken care of above.
-            keep: () => {...?_last?.keys, ...alerted},
+            // Those of the panes still there were taken care of above. A
+            // watcher replaced meanwhile may not know a new alert: none go.
+            keep: () => _disposed ? null : {...?_last?.keys, ...alerted},
           ),
         ),
       );
@@ -237,6 +239,7 @@ class AgentWatcher {
   }
 
   void dispose() {
+    _disposed = true;
     _retry?.cancel();
     connection.snapshot.removeListener(_onSnapshot);
     connection.state.removeListener(_onState);

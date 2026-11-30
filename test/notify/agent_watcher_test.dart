@@ -109,7 +109,7 @@ class _FailingNotifier implements Notifier {
   @override
   Future<void> cancelStale(
     String hostId, {
-    required Set<String> Function() keep,
+    required Set<String>? Function() keep,
   }) async {
     cancels++;
     throw StateError('no notification server');
@@ -525,6 +525,29 @@ void main() {
       fresh.listed!.complete();
       await pumpEventQueue();
       expect(fresh.cancelled, [('h', 'w1:p1')], reason: 'its alert stays');
+    });
+
+    test('a watcher replaced while the system lists its notifications takes '
+        'none back: it may not know the new alerts', () async {
+      final fresh = RecordingNotifier()..listed = Completer<void>();
+      watcher.dispose();
+      links = _Links({'w1:p1': 'working'});
+      watcher = AgentWatcher(_host('h'), links.connection(), notifier: fresh)
+        ..start();
+      await live();
+      expect(fresh.cancelled, [('h', 'w1:p1')]);
+      watcher.dispose();
+      // For tearDown, which disposes it.
+      watcher = AgentWatcher(
+        _host('h'),
+        _Links({}).connection(),
+        notifier: RecordingNotifier(),
+      );
+      // Its replacement showed an alert for a pane this one never saw.
+      fresh.up['h'] = {'w1:p2'};
+      fresh.listed!.complete();
+      await pumpEventQueue();
+      expect(fresh.cancelled, [('h', 'w1:p1')]);
     });
 
     test('looks again for a herdr server that was not running', () async {

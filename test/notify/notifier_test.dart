@@ -330,6 +330,15 @@ void main() {
       expect(android.cancelled, isEmpty);
     });
 
+    test('takes nothing back when keep says none may go', () async {
+      final notifier = await LocalNotifier.init();
+      android.active = [
+        ActiveNotification(id: notificationId('h1', 'p1'), tag: 'h1'),
+      ];
+      await notifier.cancelStale('h1', keep: () => null);
+      expect(android.cancelled, isEmpty);
+    });
+
     test(
       'a system that cannot list its notifications takes nothing back',
       () async {

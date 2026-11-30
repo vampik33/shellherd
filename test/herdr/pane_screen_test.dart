@@ -5,7 +5,9 @@ library;
 import 'dart:async';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
@@ -173,6 +175,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PaneScreen), findsOneWidget);
     expect(shown, [true, false], reason: 'no second false');
+    await close(tester);
+  });
+
+  testWidgets('a predictive back that commits does not show the pane again', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final shown = <bool>[];
+    link = FakeLink(_session(), null, null, null);
+    herdr().paneText = 'last line';
+    connection = HerdrConnection(
+      () async => link.open,
+      backoff: (_) => const Duration(minutes: 1),
+      debounce: const Duration(milliseconds: 1),
+    )..connect();
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigatorKey,
+        theme: ThemeData(
+          pageTransitionsTheme: const PageTransitionsTheme(
+            builders: {
+              TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+            },
+          ),
+        ),
+        home: const Scaffold(),
+      ),
+    );
+    unawaited(
+      navigatorKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => PaneScreen(
+            connection: connection,
+            paneId: 'w1:p1',
+            onShown: shown.add,
+            server: 'herdr',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(shown, [true]);
+    Future<void> gesture(MethodCall call) =>
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'flutter/backgesture',
+          const StandardMethodCodec().encodeMethodCall(call),
+          (_) {},
+        );
+    await gesture(
+      const MethodCall('startBackGesture', <String, dynamic>{
+        'touchOffset': <double>[5.0, 300.0],
+        'progress': 0.0,
+        'swipeEdge': 0,
+      }),
+    );
+    await tester.pump();
+    await gesture(const MethodCall('commitBackGesture'));
+    await tester.pumpAndSettle();
+    debugDefaultTargetPlatformOverride = null;
+    expect(find.byType(PaneScreen), findsNothing);
+    expect(shown.skip(shown.indexOf(false)), everyElement(isFalse));
     await close(tester);
   });
 
