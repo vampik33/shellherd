@@ -283,6 +283,30 @@ bump_check() {
   [ -z "$tagged" ] || { echo "tag v${new%+*} already exists"; return 1; }
 }
 
+# The lines of the app's own log (debugPrint; run_test.dart writes it to app.log) that a run
+# may write: extended regexes, each matched against a whole line. Every other line of app.log
+# fails run-inspect, since the app logs only what went wrong. Add one only for a line the run
+# causes on purpose, with why.
+app_log_allowed=()
+
+# Prints each line of the app log $1 that app_log_allowed does not allow; exit 1 when there
+# is one. No log: the app logged nothing.
+app_log_failures() {
+  local line rule ok bad=0
+  [ -e "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    ok=""
+    for rule in ${app_log_allowed[@]+"${app_log_allowed[@]}"}; do
+      if [[ "$line" =~ ^($rule)$ ]]; then
+        ok=1
+        break
+      fi
+    done
+    [ -n "$ok" ] || { printf '%s\n' "$line"; bad=1; }
+  done <"$1"
+  return "$bad"
+}
+
 case "${1:-}" in
   --pick)
     shift
@@ -290,6 +314,7 @@ case "${1:-}" in
     exit 0 ;;
   --hygiene-lines) hygiene_lines; exit $? ;;
   --bump-check) shift; bump_check "$@"; exit $? ;;
+  --app-log) app_log_failures "$2"; exit $? ;;
 esac
 
 # ---------------------------------------------------------------- tiers and setup
@@ -518,6 +543,8 @@ if want run; then
   if grep -hE 'EXCEPTION CAUGHT|Unhandled|SecretStoreException' "$out/run.log" "$out/run/app.log" >"$out/run-inspect.log" 2>/dev/null; then
     fail run-inspect "$out/run-inspect.log" "the app logged an exception"
   fi
+  app_log_failures "$out/run/app.log" >"$out/run-inspect.log" ||
+    fail run-inspect "$out/run-inspect.log" "the app logged a failure (app.log; verify.sh's app_log_allowed lists the lines a run may write)"
   shots=0
   for f in "$out"/run/shots/*.png; do
     [ -f "$f" ] || continue
