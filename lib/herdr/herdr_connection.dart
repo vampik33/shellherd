@@ -15,7 +15,9 @@ import 'herdr_cache.dart';
 import 'herdr_link.dart';
 import 'pane_stream.dart';
 import 'server_api.dart';
+import 'transcript/agent_sessions.dart';
 import 'transcript/claude_sessions.dart';
+import 'transcript/codex_sessions.dart';
 import 'transcript/slash_commands.dart';
 import 'transcript/transcript_command.dart';
 import 'transcript/transcript_stream.dart';
@@ -120,9 +122,9 @@ class OpenLink {
 
   /// A link to the Herdr app. herdr-core sends heartbeats, so its cache
   /// needs no periodic read. herdr-core does not know an agent's Claude
-  /// Code session: with [claudeSessions], the cache finds them. Spaces
-  /// change through the Herdr app's window, over [herdrApp]; without it
-  /// they cannot.
+  /// Code or Codex session: with [claudeSessions] and [codexSessions], the
+  /// cache finds them. Spaces change through the Herdr app's window, over
+  /// [herdrApp]; without it they cannot.
   factory OpenLink.hc(
     HcClient client, {
     required Future<void> done,
@@ -130,7 +132,8 @@ class OpenLink {
     HerdrAppRunner? herdrApp,
     TranscriptOpener? transcripts,
     TranscriptRangeReader? transcriptRanges,
-    ClaudeSessionLookup? claudeSessions,
+    AgentSessionLookup? claudeSessions,
+    AgentSessionLookup? codexSessions,
     SlashCommandLookup? slashCommands,
   }) => OpenLink(
     api: HcPaneApi(client),
@@ -143,6 +146,7 @@ class OpenLink {
       onSnapshot: onSnapshot,
       debounce: debounce,
       claudeSessions: claudeSessions,
+      codexSessions: codexSessions,
     ),
     done: done,
     close: close,
@@ -180,7 +184,7 @@ typedef LinkOpener = Future<OpenLink> Function();
 /// Opens a link to [host] over a new SSH connection, which it owns.
 ///
 /// With [chat] false, as for a watcher that shows no pane, a link to the
-/// Herdr app does not look up Claude Code sessions.
+/// Herdr app does not look up Claude Code or Codex sessions.
 LinkOpener sshLinkOpener(
   SshConnector connector,
   Host host, {
@@ -220,6 +224,9 @@ LinkOpener sshLinkOpener(
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
           claudeSessions: chat
               ? sshClaudeSessionLookup(ssh, timeout: timeout)
+              : null,
+          codexSessions: chat
+              ? sshCodexSessionLookup(ssh, timeout: timeout)
               : null,
           herdrApp: herdrAppDrives(host) ? sshHerdrApp(ssh) : null,
           done: ssh.done,

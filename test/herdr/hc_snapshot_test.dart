@@ -239,12 +239,52 @@ void main() {
             HcTerminal.fromJson(t),
         ],
         HcLayout.fromJson({'spaces': spaces}),
-        claudeSessions: {41: id, 42: id, 44: id},
+        sessions: {
+          AgentKind.claude: {41: id, 42: id, 44: id},
+        },
       );
       final sessions = {
         for (final p in s.panes) p.id: p.agentSession?.transcript?.id,
       };
       expect(sessions, {'t1': id, 't2': null, 't3': null, 't4': null});
+    });
+
+    test('a Codex pane has the session of its foreground pid', () {
+      const codexId = '01a22ba5-ff88-7fe3-8ab3-c1e081b3acde';
+      final s = hcSnapshot(
+        _hello,
+        [
+          for (final t in [
+            hcTerminal('t1', status: _status('idle'), pid: 41),
+            hcTerminal(
+              't2',
+              status: {'state': 'idle', 'app': 'codex'},
+              pid: 42,
+            ),
+            // A Codex pane whose pid has no session.
+            hcTerminal(
+              't3',
+              status: {'state': 'working', 'app': 'codex'},
+              pid: 43,
+            ),
+          ])
+            HcTerminal.fromJson(t),
+        ],
+        HcLayout.fromJson({'spaces': spaces}),
+        sessions: {
+          AgentKind.claude: {41: id, 42: id},
+          // The Claude Code pane's pid in the Codex sessions: not its own.
+          AgentKind.codex: {41: codexId, 42: codexId},
+        },
+      );
+      final sessions = {
+        for (final p in s.panes) p.id: p.agentSession?.transcript,
+      };
+      expect(sessions, {
+        't1': (kind: AgentKind.claude, id: id),
+        't2': (kind: AgentKind.codex, id: codexId),
+        't3': null,
+      });
     });
 
     test('a finished terminal has no foreground pid', () {
@@ -253,22 +293,39 @@ void main() {
         'foreground': null,
       });
       expect(t.foregroundPid, isNull);
-      expect(claudePid(t), isNull);
+      expect(agentPid(t), isNull);
       expect(
-        claudePid(HcTerminal.fromJson(hcTerminal('t2', pid: 9))),
+        agentPid(HcTerminal.fromJson(hcTerminal('t2', pid: 9))),
         isNull,
         reason: 'not an agent',
       );
       expect(
-        claudePid(
+        agentPid(
           HcTerminal.fromJson(
             hcTerminal('t3', status: _status('idle'), pid: 9),
           ),
         ),
-        9,
+        (kind: AgentKind.claude, pid: 9),
       );
       expect(
-        claudePid(
+        agentPid(
+          HcTerminal.fromJson(
+            hcTerminal('t3', status: {'state': 'idle', 'app': 'codex'}, pid: 9),
+          ),
+        ),
+        (kind: AgentKind.codex, pid: 9),
+      );
+      expect(
+        agentPid(
+          HcTerminal.fromJson(
+            hcTerminal('t3', status: {'state': 'idle', 'app': 'pi'}, pid: 9),
+          ),
+        ),
+        isNull,
+        reason: 'an agent whose session is not read',
+      );
+      expect(
+        agentPid(
           HcTerminal.fromJson(
             hcTerminal('rohan/t3', status: _status('idle'), pid: 9),
           ),
@@ -278,7 +335,7 @@ void main() {
       );
       for (final pid in [0, -1]) {
         expect(
-          claudePid(
+          agentPid(
             HcTerminal.fromJson(
               hcTerminal('t3', status: _status('idle'), pid: pid),
             ),
