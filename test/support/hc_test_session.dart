@@ -80,7 +80,7 @@ class HcTestSession {
     );
     final r = await session._hc(['server', 'start', '--json']);
     final started = r.exitCode == 0 ? _coreIdIn(r.stdout as String) : null;
-    final atSocket = started == null ? null : await session._coreAtSocket();
+    final atSocket = await session._coreAtSocket();
     if (started == null || atSocket != started) {
       // Without the core at the socket confirmed as the one hc started, hc
       // may have reached another core: stop nothing.
@@ -111,16 +111,28 @@ class HcTestSession {
   };
 
   /// The id of the core listening at [socketPath], or null when none
-  /// answers there. With [stopIf], it stops that core over the same
-  /// connection when it has that id.
-  Future<String?> _coreAtSocket({String? stopIf}) async {
+  /// answers there.
+  Future<String?> _coreAtSocket() => _onSocket(_coreIdOfCore);
+
+  /// Stops the core at [socketPath] if it has [coreId], over the
+  /// connection that read its id.
+  Future<void> _stopCore(String coreId) => _onSocket((client) async {
+    if (await _coreIdOfCore(client) == coreId) {
+      await client.request('server.stop');
+    }
+    return null;
+  });
+
+  static Future<String?> _coreIdOfCore(HcClient client) async =>
+      _coreIdOf(await client.request('server.status'));
+
+  /// [use] on a client of the core at [socketPath]; null when none answers.
+  Future<String?> _onSocket(Future<String?> Function(HcClient) use) async {
     if (!File(socketPath).existsSync()) return null;
     HcClient? client;
     try {
       client = await connect();
-      final id = _coreIdOf(await client.request('server.status'));
-      if (id != null && id == stopIf) await client.request('server.stop');
-      return id;
+      return await use(client);
     } on HerdrException {
       return null;
     } finally {
@@ -138,7 +150,7 @@ class HcTestSession {
   Future<void> stop() async {
     final coreId = _coreId;
     if (coreId != null) {
-      await _coreAtSocket(stopIf: coreId);
+      await _stopCore(coreId);
       // The core removes its socket as it stops; until then it may still
       // run, so its id stays for another try.
       await until(

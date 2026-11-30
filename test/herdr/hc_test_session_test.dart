@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 
 import '../support/hc_test_session.dart';
-import '../support/poll.dart';
 
 Future<void> main() async {
   final skip = await HcTestSession.available() ? null : 'hc is not on PATH';
@@ -25,52 +24,51 @@ Future<void> main() async {
     }
   }
 
+  /// An `hc` that runs [line] of shell first; its folder holds [line]'s
+  /// files too.
+  Future<String> hcWith(String Function(String dir) line) async {
+    final dir = await Directory.systemTemp.createTemp('shellherd-hc-');
+    addTearDown(() => dir.delete(recursive: true));
+    final hc = (await Process.run('which', ['hc'])).stdout.toString().trim();
+    final wrapper = File('${dir.path}/hc')
+      ..writeAsStringSync('#!/bin/sh\n${line(dir.path)}\nexec $hc "\$@"\n');
+    await Process.run('chmod', ['+x', wrapper.path]);
+    return wrapper.path;
+  }
+
+  /// An `hc` that takes [command] to [other]'s core, whatever session it
+  /// is given.
+  Future<String> hcReaching(HcTestSession other, String command) => hcWith(
+    (_) => 'case "\$*" in "$command"*) export HC_SESSION=${other.name};; esac',
+  );
+
   test('stops the core it started', skip: skip, () async {
     final session = await HcTestSession.start();
     expect(await answers(session), isTrue);
     await session.stop();
-    await eventually(() async => !await answers(session), 'the core stopped');
+    expect(await answers(session), isFalse);
   });
-
-  /// An `hc` that takes [command] to [other]'s core, whatever session it
-  /// is given.
-  Future<String> hcReaching(HcTestSession other, String command) async {
-    final dir = await Directory.systemTemp.createTemp('shellherd-hc-');
-    addTearDown(() => dir.delete(recursive: true));
-    final hc = (await Process.run('which', ['hc'])).stdout.toString().trim();
-    final wrongHc = File('${dir.path}/hc')
-      ..writeAsStringSync(
-        '#!/bin/sh\n'
-        'case "\$*" in "$command"*) export HC_SESSION=${other.name};; esac\n'
-        'exec $hc "\$@"\n',
-      );
-    await Process.run('chmod', ['+x', wrongHc.path]);
-    return wrongHc.path;
-  }
 
   test(
     'finds its core when the hc config puts sockets elsewhere',
     skip: skip,
     () async {
-      final dir = await Directory.systemTemp.createTemp('shellherd-hc-');
-      addTearDown(() => dir.delete(recursive: true));
-      File('${dir.path}/herdr-core/config.toml')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('socket = "${dir.path}/elsewhere.sock"\n');
-      final hc = (await Process.run('which', ['hc'])).stdout.toString().trim();
+      late String elsewhere;
       // An hc with that config, as a user's own could be.
-      final configuredHc = File('${dir.path}/hc')
-        ..writeAsStringSync(
-          '#!/bin/sh\nXDG_CONFIG_HOME=${dir.path} exec $hc "\$@"\n',
-        );
-      await Process.run('chmod', ['+x', configuredHc.path]);
+      final hc = await hcWith((dir) {
+        elsewhere = '$dir/elsewhere.sock';
+        File('$dir/herdr-core/config.toml')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('socket = "$elsewhere"\n');
+        return 'export XDG_CONFIG_HOME=$dir';
+      });
 
-      final session = await HcTestSession.start(program: configuredHc.path);
+      final session = await HcTestSession.start(program: hc);
       addTearDown(session.stop);
       expect(await answers(session), isTrue);
       await session.stop();
       expect(await answers(session), isFalse);
-      expect(File('${dir.path}/elsewhere.sock').existsSync(), isFalse);
+      expect(File(elsewhere).existsSync(), isFalse);
     },
   );
 
@@ -92,7 +90,7 @@ Future<void> main() async {
     addTearDown(session.stop);
 
     await session.stop();
-    await eventually(() async => !await answers(session), 'the core stopped');
+    expect(await answers(session), isFalse);
     expect(await answers(other), isTrue);
   });
 }
