@@ -82,16 +82,19 @@ String herdrAgentName(String paneId, AgentKind agent) {
   return name.length > 32 ? name.substring(0, 32) : name;
 }
 
-/// The command that starts [agent]: the argv the Herdr app runs, and for
-/// herdr, which starts the program of [agent]'s kind, the args after it.
-/// Codex runs without its shared background server: under it, herdr's hook
-/// would give the session to the server's pane, not the new one, and in
-/// the Herdr app no terminal's pid would lead to the session's files
-/// (`codex_sessions.dart`).
-List<String> agentArgv(AgentKind agent) => switch (agent) {
-  AgentKind.claude => const ['claude'],
-  AgentKind.codex => const ['codex', '--no-daemon'],
+/// The args [agent] starts with, after its program: herdr starts the
+/// program of its kind with them. Codex runs without its shared background
+/// server: under it, herdr's hook would give the session to the server's
+/// pane, not the new one, and in the Herdr app no terminal's pid would lead
+/// to the session's files (`codex_sessions.dart`).
+List<String> agentArgs(AgentKind agent) => switch (agent) {
+  AgentKind.claude => const [],
+  AgentKind.codex => const ['--no-daemon'],
 };
+
+/// The command the Herdr app runs for [agent]: its program, named as
+/// herdr's kind, and [agentArgs].
+List<String> agentArgv(AgentKind agent) => [agent.name, ...agentArgs(agent)];
 
 class HerdrSessionControl implements SessionControl {
   const HerdrSessionControl(this._client);
@@ -138,7 +141,7 @@ class HerdrSessionControl implements SessionControl {
         pane,
         name: herdrAgentName(pane, agent),
         kind: agent.name,
-        args: agentArgv(agent).sublist(1),
+        args: agentArgs(agent),
       );
     } on HerdrException catch (e) {
       // Any other answer of herdr's says that no agent started.
