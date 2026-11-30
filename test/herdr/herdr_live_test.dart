@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/pane_history.dart';
 import 'package:shellherd/herdr/pane_poller.dart';
@@ -31,7 +32,6 @@ Future<void> main() async {
       await control.createSpace(
         name: 'made',
         folder: Directory.systemTemp.path,
-        withClaude: false,
       );
       var snap = await herdr.client.snapshot();
       final made = snap.workspaces.singleWhere((w) => w.label == 'made');
@@ -74,10 +74,10 @@ Future<void> main() async {
         var snap = await herdr.client.snapshot();
         final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
 
-        await control.startAgent(ws);
+        await control.startAgent(ws, AgentKind.claude);
         snap = await herdr.client.snapshot();
         final agent = snap.agents.singleWhere((a) => a.workspaceId == ws);
-        expect(agent.name, herdrAgentName(agent.paneId));
+        expect(agent.name, herdrAgentName(agent.paneId, AgentKind.claude));
         expect(agent.paneId, isNot(first), reason: 'a tab of its own');
         expect(snap.tabs.where((t) => t.workspaceId == ws), hasLength(2));
 

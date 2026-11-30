@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/server_api.dart';
@@ -162,6 +163,21 @@ void main() {
       .opacity;
 
   Future<void> live(WidgetTester tester) => untilFound(tester, chip('live'));
+
+  /// Picks [label] in the open new-space dialog's agent menu, which
+  /// starts at Claude Code.
+  Future<void> chooseAgent(WidgetTester tester, String label) async {
+    await untilFound(tester, find.text('Claude Code'));
+    await tester.tap(find.text('Claude Code'));
+    await until(tester, () => find.text(label).evaluate().isNotEmpty, 'the menu');
+    await tester.tap(find.text(label).last);
+    // Until the menu has gone, its barrier takes the taps.
+    await until(
+      tester,
+      () => find.text('Create').hitTestable().evaluate().isNotEmpty,
+      'the menu closed',
+    );
+  }
 
   /// Picks [item] in the menu of the list row [row].
   Future<void> pick(WidgetTester tester, String row, String item) async {
@@ -924,13 +940,28 @@ void main() {
       await tester.tap(nav('spaces'));
       await tester.pump();
       await tester.tap(find.byTooltip('New space'));
-      await untilFound(tester, find.text('Start Claude Code in it'));
+      await untilFound(tester, find.text('Claude Code'));
       await tester.enterText(find.widgetWithText(TextField, 'Name'), ' api2 ');
       await tester.enterText(find.widgetWithText(TextField, 'Folder'), '/srv/x');
       await tester.tap(find.text('Create'));
       await until(tester, () => herdr.changes.length == 2, 'two changes');
       expect(herdr.changes.first.$2, {'label': 'api2', 'cwd': '/srv/x', 'focus': false});
       expect(herdr.changes.last.$1, 'agent.start');
+      expect(herdr.changes.last.$2['kind'], 'claude');
+      await untilGone(tester, find.byType(LinearProgressIndicator));
+      await close(tester);
+    });
+
+    testWidgets('a new space with Codex in it', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await chooseAgent(tester, 'Codex');
+      await tester.tap(find.text('Create'));
+      await until(tester, () => herdr.changes.length == 2, 'two changes');
+      expect(herdr.changes.last.$1, 'agent.start');
+      expect(herdr.changes.last.$2['kind'], 'codex');
       await untilGone(tester, find.byType(LinearProgressIndicator));
       await close(tester);
     });
@@ -946,8 +977,7 @@ void main() {
       expect(herdr.changes, isEmpty);
 
       await tester.tap(find.byTooltip('New space'));
-      await untilFound(tester, find.text('Start Claude Code in it'));
-      await tester.tap(find.text('Start Claude Code in it'));
+      await chooseAgent(tester, 'None');
       await tester.tap(find.text('Create'));
       await until(tester, () => herdr.changes.isNotEmpty, 'a change');
       await untilGone(tester, find.byType(LinearProgressIndicator));
@@ -973,6 +1003,18 @@ void main() {
       await pick(tester, 'notes', 'New Claude Code agent');
       await until(tester, () => herdr.changes.length == 2, 'two changes');
       expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
+      expect(herdr.changes.last.$2['kind'], 'claude');
+      await close(tester);
+    });
+
+    testWidgets('a space gets a new Codex agent', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await pick(tester, 'notes', 'New Codex agent');
+      await until(tester, () => herdr.changes.length == 2, 'two changes');
+      expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
+      expect(herdr.changes.last.$2['kind'], 'codex');
       await close(tester);
     });
 
@@ -1153,9 +1195,10 @@ class _Refusing implements SessionControl {
   Future<void> createSpace({
     required String name,
     String? folder,
-    required bool withClaude,
+    AgentKind? agent,
   }) => throw UnimplementedError();
 
   @override
-  Future<void> startAgent(String spaceId) => throw UnimplementedError();
+  Future<void> startAgent(String spaceId, AgentKind agent) =>
+      throw UnimplementedError();
 }

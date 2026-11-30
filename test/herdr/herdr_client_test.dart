@@ -258,6 +258,40 @@ void main() {
       );
       expect(req['params'], {'target': 'reviewer', 'text': 'status?'});
     });
+
+    test('agent.start sends args after the program', () async {
+      final req = await capture(
+        () => client.agentStart(
+          'w1:p2',
+          name: 'codex-w1-p2',
+          kind: 'codex',
+          args: ['--no-daemon'],
+          ready: const Duration(seconds: 5),
+        ),
+        {'type': 'agent_started'},
+      );
+      expect(req['method'], 'agent.start');
+      expect(req['params'], {
+        'pane_id': 'w1:p2',
+        'name': 'codex-w1-p2',
+        'kind': 'codex',
+        'args': ['--no-daemon'],
+        'timeout_ms': 5000,
+      });
+    });
+
+    test('agent.start without args omits them', () async {
+      final req = await capture(
+        () => client.agentStart('w1:p2', name: 'claude-w1-p2', kind: 'claude'),
+        {'type': 'agent_started'},
+      );
+      expect(req['params'], {
+        'pane_id': 'w1:p2',
+        'name': 'claude-w1-p2',
+        'kind': 'claude',
+        'timeout_ms': 30000,
+      });
+    });
   });
 
   group('a channel that fails', () {

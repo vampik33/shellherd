@@ -24,7 +24,7 @@ shellherd is an independent project and is not affiliated with herdr.
   one of Claude Code's own commands, your commands and skills, or those of
   your enabled plugins, read from the computer.
 - Spaces and agents from the phone: make or close a space, start Claude Code
-  in a new tab of a space, and close an agent. In the Herdr app, making or
+  or Codex in a new tab of a space, and close an agent. In the Herdr app, making or
   closing a space and starting an agent need its window open on the
   computer, and the host on the default herdr-core session.
 - A background service that notifies you when an agent is blocked or done.
@@ -36,11 +36,13 @@ shellherd is an independent project and is not affiliated with herdr.
   The live pane screen needs herdr 0.9.5 or newer; older versions fall back
   to re-reading the pane. In herdr the chat needs herdr's integration
   for the agent (`herdr integration install claude`, or `codex`). In the
-  Herdr app, Claude Code needs nothing more; Codex must run without its
-  background server, which holds the sessions of all its terminals:
-  start it as `codex --no-daemon`, or set `daemon_auto_start = false`
-  under `[features]` in Codex's `config.toml` (it takes effect once no
-  Codex server runs).
+  Herdr app, Claude Code needs nothing more.
+- For Codex's chat, Codex must run without its background server, which
+  holds the sessions of all its terminals. The app starts it as
+  `codex --no-daemon`, which needs Codex 0.156.0 or newer; one you start
+  yourself needs that flag too, or
+  `daemon_auto_start = false` under `[features]` in Codex's
+  `config.toml` (it takes effect once no Codex server runs).
 - Optional: `mosh-server` for mosh terminals, Tailscale for Tailscale SSH.
 
 ## Install

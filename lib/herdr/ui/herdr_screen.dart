@@ -8,6 +8,7 @@ import '../../ssh/ssh_connector.dart';
 import '../../ui/confirm_dialog.dart';
 import '../../ui/link_status.dart';
 import '../../ui/palette.dart';
+import '../agent_kind.dart';
 import '../api/herdr_client.dart';
 import '../herdr_app.dart';
 import '../herdr_connection.dart';
@@ -255,15 +256,15 @@ class _HerdrScreenState extends State<HerdrScreen> {
       (c) => c.createSpace(
         name: space.name,
         folder: space.folder,
-        withClaude: space.withClaude,
+        agent: space.agent,
       ),
       failed: 'The space was not made',
     );
   }
 
-  Future<void> _newAgent(Workspace space) => _change(
-    (c) => c.startAgent(space.id),
-    failed: 'Claude Code did not start in ${space.label}',
+  Future<void> _newAgent(Workspace space, AgentKind agent) => _change(
+    (c) => c.startAgent(space.id, agent),
+    failed: '${agent.label} did not start in ${space.label}',
   );
 
   Future<void> _closeSpace(Workspace space) async {
