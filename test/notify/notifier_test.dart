@@ -9,6 +9,7 @@ import 'package:shellherd/notify/notifier.dart';
 import 'package:shellherd/ssh/host.dart';
 
 import '../support/fake_linux_notifications.dart';
+import '../support/poll.dart';
 
 void main() {
   test('the lock screen shows that an alert came; the phone decides on its text', () {
@@ -122,7 +123,8 @@ void main() {
         Future<LocalNotifier> init() =>
             LocalNotifier.init(linuxDeadline: Duration.zero);
 
-        test('a show it never answers holds up shows, not cancels', () async {
+        test('a show it never answers holds up shows until it counts as '
+            'lost, not cancels', () async {
           final notifier = await init();
           linux.showAnswer = Completer();
           unawaited(notifier.show(host, alert));
@@ -135,6 +137,45 @@ void main() {
           expect(linux.cancelAsked, [id, id]);
           expect(linux.shown, hasLength(1));
         });
+
+        // A duplicate alert is better than none.
+        test('a newer show goes ahead of one it never answers once that '
+            'counts as lost', () async {
+          final notifier = await LocalNotifier.init(
+            linuxDeadline: Duration.zero,
+            linuxLostAfter: Duration.zero,
+          );
+          linux.showAnswer = Completer();
+          unawaited(notifier.show(host, alert));
+          final again = notifier.show(host, alert);
+          await until(() => linux.shown.length == 2, 'the newer show');
+          await again;
+          expect(linux.visible, [id]);
+          await notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
+        });
+
+        test(
+          'a lost show answered late leaves the newer one in flight',
+          () async {
+            final notifier = await LocalNotifier.init(
+              linuxDeadline: Duration.zero,
+              linuxLostAfter: const Duration(milliseconds: 500),
+            );
+            final lost = linux.showAnswer = Completer();
+            unawaited(notifier.show(host, alert));
+            await pumpEventQueue();
+            final newer = linux.showAnswer = Completer();
+            unawaited(notifier.show(host, alert));
+            await until(() => linux.shown.length == 2, 'the newer show');
+            lost.complete();
+            unawaited(notifier.show(host, alert));
+            await pumpEventQueue();
+            expect(linux.shown, hasLength(2), reason: 'held by the newer one');
+            newer.complete();
+            await until(() => linux.shown.length == 3, 'the third show');
+          },
+        );
 
         // The plugin keeps one desktop id per notification.
         test('a show waits for an unanswered one: one alert', () async {

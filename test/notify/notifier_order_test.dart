@@ -7,6 +7,10 @@
 /// a call no longer holds up the next (`LocalNotifier._inOrder`), so a
 /// newer show can go up while the close of the old one is still on its way
 /// (#39), which must not take the newer one down.
+///
+/// A show that waits for an earlier one past the time it counts as lost
+/// goes ahead, so two alerts can stay up: then only a last answered show
+/// being up, and every call ending, still hold.
 library;
 
 import 'dart:async';
@@ -37,9 +41,11 @@ void main() {
   );
   final id = notificationId('h1', 'p1');
 
-  for (final late in [false, true]) {
+  for (final (late, lost) in [(false, false), (true, false), (true, true)]) {
     test(
-      late
+      lost
+          ? 'a desktop that loses shows: 500 random orders'
+          : late
           ? 'a desktop past every deadline: 500 random orders'
           : 'a desktop within the deadline: 500 random orders',
       () async {
@@ -59,6 +65,7 @@ void main() {
           FlutterLocalNotificationsPlatform.instance = desktop;
           final notifier = await LocalNotifier.init(
             linuxDeadline: late ? Duration.zero : const Duration(seconds: 30),
+            linuxLostAfter: lost ? Duration.zero : const Duration(minutes: 1),
           );
           final script = <String>[];
           String why() =>
@@ -89,11 +96,13 @@ void main() {
             }
             // Past the deadline a newer show can go up before the desktop
             // has answered the close of the old one.
-            expect(
-              (late ? desktop.tracked : desktop.visible).length,
-              lessThanOrEqualTo(1),
-              reason: why(),
-            );
+            if (!lost) {
+              expect(
+                (late ? desktop.tracked : desktop.visible).length,
+                lessThanOrEqualTo(1),
+                reason: why(),
+              );
+            }
           }
           // The desktop answers everything it ever will.
           for (var i = 0; i < 100; i++) {
@@ -102,11 +111,19 @@ void main() {
           }
           await pumpEventQueue();
 
-          expect(desktop.visible.length, lessThanOrEqualTo(1), reason: why());
-          if (last == 'cancel') expect(desktop.visible, isEmpty, reason: why());
+          if (!lost) {
+            expect(desktop.visible.length, lessThanOrEqualTo(1), reason: why());
+            if (last == 'cancel') {
+              expect(desktop.visible, isEmpty, reason: why());
+            }
+          }
           if (reliable) {
             if (last == 'show') {
-              expect(desktop.visible, [id], reason: why());
+              expect(
+                desktop.visible,
+                lost ? contains(id) : [id],
+                reason: why(),
+              );
             }
             expect(ended, asked, reason: 'calls left hanging: ${why()}');
           }

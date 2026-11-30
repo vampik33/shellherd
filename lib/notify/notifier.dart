@@ -73,7 +73,12 @@ const _channelId = 'agents';
 /// [Notifier] on the system notifications: Android, or the desktop
 /// notification server on Linux.
 class LocalNotifier implements Notifier {
-  LocalNotifier._(this._plugin, this._linux, this._linuxDeadline);
+  LocalNotifier._(
+    this._plugin,
+    this._linux,
+    this._linuxDeadline,
+    this._linuxLostAfter,
+  );
 
   final FlutterLocalNotificationsPlugin _plugin;
 
@@ -85,6 +90,10 @@ class LocalNotifier implements Notifier {
 
   /// How long one Linux call holds up the next calls of its id.
   final Duration _linuxDeadline;
+
+  /// How long a Linux show waits for the answer to an earlier show of its
+  /// id before that one counts as lost.
+  final Duration _linuxLostAfter;
 
   /// The Linux calls of each notification id still asked, running or past
   /// their deadline.
@@ -105,7 +114,10 @@ class LocalNotifier implements Notifier {
   /// A show never starts while an earlier show waits for its answer: the
   /// plugin keeps one desktop id per notification, so with two in flight
   /// one alert could not be closed. Only the last call asked of an id runs,
-  /// so a show held that way gives way to any later call.
+  /// so a show held that way gives way to any later call. An earlier show
+  /// still unanswered after [_linuxLostAfter] counts as lost and the held
+  /// show goes ahead: should the lost one be answered after all, one of the
+  /// two alerts stays up, which is better than none.
   Future<void> _inOrder(
     int id,
     Future<void> Function() call, {
@@ -130,7 +142,10 @@ class LocalNotifier implements Notifier {
     try {
       await before;
       if (queue.inFlight case final earlier? when show) {
-        await Future.any([earlier.future, overtaken.future]);
+        final lost = Completer<void>();
+        final ceiling = Timer(_linuxLostAfter, lost.complete);
+        await Future.any([earlier.future, overtaken.future, lost.future]);
+        ceiling.cancel();
         if (overtaken.isCompleted) return;
       }
       final answered = show ? queue.inFlight = Completer<void>() : null;
@@ -143,7 +158,8 @@ class LocalNotifier implements Notifier {
       } finally {
         deadline.cancel();
         if (answered != null) {
-          queue.inFlight = null;
+          // A show that counted as lost may end after a newer one started.
+          if (identical(queue.inFlight, answered)) queue.inFlight = null;
           answered.complete();
         }
       }
@@ -170,12 +186,16 @@ class LocalNotifier implements Notifier {
   /// Sets the plugin up in this isolate. [onTap] gets the taps on
   /// notifications while the app runs; only the main isolate gets them.
   /// [linuxDeadline] is how long one Linux call holds up the next of its id.
+  /// [linuxLostAfter] is how long a Linux show waits for the desktop to
+  /// answer an earlier show of its id: by default the 25 s that libdbus
+  /// gives a method call, as the dbus package gives none.
   ///
   /// On Linux it throws when the desktop has no notification server, or
   /// one that does not answer within [linuxDeadline].
   static Future<LocalNotifier> init({
     void Function(PaneTarget target)? onTap,
     Duration linuxDeadline = const Duration(seconds: 5),
+    Duration linuxLostAfter = const Duration(seconds: 25),
   }) async {
     final plugin = FlutterLocalNotificationsPlugin();
     final DidReceiveNotificationResponseCallback? onResponse = onTap == null
@@ -197,7 +217,7 @@ class LocalNotifier implements Notifier {
       // The plugin connects to the desktop only on its first call, so ask
       // the notification server something now.
       await linux.getCapabilities().timeout(linuxDeadline);
-      return LocalNotifier._(plugin, linux, linuxDeadline);
+      return LocalNotifier._(plugin, linux, linuxDeadline, linuxLostAfter);
     }
     await plugin.initialize(
       settings: const InitializationSettings(
@@ -207,7 +227,7 @@ class LocalNotifier implements Notifier {
       ),
       onDidReceiveNotificationResponse: onResponse,
     );
-    return LocalNotifier._(plugin, null, linuxDeadline);
+    return LocalNotifier._(plugin, null, linuxDeadline, linuxLostAfter);
   }
 
   /// The pane of the notification that started the app, if one did. Only
