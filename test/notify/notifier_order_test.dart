@@ -19,6 +19,8 @@ import 'package:shellherd/notify/agent_watcher.dart';
 import 'package:shellherd/notify/notifier.dart';
 import 'package:shellherd/ssh/host.dart';
 
+import '../support/fake_linux_notifications.dart';
+
 void main() {
   final host = Host(
     id: 'h1',
@@ -115,11 +117,9 @@ void main() {
 }
 
 /// The Linux plugin against a desktop that answers when told to, in the
-/// order of the calls or in any order. Like the real plugin, it keeps one desktop id per notification and
-/// learns it only from the answer to a show, which replaces the notification
-/// of the desktop id it had when it was called; a cancel forgets the
-/// desktop id at once and closes it when answered.
-class _Desktop extends LinuxFlutterLocalNotificationsPlugin {
+/// order of the calls or in any order, and in unreliable runs fails shows
+/// or, past the deadline, leaves some unanswered for good.
+class _Desktop extends FakeLinuxNotifications {
   _Desktop(
     this._random, {
     required this.reliable,
@@ -137,62 +137,21 @@ class _Desktop extends LinuxFlutterLocalNotificationsPlugin {
   final bool inOrder;
 
   final _pending = <({Completer<void> answer, bool never})>[];
-  final _desktop = <int, int>{};
-  final _desktopIds = <int, int>{};
-
-  /// Desktop ids a cancel has forgotten and asked the desktop to close.
-  final _closing = <int>{};
-  var _nextDesktopId = 1;
   final log = <String>[];
 
-  /// The ids of the notifications on the desktop, one per notification.
-  List<int> get visible => _desktop.values.toList();
-
-  /// The ids of the notifications on the desktop that no close is on its
-  /// way to.
-  List<int> get tracked => [
-    for (final MapEntry(:key, :value) in _desktop.entries)
-      if (!_closing.contains(key)) value,
-  ];
-
   @override
-  Future<bool?> initialize({
-    required LinuxInitializationSettings settings,
-    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
-  }) async => true;
-
-  @override
-  Future<void> show({
-    required int id,
-    String? title,
-    String? body,
-    LinuxNotificationDetails? notificationDetails,
-    String? payload,
-  }) async {
-    final replaces = _desktopIds[id];
-    final kind = reliable ? 0 : _random.nextInt(late ? 3 : 2);
-    log.add(['show', 'show-fails', 'show-unanswered'][kind]);
+  Future<void> answer(LinuxCall call) async {
+    final kind = call == LinuxCall.cancel || reliable
+        ? 0
+        : _random.nextInt(late ? 3 : 2);
+    log.add(switch (call) {
+      LinuxCall.show => ['show', 'show-fails', 'show-unanswered'][kind],
+      LinuxCall.cancel => 'cancel',
+    });
     final answer = Completer<void>();
     _pending.add((answer: answer, never: kind == 2));
     await answer.future;
     if (kind == 1) throw StateError('no notification server');
-    final desktopId = replaces ?? _nextDesktopId++;
-    _desktop[desktopId] = id;
-    _desktopIds[id] = desktopId;
-  }
-
-  @override
-  Future<void> cancel({required int id}) async {
-    final desktopId = _desktopIds.remove(id);
-    if (desktopId != null) _closing.add(desktopId);
-    log.add('cancel');
-    final answer = Completer<void>();
-    _pending.add((answer: answer, never: false));
-    await answer.future;
-    if (desktopId != null) {
-      _desktop.remove(desktopId);
-      _closing.remove(desktopId);
-    }
   }
 
   /// Answers the oldest call still waiting, or any one of them unless
