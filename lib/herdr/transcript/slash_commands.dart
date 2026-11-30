@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
+import 'package:toml/toml.dart';
 import 'package:yaml/yaml.dart';
 
 import '../../ssh/ssh_exec.dart';
@@ -150,12 +151,7 @@ String slashCommandsCommand(String? cwd) {
   final inner = [
     'd="$claudeConfigDir"',
     'cwd=\$1',
-    'emit_file() {',
-    '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
-    '  echo "$slashMarker\$1 \$2"',
-    "  head -c 262144 -- \"\$2\" | sed 's/^/$_contentMark/'",
-    '  echo',
-    '}',
+    ..._emitFile,
     ..._emitMd,
     // Prints the command files of directory $1 of a plugin, $2 levels
     // below its commands/, as Claude Code reads them: a directory with a
@@ -239,65 +235,358 @@ const _emitMd = [
   '}',
 ];
 
-/// Prints, as records of [slashMarker] of kind `codex-skill`, the
-/// frontmatter of each `SKILL.md` that Codex finds, nearest first: in
-/// `.agents/skills` and `.codex/skills` of [cwd] and of each directory
-/// above it up to the root of its git repository (outside one, of [cwd]
-/// only), then in `skills` of CODEX_HOME (`~/.codex`), its own skills
-/// in `.system` among them, and in `~/.agents/skills`. As Codex does,
-/// it looks in subdirectories too and follows links; at most 200 files
-/// per directory. [cwd] as for [slashCommandsCommand].
+/// Prints a record of kind $1 for the file $2 with its content, at most
+/// 256 KiB; nothing for a file it cannot read.
+const _emitFile = [
+  'emit_file() {',
+  '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
+  '  echo "$slashMarker\$1 \$2"',
+  "  head -c 262144 -- \"\$2\" | sed 's/^/$_contentMark/'",
+  '  echo',
+  '}',
+];
+
+/// Prints, as records of [slashMarker], what Codex needs to list its
+/// skills:
+///
+/// - `codex-config`: CODEX_HOME's `config.toml`, whole;
+/// - `codex-skill`: the frontmatter of each `SKILL.md` Codex finds,
+///   nearest first: in `.agents/skills` and `.codex/skills` of [cwd]
+///   and of each directory above it up to the root of its git repository
+///   (outside one, of [cwd] only), then in `skills` of CODEX_HOME
+///   (`~/.codex`) and in `~/.agents/skills`;
+/// - `codex-system-skill`: Codex's own, in `skills/.system` of
+///   CODEX_HOME;
+/// - `codex-plugin`: each installed plugin version,
+///   `plugins/cache/<marketplace>/<plugin>/<version>`, then its
+///   `codex-plugin-manifest`s (`plugin.json` in `.codex-plugin`,
+///   `.claude-plugin` or `.cursor-plugin`, whole) and its
+///   `codex-plugin-skill`s, in `skills` and in the commands Codex
+///   turned into skills on install;
+/// - `real`: after each skill, its path with links resolved.
+///
+/// As Codex does, it looks in subdirectories too and follows links; at
+/// most 200 files per directory and 100 plugin versions. Which plugins
+/// and skills count is for [parseCodexSkills] to decide. [cwd] as for
+/// [slashCommandsCommand].
 String codexSkillsCommand(String? cwd) {
   final inner = [
     'd="$codexHome"',
     'cwd=\$1',
+    ..._emitFile,
     ..._emitMd,
-    'emit_skills() {',
-    '  [ -d "\$1" ] || return 0',
-    "  find -L \"\$1\" -maxdepth 6 -type f -name SKILL.md 2>/dev/null |",
-    '    head -n 200 | while IFS= read -r f; do emit_md codex-skill "\$f"; done',
+    'emit_skill() {',
+    '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
+    '  emit_md "\$1" "\$2"',
+    '  rp=\$(realpath -- "\$2" 2>/dev/null) && echo "${slashMarker}real \$rp"',
     '}',
+    // Kind $1, directory $2, and $3 a directory in it to leave out.
+    'emit_skills() {',
+    '  [ -d "\$2" ] || return 0',
+    '  if [ -n "\$3" ]; then',
+    '    find -L "\$2" -maxdepth 6 -path "\$2/\$3" -prune -o -type f -name SKILL.md -print',
+    '  else',
+    '    find -L "\$2" -maxdepth 6 -type f -name SKILL.md',
+    '  fi 2>/dev/null |',
+    '    head -n 200 | while IFS= read -r f; do emit_skill "\$1" "\$f"; done',
+    '}',
+    'emit_file codex-config "\$d/config.toml"',
     'if [ -n "\$cwd" ] && [ -d "\$cwd" ]; then',
     '  r=\$cwd',
     '  while [ ! -e "\$r/.git" ] && [ "\$r" != / ]; do r=\$(dirname -- "\$r"); done',
     '  [ -e "\$r/.git" ] || r=\$cwd',
     '  p=\$cwd',
     '  while :; do',
-    '    emit_skills "\$p/.agents/skills"',
-    '    emit_skills "\$p/.codex/skills"',
+    '    emit_skills codex-skill "\$p/.agents/skills"',
+    '    emit_skills codex-skill "\$p/.codex/skills"',
     '    if [ "\$p" = "\$r" ] || [ "\$p" = / ]; then break; fi',
     '    p=\$(dirname -- "\$p")',
     '  done',
     'fi',
-    'emit_skills "\$d/skills"',
-    'emit_skills "\$HOME/.agents/skills"',
+    'emit_skills codex-skill "\$d/skills" .system',
+    'emit_skills codex-system-skill "\$d/skills/.system"',
+    'emit_skills codex-skill "\$HOME/.agents/skills"',
+    'n=0',
+    'for v in "\$d"/plugins/cache/*/*/*; do',
+    '  [ -d "\$v" ] || continue',
+    '  n=\$((n + 1))',
+    '  [ "\$n" -le 100 ] || break',
+    '  echo "${slashMarker}codex-plugin \$v"',
+    '  for m in .codex-plugin .claude-plugin .cursor-plugin; do',
+    '    emit_file codex-plugin-manifest "\$v/\$m/plugin.json"',
+    '  done',
+    '  emit_skills codex-plugin-skill "\$v/skills"',
+    '  emit_skills codex-plugin-skill "\$v/.codex-plugin/migrated-command-skills"',
+    'done',
     'exit 0',
   ].join('\n');
   return _shWithCwd(inner, cwd);
 }
 
-/// The skills in [output] of [codexSkillsCommand], by name, typed after
-/// `$`. As in Codex, a skill needs a description, and one without a name
-/// is named by its directory; the first of each name counts. A name that
-/// could not be typed, with a space say, is left out.
+/// The skills in [output] of [codexSkillsCommand] that Codex offers, by
+/// name, typed after `$`. As in Codex:
+///
+/// - a skill needs a description, and one without a name is named by its
+///   directory; the first of each name counts;
+/// - Codex's own skills count unless `[skills.bundled] enabled = false`;
+/// - a plugin counts when `[plugins."<plugin>@<marketplace>"]` says
+///   `enabled = true`, in its active version (`local`, else the
+///   highest); its skills are `<plugin>:<skill>`, after the name in its
+///   manifest;
+/// - each `[[skills.config]]` turns the skills of its `name`, or of its
+///   `path` to a `SKILL.md`, on or off, the later over the earlier.
+///
+/// Only CODEX_HOME's `config.toml` is read; where it does not parse,
+/// nothing is turned off and no plugin counts. A name that could not be
+/// typed, with a space say, is left out.
 List<SlashCommand> parseCodexSkills(String output) {
-  final first = <String, SlashCommand>{};
-  for (final r in _records(output)) {
-    if (r.kind != 'codex-skill') continue;
+  final records = _records(output);
+  final config = _CodexConfig.of(records);
+  final plugins = _activePlugins(records, config.plugins);
+  final skills = <({SlashCommand command, String path, String? real})>[];
+  for (final (i, r) in records.indexed) {
+    final String? namespace;
+    switch (r.kind) {
+      case 'codex-skill':
+        namespace = null;
+      case 'codex-system-skill' when config.bundled:
+        namespace = null;
+      case 'codex-plugin-skill':
+        final root = plugins.keys.where((p) => r.path.startsWith('$p/'));
+        if (root.isEmpty) continue;
+        namespace = plugins[root.first];
+      default:
+        continue;
+    }
     final parts = r.path.split('/');
     if (parts.length < 2 || parts.last != 'SKILL.md') continue;
     final front = parseFrontmatter(r.content);
     final description = _oneLine(front['description'] ?? '', 300);
     if (description.isEmpty) continue;
     final named = front['name']?.trim() ?? '';
-    final name = named.isEmpty ? parts[parts.length - 2] : named;
+    final own = named.isEmpty ? parts[parts.length - 2] : named;
+    final name = namespace == null ? own : '$namespace:$own';
     if (!slashCommandName.hasMatch(name)) continue;
-    first.putIfAbsent(
-      name,
-      () => SlashCommand(name, description: description, sign: r'$'),
-    );
+    final next = i + 1 < records.length ? records[i + 1] : null;
+    skills.add((
+      command: SlashCommand(name, description: description, sign: r'$'),
+      path: r.path,
+      real: next?.kind == 'real' ? next!.path : null,
+    ));
+  }
+  final first = <String, SlashCommand>{};
+  for (final s in skills) {
+    if (!config.enabled(s.command.name, s.path, s.real)) continue;
+    first.putIfAbsent(s.command.name, () => s.command);
   }
   return first.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+}
+
+/// One `[[skills.config]]` entry: a name or a path, and whether it turns
+/// the skills on.
+typedef _SkillRule = ({String? name, String? path, bool enabled});
+
+/// What CODEX_HOME's `config.toml` says about skills and plugins.
+class _CodexConfig {
+  const _CodexConfig({
+    this.bundled = true,
+    this.rules = const [],
+    this.plugins = const {},
+  });
+
+  /// Reads the `codex-config` record of [records]. As Codex, it keeps
+  /// none of `[skills]` where a value there has the wrong type.
+  factory _CodexConfig.of(List<_Record> records) {
+    final record = records.where((r) => r.kind == 'codex-config').firstOrNull;
+    if (record == null) return const _CodexConfig();
+    final Map<String, dynamic> doc;
+    try {
+      doc = TomlDocument.parse(record.content).toMap();
+    } on Object {
+      return const _CodexConfig();
+    }
+    final plugins = <String>{
+      if (doc['plugins'] case final Map<String, dynamic> m)
+        for (final MapEntry(:key, :value) in m.entries)
+          if (value case {'enabled': true}) key,
+    };
+    final skills = _skillsConfig(doc['skills'], _dirname(record.path));
+    return _CodexConfig(
+      bundled: skills?.bundled ?? true,
+      rules: skills?.rules ?? const [],
+      plugins: plugins,
+    );
+  }
+
+  /// Codex's own skills count.
+  final bool bundled;
+
+  /// The `[[skills.config]]` entries in order, one per name or path.
+  final List<_SkillRule> rules;
+
+  /// The plugins that are on, as `<plugin>@<marketplace>`.
+  final Set<String> plugins;
+
+  /// The skill [name] at [path], or [real] with links resolved, counts:
+  /// the last entry of its name or path decides.
+  bool enabled(String name, String path, String? real) {
+    var on = true;
+    for (final r in rules) {
+      final hit = r.name != null
+          ? r.name == name
+          : r.path == path || r.path == real;
+      if (hit) on = r.enabled;
+    }
+    return on;
+  }
+}
+
+/// `[skills]` of a config in [dir], or null where a value has the wrong
+/// type, as Codex reads it. A relative `path` is from [dir].
+({bool bundled, List<_SkillRule> rules})? _skillsConfig(
+  Object? value,
+  String dir,
+) {
+  if (value == null) return (bundled: true, rules: const []);
+  if (value is! Map<String, dynamic>) return null;
+  var bundled = true;
+  switch (value['bundled']) {
+    case null:
+      break;
+    case {'enabled': final bool on}:
+      bundled = on;
+    case final Map<String, dynamic> m when !m.containsKey('enabled'):
+      break;
+    default:
+      return null;
+  }
+  if (value['include_instructions'] case final v? when v is! bool) {
+    return null;
+  }
+  if (value['max_context_tokens'] case final v? when v is! int || v <= 0) {
+    return null;
+  }
+  final rules = <_SkillRule>[];
+  switch (value['config']) {
+    case null:
+      break;
+    case final List<dynamic> entries:
+      for (final entry in entries) {
+        if (entry is! Map<String, dynamic>) return null;
+        final enabled = entry['enabled'];
+        final name = entry['name'];
+        final path = entry['path'];
+        if (enabled is! bool) return null;
+        if (name != null && name is! String) return null;
+        if (path != null && path is! String) return null;
+        // Codex ignores an entry with both, with neither, or with an
+        // empty name.
+        if ((name == null) == (path == null)) continue;
+        final _SkillRule rule = name is String
+            ? (name: name.trim(), path: null, enabled: enabled)
+            : (
+                name: null,
+                path: (path as String).startsWith('/') ? path : '$dir/$path',
+                enabled: enabled,
+              );
+        if (rule.name == '') continue;
+        rules
+          ..removeWhere((r) => r.name == rule.name && r.path == rule.path)
+          ..add(rule);
+      }
+    default:
+      return null;
+  }
+  return (bundled: bundled, rules: rules);
+}
+
+/// A version directory Codex takes: only ASCII letters, digits and `.`,
+/// `+`, `_`, `-`, and not `.` or `..`.
+final _pluginVersion = RegExp(r'^[A-Za-z0-9.+_-]+$');
+
+/// The active version of each plugin of [records] that [enabled] names,
+/// as its directory and the namespace of its skills: the name in its first
+/// manifest, else the plugin's own. The active version is `local` where
+/// there is one, else the highest, as Codex picks it.
+Map<String, String> _activePlugins(List<_Record> records, Set<String> enabled) {
+  final versions = <String, List<(String, _Record)>>{};
+  for (final r in records.where((r) => r.kind == 'codex-plugin')) {
+    final parts = r.path.split('/');
+    if (parts.length < 4) continue;
+    final [marketplace, plugin, version] = parts.sublist(parts.length - 3);
+    if (version == '.' || version == '..') continue;
+    if (!_pluginVersion.hasMatch(version)) continue;
+    if (!enabled.contains('$plugin@$marketplace')) continue;
+    versions.putIfAbsent('$plugin@$marketplace', () => []).add((version, r));
+  }
+  final active = <String, String>{};
+  for (final MapEntry(:key, value: all) in versions.entries) {
+    final (_, r) =
+        all.where((v) => v.$1 == 'local').firstOrNull ??
+        all.reduce((a, b) => comparePluginVersions(a.$1, b.$1) >= 0 ? a : b);
+    final manifest = records
+        .where(
+          (m) =>
+              m.kind == 'codex-plugin-manifest' &&
+              m.path.startsWith('${r.path}/'),
+        )
+        .firstOrNull;
+    active[r.path] = switch (_json(manifest?.content ?? '')) {
+      {'name': final String name} when name.trim().isNotEmpty => name.trim(),
+      _ => key.substring(0, key.lastIndexOf('@')),
+    };
+  }
+  return active;
+}
+
+/// Orders plugin versions as Codex does: by semantic version where both
+/// are one, else as text.
+int comparePluginVersions(String a, String b) {
+  final va = _semver.firstMatch(a);
+  final vb = _semver.firstMatch(b);
+  if (va == null || vb == null) return a.compareTo(b);
+  for (var i = 1; i <= 3; i++) {
+    final byNumber = BigInt.parse(va[i]!).compareTo(BigInt.parse(vb[i]!));
+    if (byNumber != 0) return byNumber;
+  }
+  // A pre-release comes before its release.
+  final pa = va[4], pb = vb[4];
+  if (pa != pb) {
+    if (pa == null) return 1;
+    if (pb == null) return -1;
+    final byPre = _compareIdentifiers(pa, pb);
+    if (byPre != 0) return byPre;
+  }
+  return _compareIdentifiers(va[5] ?? '', vb[5] ?? '');
+}
+
+/// `MAJOR.MINOR.PATCH`, then `-` and a pre-release, then `+` and build
+/// metadata, as Rust's semver takes it.
+final _semver = RegExp(
+  r'^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+  r'(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
+  r'(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$',
+);
+
+final _digits = RegExp(r'^[0-9]+$');
+
+/// Dot-separated identifiers, one by one: numbers by value and before
+/// words, words as text; a list that runs out first is lower, and none
+/// is lowest.
+int _compareIdentifiers(String a, String b) {
+  if (a.isEmpty || b.isEmpty) return a.isEmpty ? (b.isEmpty ? 0 : -1) : 1;
+  final xs = a.split('.'), ys = b.split('.');
+  for (var i = 0; i < xs.length && i < ys.length; i++) {
+    final x = xs[i], y = ys[i];
+    final xn = _digits.hasMatch(x), yn = _digits.hasMatch(y);
+    final c = xn && yn
+        ? BigInt.parse(x).compareTo(BigInt.parse(y))
+        : xn != yn
+        ? (xn ? -1 : 1)
+        : x.compareTo(y);
+    if (c != 0) return c;
+  }
+  return xs.length.compareTo(ys.length);
 }
 
 /// [script] run by `sh`, because the login shell can be fish, with [cwd]

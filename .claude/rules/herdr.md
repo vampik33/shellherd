@@ -50,12 +50,18 @@ paths:
   Code's own commands are a fixed list there, without the ones that open
   a picker in the terminal. For Codex, `codexSkillsCommand` prints the
   frontmatter of the `SKILL.md` files Codex lists: in CODEX_HOME's
-  `skills` (its own in `.system`), `~/.agents/skills`, and the
+  `skills` (its own in `.system`), `~/.agents/skills`, the
   project's `.agents/skills` and `.codex/skills` from the pane's folder
-  up to the git root; a skill goes in as `$name`. The scan does not know
-  which skills Codex has turned off (`[skills.bundled] enabled = false`,
-  `[[skills.config]] enabled = false`): they still show, and a picked one
-  goes in as plain text. Codex 0.171 has no
+  up to the git root, and installed plugins'
+  (`plugins/cache/<marketplace>/<plugin>/<version>`, the active version
+  `local` or the highest); a skill goes in as `$name`, a plugin's as
+  `$plugin:name` after its manifest's name. Dart reads CODEX_HOME's
+  `config.toml` (the `toml` package): a plugin counts only with
+  `[plugins."<plugin>@<marketplace>"] enabled = true`, and
+  `[skills.bundled]` and `[[skills.config]]` (by name or `SKILL.md`
+  path, the later over the earlier) turn skills off, as Codex does. Not
+  read: a project's `.codex/config.toml`, a manifest's own `skills`
+  path, remote plugins. Codex 0.171 has no
   custom prompts (`/prompts:` is gone); `/new` in a git repository and
   a bare `/review` open a picker, and a command Codex does not know stays
   in its composer, in front of the next message.

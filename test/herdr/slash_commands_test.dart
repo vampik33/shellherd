@@ -858,6 +858,127 @@ void main() {
         ]);
       });
 
+      group('with config.toml', () {
+        void config(String toml) => put('${codex.path}/config.toml', toml);
+        String plugin(String id, String version) {
+          final [name, marketplace] = id.split('@');
+          return '${codex.path}/plugins/cache/$marketplace/$name/$version';
+        }
+
+        test('plugins on in config.toml, in their active version, as '
+            '<plugin>:<skill>', () async {
+          final tool = plugin('tool@m', '1.2.0');
+          put('$tool/.codex-plugin/plugin.json', '{"name": "toolkit"}');
+          skill('$tool/skills/old', name: 'old');
+          // 1.10.0 is the higher version, though not as text.
+          final newer = plugin('tool@m', '1.10.0');
+          put('$newer/.codex-plugin/plugin.json', '{"name": "toolkit"}');
+          skill('$newer/skills/hello', name: 'hello');
+          // local wins over any number.
+          skill('${plugin('loc@m', 'local')}/skills/here', name: 'here');
+          skill('${plugin('loc@m', '9.9.9')}/skills/not', name: 'not');
+          // A Claude Code plugin's commands, made skills on install.
+          final claude = plugin('cl@m', '1.0.0');
+          put('$claude/.claude-plugin/plugin.json', '{"name": "claudy"}');
+          skill('$claude/.codex-plugin/migrated-command-skills/go', name: 'go');
+          // Off, or not in config.toml at all.
+          skill('${plugin('off@m', '1.0.0')}/skills/x', name: 'x');
+          skill('${plugin('none@m', '1.0.0')}/skills/y', name: 'y');
+          config('''
+[plugins."tool@m"]
+enabled = true
+
+[plugins."loc@m"]
+enabled = true
+
+[plugins."cl@m"]
+enabled = true
+
+[plugins."off@m"]
+enabled = false
+''');
+          expect(_names(await run(null)), [
+            'claudy:go',
+            'loc:here',
+            'toolkit:hello',
+          ]);
+        });
+
+        test('[skills.bundled] turns off Codex\'s own skills; '
+            '[[skills.config]] turns skills off by name or path, the later '
+            'over the earlier', () async {
+          final c = codex.path;
+          skill('$c/skills/.system/imagegen', name: 'imagegen');
+          skill('$c/skills/byname', name: 'byname');
+          skill('$c/skills/again', name: 'again');
+          skill('$c/skills/kept', name: 'kept');
+          // A path through a link matches the skill's real path.
+          skill('${root.path}/elsewhere/real', name: 'linked');
+          Link('$c/skills/bylink').createSync('${root.path}/elsewhere/real');
+          skill('$c/skills/relative', name: 'relative');
+          final tool = plugin('tool@m', '1.0.0');
+          skill('$tool/skills/hello', name: 'hello');
+          config('''
+[plugins."tool@m"]
+enabled = true
+
+[skills.bundled]
+enabled = false
+
+[[skills.config]]
+name = "byname"
+enabled = false
+
+[[skills.config]]
+name = "again"
+enabled = false
+
+[[skills.config]]
+name = "again"
+enabled = true
+
+[[skills.config]]
+path = "${root.path}/elsewhere/real/SKILL.md"
+enabled = false
+
+[[skills.config]]
+path = "skills/relative/SKILL.md"
+enabled = false
+
+[[skills.config]]
+name = "toolkit:hello"
+enabled = false
+
+[[skills.config]]
+name = "tool:hello"
+enabled = false
+''');
+          expect(_names(await run(null)), ['again', 'kept']);
+        });
+
+        test('a config.toml that does not parse turns nothing off and no '
+            'plugin on; a wrong [skills] keeps all skills', () async {
+          final c = codex.path;
+          skill('$c/skills/.system/imagegen', name: 'imagegen');
+          skill('$c/skills/mine', name: 'mine');
+          skill('${plugin('tool@m', '1.0.0')}/skills/hello', name: 'hello');
+          config('[plugins."tool@m"]\nenabled = true\n[skills\n');
+          expect(_names(await run(null)), ['imagegen', 'mine']);
+          // An entry without enabled makes Codex drop all of [skills].
+          config('''
+[plugins."tool@m"]
+enabled = true
+
+[skills.bundled]
+enabled = false
+
+[[skills.config]]
+name = "mine"
+''');
+          expect(_names(await run(null)), ['imagegen', 'mine', 'tool:hello']);
+        });
+      });
+
       test('outside a repository, only the directory itself', () async {
         skill('${root.path}/a/.agents/skills/up', name: 'up');
         skill('${root.path}/a/b/.agents/skills/here', name: 'here');
@@ -868,6 +989,50 @@ void main() {
         expect(await run('/'), isEmpty);
         expect(await run('${root.path}/missing'), isEmpty);
       });
+    });
+  });
+
+  group('comparePluginVersions', () {
+    test('semantic versions by number, a pre-release before its release; '
+        'anything else as text', () {
+      final sorted = [
+        '1.10.0',
+        '1.2.0',
+        '1.2.0-rc.1',
+        '1.2.0-beta',
+        '1.2.0-rc.10',
+        '0.9.0',
+        '1.2.0-alpha.2',
+        '1.2.0-alpha',
+      ]..sort(comparePluginVersions);
+      expect(sorted, [
+        '0.9.0',
+        '1.2.0-alpha',
+        '1.2.0-alpha.2',
+        '1.2.0-beta',
+        '1.2.0-rc.1',
+        '1.2.0-rc.10',
+        '1.2.0',
+        '1.10.0',
+      ]);
+      expect(comparePluginVersions('v2', 'v10'), greaterThan(0));
+      expect(comparePluginVersions('01.0.0', '1.0.0'), lessThan(0));
+    });
+
+    test('random versions: as their numbers order, and antisymmetric', () {
+      final random = Random(11);
+      String part() => '${random.nextInt(30)}';
+      for (var round = 0; round < 2000; round++) {
+        final a = [part(), part(), part()];
+        final b = [part(), part(), part()];
+        var expected = 0;
+        for (var i = 0; i < 3 && expected == 0; i++) {
+          expected = int.parse(a[i]).compareTo(int.parse(b[i]));
+        }
+        final c = comparePluginVersions(a.join('.'), b.join('.'));
+        expect(c.sign, expected.sign, reason: '$a $b');
+        expect(comparePluginVersions(b.join('.'), a.join('.')).sign, -c.sign);
+      }
     });
   });
 
@@ -898,6 +1063,15 @@ void main() {
       final random = Random(9);
       const pieces = [
         'shellherd-slash codex-skill /c/skills/a/SKILL.md\n',
+        'shellherd-slash codex-system-skill /c/skills/.system/s/SKILL.md\n',
+        'shellherd-slash codex-plugin /c/plugins/cache/m/p/1.0.0\n',
+        'shellherd-slash codex-plugin-skill /c/plugins/cache/m/p/1.0.0/skills/k/SKILL.md\n',
+        'shellherd-slash codex-plugin-manifest /c/plugins/cache/m/p/1.0.0/.codex-plugin/plugin.json\n',
+        'shellherd-slash codex-config /c/config.toml\n',
+        'shellherd-slash real /r/SKILL.md\n',
+        '| [plugins."p@m"]\n| enabled = true\n',
+        '| [[skills.config]]\n',
+        '| {"name": "q"}\n',
         'shellherd-slash codex-skill /c/SKILL.md\n',
         'shellherd-slash codex-skill SKILL.md\n',
         'shellherd-slash codex-skill /x y/SKILL.md\n',
