@@ -91,3 +91,10 @@ paths:
   no pid leads to it.
 - Don't add a "start herdr" action: a server started over SSH lacks the
   desktop environment.
+- A pane or agent feature works with herdr and the Herdr app through
+  `PaneApi` (lib/herdr/server_api.dart), with a test on each; the Herdr app
+  is the main use. One that cannot work there yet is a review finding, and
+  README says herdr-only.
+- A widget that branches on more than live or not (`is LinkLive`) switches
+  over every `LinkState`, with no default; nothing shows as loading in
+  `LinkNoServer` or `LinkFailed`; a message tied to a state goes with it.
