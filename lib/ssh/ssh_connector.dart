@@ -73,7 +73,10 @@ class SshConnector {
 
   /// Throws a [SshConnectException]. The caller closes the client.
   Future<SSHClient> open(Host host) async {
-    final known = await knownHosts.lookup(host.address, host.port);
+    final known = await _knownHosts(
+      host,
+      () => knownHosts.lookup(host.address, host.port),
+    );
     if (known != null) return _connect(host, known);
 
     final presented = await _readHostKey(host);
@@ -82,12 +85,25 @@ class SshConnector {
     }
     // Another open() may have trusted a different key while this prompt
     // was open; that key wins, as any trusted key does.
-    final trusted = await knownHosts.trust(host.address, host.port, presented);
+    final trusted = await _knownHosts(
+      host,
+      () => knownHosts.trust(host.address, host.port, presented),
+    );
     if (trusted != presented) {
       throw SshHostKeyChanged(host, trusted, presented);
     }
     onTrusted?.call(host);
     return _connect(host, presented);
+  }
+
+  /// Runs [use] on [knownHosts]. A store that cannot be read or written,
+  /// or holds an entry that does not read, fails as [SshKnownHostsError].
+  Future<T> _knownHosts<T>(Host host, Future<T> Function() use) async {
+    try {
+      return await use();
+    } catch (e) {
+      throw SshKnownHostsError(host, e);
+    }
   }
 
   /// Connects only as far as the host key, then closes.
@@ -118,7 +134,7 @@ class SshConnector {
       throw SshSecretsUnreadable(host, e);
     } catch (e) {
       // The saved key or password is gone or does not parse.
-      throw SshAuthFailed(host, e);
+      throw SshSecretsMissing(host, e);
     }
     return _client(host, login, expected);
   }
@@ -331,6 +347,27 @@ class SshSecretsUnreadable extends SshConnectException {
 
   @override
   String toString() => 'SshSecretsUnreadable(${host.address}): $cause';
+}
+
+/// The saved key or password is gone or does not parse, so no login was
+/// tried. Trying again does not help: the user edits the host.
+class SshSecretsMissing extends SshConnectException {
+  const SshSecretsMissing(super.host, this.cause);
+  final Object cause;
+
+  @override
+  String toString() =>
+      'SshSecretsMissing(${host.user}@${host.address}): $cause';
+}
+
+/// The trusted host keys could not be read or saved: the file does not
+/// read, holds an entry that does not, or cannot be written.
+class SshKnownHostsError extends SshConnectException {
+  const SshKnownHostsError(super.host, this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'SshKnownHostsError(${host.address}): $cause';
 }
 
 /// Tailscale SSH holds the login for a check at [url] that no one

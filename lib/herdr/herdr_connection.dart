@@ -401,6 +401,8 @@ class HerdrConnection {
     SshHostKeyRejected() ||
     SshAuthFailed() ||
     SshSecretsUnreadable() ||
+    SshSecretsMissing() ||
+    SshKnownHostsError() ||
     SshTailscaleCheckNeeded() => LinkFailed(error),
     HerdrProtocolException() => LinkFailed(error),
     HerdrConnectException(cause: SSHChannelOpenError()) => LinkNoServer(error),

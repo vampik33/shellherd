@@ -229,9 +229,21 @@ void main() {
       );
     });
 
-    test('a host whose saved key is gone fails as SshAuthFailed', () async {
+    test('a host whose saved key is gone fails as SshSecretsMissing', () async {
       await keys.delete(keyId);
-      await expectLater(connect(), throwsA(isA<SshAuthFailed>()));
+      await expectLater(connect(), throwsA(isA<SshSecretsMissing>()));
+    });
+
+    test('a trust that cannot be saved fails as SshKnownHostsError', () async {
+      // The store cannot make its lock file in a folder it cannot write.
+      final locked = Directory('${dir.path}/locked')..createSync();
+      await Process.run('chmod', ['500', locked.path]);
+      addTearDown(() => Process.run('chmod', ['700', locked.path]));
+      knownHosts = KnownHosts(
+        JsonFile(File('${locked.path}/known_hosts.json')),
+      );
+      await expectLater(connect(), throwsA(isA<SshKnownHostsError>()));
+      expect(asked, [serverKey()]);
     });
 
     test('a closed port fails as SshNetworkException', () async {
