@@ -1241,6 +1241,38 @@ void main() {
       await close(tester);
     });
 
+    for (final reopenFirst in [true, false]) {
+      testWidgets('a send with no answer after its pane was left says so in '
+          'the pane opened ${reopenFirst ? 'before' : 'after'} it ends', (
+        tester,
+      ) async {
+        final herdr = await livePhone(tester, openPane: 'w1:p2');
+        await untilFound(tester, find.byType(PaneScreen));
+        final hold = herdr.holdInput = Completer<void>();
+        addTearDown(() {
+          if (!hold.isCompleted) hold.complete();
+        });
+        await tester.enterText(find.byType(TextField), 'maybe sent');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Send'));
+        await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+        final channel = herdr.dialer.channels.singleWhere(
+          (c) => c.sent.firstOrNull?['method'] == 'agent.prompt',
+        );
+        await tester.pageBack();
+        await untilGone(tester, find.byType(PaneScreen));
+        // The client gives up after its timeout and closes the channel.
+        if (!reopenFirst) await until(tester, () => channel.closed, 'the end');
+        await tester.tap(find.text('Codex CLI'));
+        await untilFound(tester, find.byType(PaneScreen));
+        await untilFound(
+          tester,
+          find.text('No answer from herdr. The input may have arrived anyway.'),
+        );
+        await close(tester);
+      });
+    }
+
     testWidgets('a prompt that lands after the screen went clears nothing', (
       tester,
     ) async {

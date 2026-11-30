@@ -58,6 +58,16 @@ class PaneDraft extends TextEditingController {
     notifyListeners();
   }
 
+  /// How a send of this draft failed after the view that sent it closed:
+  /// the next view of the pane shows it.
+  (String, String?)? get failure => _failure;
+  (String, String?)? _failure;
+  set failure((String, String?)? value) {
+    if (value == _failure) return;
+    _failure = value;
+    notifyListeners();
+  }
+
   bool get disposed => _disposed;
   var _disposed = false;
 
@@ -213,6 +223,9 @@ class _PaneScreenState extends State<PaneScreen> {
       _details,
     ])..addListener(_applySource);
     widget.connection.state.addListener(_clearNoLinkFailure);
+    _failure = _composer.failure;
+    _composer.failure = null;
+    _composer.addListener(_takeDraftFailure);
     _changes.addListener(_wantSlashCommands);
     _composer.addListener(_wantSlashCommands);
     // A read that ends can be for a directory the pane has left.
@@ -360,6 +373,7 @@ class _PaneScreenState extends State<PaneScreen> {
     _changes.removeListener(_applySource);
     _changes.removeListener(_wantSlashCommands);
     _composer.removeListener(_wantSlashCommands);
+    _composer.removeListener(_takeDraftFailure);
     _slash.removeListener(_wantSlashCommands);
     _slash.dispose();
     _composerFocus.dispose();
@@ -396,6 +410,25 @@ class _PaneScreenState extends State<PaneScreen> {
     _applySource();
   });
 
+  /// Shows [failure], or leaves it with the draft for the next view of the
+  /// pane when this one has closed.
+  void _fail((String, String?) failure) {
+    if (mounted) {
+      setState(() => _failure = failure);
+    } else if (!_composer.disposed) {
+      _composer.failure = failure;
+    }
+  }
+
+  /// A send from an earlier view of the pane failed after that view
+  /// closed.
+  void _takeDraftFailure() {
+    final failure = _composer.failure;
+    if (failure == null) return;
+    _composer.failure = null;
+    setState(() => _failure = failure);
+  }
+
   /// Runs [send] and reports its failure. True if it worked.
   Future<bool> _guarded(Future<void> Function() send) async {
     try {
@@ -403,19 +436,15 @@ class _PaneScreenState extends State<PaneScreen> {
       if (mounted) setState(() => _failure = null);
       return true;
     } on PaneInputNotSent catch (e) {
-      if (e.noLink && mounted) {
-        setState(() => _failure = (_noLinkFailure, null));
-      }
-      if (e.paneChanged && mounted) {
-        setState(
-          () => _failure = (
-            'This pane changed before your text went out. Nothing was sent.',
-            null,
-          ),
-        );
+      if (e.noLink) _fail((_noLinkFailure, null));
+      if (e.paneChanged) {
+        _fail((
+          'This pane changed before your text went out. Nothing was sent.',
+          null,
+        ));
       }
     } on HerdrException catch (e) {
-      if (mounted) setState(() => _failure = _sendFailure(e));
+      _fail(_sendFailure(e));
     }
     return false;
   }
