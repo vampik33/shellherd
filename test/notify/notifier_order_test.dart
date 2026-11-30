@@ -7,10 +7,6 @@
 /// a call no longer holds up the next (`LocalNotifier._inOrder`), so a
 /// newer show can go up while the close of the old one is still on its way
 /// (#39), which must not take the newer one down.
-///
-/// A show that waits for an earlier one past the time it counts as lost
-/// goes ahead under another plugin id of its pane, so the same must hold
-/// whichever of the two the desktop answers first.
 library;
 
 import 'dart:async';
@@ -41,11 +37,9 @@ void main() {
   );
   final id = notificationId('h1', 'p1');
 
-  for (final (late, lost) in [(false, false), (true, false), (true, true)]) {
+  for (final late in [false, true]) {
     test(
-      lost
-          ? 'a desktop that loses shows: 500 random orders'
-          : late
+      late
           ? 'a desktop past every deadline: 500 random orders'
           : 'a desktop within the deadline: 500 random orders',
       () async {
@@ -65,7 +59,6 @@ void main() {
           FlutterLocalNotificationsPlatform.instance = desktop;
           final notifier = await LocalNotifier.init(
             linuxDeadline: late ? Duration.zero : const Duration(seconds: 30),
-            linuxLostAfter: lost ? Duration.zero : const Duration(minutes: 1),
           );
           final script = <String>[];
           String why() =>
@@ -113,11 +106,7 @@ void main() {
           if (last == 'cancel') expect(desktop.visible, isEmpty, reason: why());
           if (reliable) {
             if (last == 'show') {
-              expect(
-                desktop.visible,
-                lost ? hasLength(1) : [id],
-                reason: why(),
-              );
+              expect(desktop.visible, [id], reason: why());
             }
             expect(ended, asked, reason: 'calls left hanging: ${why()}');
           }
