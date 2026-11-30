@@ -134,6 +134,8 @@ final slashCommandName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,99}$');
 /// - `user-settings`, `project-settings`, `local-settings`: the
 ///   settings files that enable plugins, whole;
 /// - `plugins`: `plugins/installed_plugins.json`, whole;
+/// - `plugin-manifest`: a plugin's `.claude-plugin/plugin.json`, at most
+///   64 KiB;
 /// - `user-command`, `user-skill`, `project-command`, `project-skill`,
 ///   `plugin`: the frontmatter of a command (`commands/**/*.md`) or a
 ///   skill (`skills/*/SKILL.md`).
@@ -143,7 +145,8 @@ final slashCommandName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,99}$');
 /// above it, up to the home directory; project settings only in [cwd].
 /// Plugin files are those under each `installPath` of
 /// `installed_plugins.json`; which of them count is for
-/// [parseSlashCommands] to decide.
+/// [parseSlashCommands] to decide. The paths a plugin's manifest names are
+/// for [claudePluginPathsCommand].
 ///
 /// [cwd] goes in only when it is absolute and has no backslash or control
 /// character, which fish would read inside single quotes. Through `sh`,
@@ -155,30 +158,7 @@ String slashCommandsCommand(String? cwd) {
     ..._record,
     ..._emitFile,
     ..._emitMd,
-    // Prints the command files of directory $1 of a plugin, $2 levels
-    // below its commands/, as Claude Code reads them: a directory with a
-    // SKILL.md, in any case, gives only that, and nothing below it.
-    // Links are not followed, as in Claude Code, which also keeps a link
-    // to a directory above from looping. Builtins only, so no process per
-    // directory, and the paths go out as it finds them, so that the cap
-    // stops it; it stops itself once c, the paths it printed, is 200, as
-    // the cap, so that it reads no more directories then. A variable is
-    // global in sh: e is not used after the walk below returns.
-    'put_path() { printf %s "\$1"; echo; c=\$((c + 1)); }',
-    'walk_plugin() {',
-    '  for e in "\$1"/[Ss][Kk][Ii][Ll][Ll].[Mm][Dd]; do',
-    '    [ -f "\$e" ] && [ ! -L "\$e" ] && { put_path "\$e"; return; }',
-    '  done',
-    '  for e in "\$1"/* "\$1"/.[!.]* "\$1"/..?*; do',
-    '    [ "\$c" -lt 200 ] || return',
-    '    if [ -L "\$e" ]; then :',
-    '    elif [ -d "\$e" ]; then',
-    '      [ "\$2" -lt 2 ] && walk_plugin "\$e" \$((\$2 + 1))',
-    '    else',
-    '      case \$e in *.md) [ -f "\$e" ] && put_path "\$e" ;; esac',
-    '    fi',
-    '  done',
-    '}',
+    ..._walkPlugin,
     'emit_commands() {',
     '  [ -d "\$2" ] || return 0',
     // From "$2/.", so that each path has "/./" where the name starts.
@@ -205,6 +185,7 @@ String slashCommandsCommand(String? cwd) {
     "  head -c 262144 -- \"\$i\" | awk -F'\"' '{",
     '    for (k = 1; k < NF; k++) if (\$k == "installPath") print \$(k + 2)',
     "  }' | head -n 100 | while IFS= read -r ip; do",
+    '    emit_file plugin-manifest "\$ip/.claude-plugin/plugin.json" 65536',
     '    emit_commands plugin "\$ip/commands"',
     '    emit_skills plugin "\$ip/skills"',
     '  done',
@@ -224,6 +205,112 @@ String slashCommandsCommand(String? cwd) {
   ].join('\n');
   return _shWithCwd(inner, cwd);
 }
+
+/// A path that a plugin's manifest names, for [claudePluginPathsCommand]:
+/// `c` for a command file or directory, `s` for a skills directory, `f`
+/// for the file of a command of its map.
+typedef PluginPath = (String kind, String path);
+
+/// The paths that the manifests of the plugins counting in [output] of
+/// [slashCommandsCommand] for [cwd] name: their commands (`commands`, a
+/// path or a list of them), the skills directories they add to `skills/`
+/// (`skills`, `.` the plugin's own), and the files of the commands of a
+/// `commands` map. At most 100, each in the plugin, as [_inPlugin] takes
+/// it.
+List<PluginPath> claudePluginPaths(String output, {String? cwd}) {
+  final records = _records(output);
+  return {
+    for (final (:plugin, :manifest) in _manifests(
+      records,
+      _countingPlugins(records, cwd),
+    ).values) ...[
+      for (final c in manifest.commands) ('c', c),
+      for (final s in manifest.skills) ('s', s),
+      for (final c in manifest.mapped)
+        if (c.source case final s?
+            when slashCommandName.hasMatch('$plugin:${c.name}'))
+          ('f', s),
+    ],
+  }.take(100).toList();
+}
+
+/// Prints, as records of [slashMarker], what [paths] of
+/// [claudePluginPaths] hold, which [slashCommandsCommand] does not read:
+///
+/// - `plugin-command`: for a directory, each command file in it, as a
+///   plugin's `commands/` is read; for a `.md` file, the file, with "/./"
+///   before its name;
+/// - `plugin-skill`: the `SKILL.md` of a skills directory, or of each
+///   directory in it, at most 200;
+/// - `plugin-source`: the file of a command of a manifest's map.
+///
+/// Each with its frontmatter, as [_emitMd] prints it. A path that
+/// [_quotable] does not take, or of another kind, is left out.
+String claudePluginPathsCommand(List<PluginPath> paths) {
+  final inner = [
+    ..._record,
+    ..._emitMd,
+    ..._walkPlugin,
+    'emit_command_path() {',
+    '  if [ -d "\$1" ]; then',
+    '    c=0; walk_plugin "\$1/." 0 2>/dev/null |',
+    '      head -n 200 | while IFS= read -r f; do emit_md plugin-command "\$f"; done',
+    '  else',
+    '    case \$1 in *.md) emit_md plugin-command "\${1%/*}/./\${1##*/}" ;; esac',
+    '  fi',
+    '}',
+    'emit_skill_root() {',
+    '  if [ -f "\$1/SKILL.md" ]; then emit_md plugin-skill "\$1/SKILL.md"; return; fi',
+    '  n=0',
+    '  for f in "\$1"/*/SKILL.md; do',
+    '    n=\$((n + 1)); [ "\$n" -le 200 ] || return',
+    '    emit_md plugin-skill "\$f"',
+    '  done',
+    '}',
+    'while [ \$# -ge 2 ]; do',
+    '  case \$1 in',
+    '    c) emit_command_path "\$2" ;;',
+    '    s) emit_skill_root "\$2" ;;',
+    '    f) emit_md plugin-source "\$2" ;;',
+    '  esac',
+    '  shift 2',
+    'done',
+    'exit 0',
+  ].join('\n');
+  final args = [
+    for (final (kind, path) in paths)
+      if (const {'c', 's', 'f'}.contains(kind) && _quotable(path))
+        ' ${shQuote(kind)} ${shQuote(path)}',
+  ];
+  return 'sh -c ${shQuote(inner)} sh${args.join()}';
+}
+
+/// Defines `walk_plugin`, which prints the command files of directory $1
+/// of a plugin, $2 levels below its `commands/`, as Claude Code reads
+/// them: a directory with a SKILL.md, in any case, gives only that, and
+/// nothing below it. Links are not followed, as in Claude Code, which also
+/// keeps a link to a directory above from looping. Builtins only, so no
+/// process per directory, and the paths go out as it finds them, so that
+/// the cap stops it; it stops itself once c, the paths it printed, is 200,
+/// as the cap, so that it reads no more directories then. A variable is
+/// global in sh: e is not used after the walk returns.
+const _walkPlugin = [
+  'put_path() { printf %s "\$1"; echo; c=\$((c + 1)); }',
+  'walk_plugin() {',
+  '  for e in "\$1"/[Ss][Kk][Ii][Ll][Ll].[Mm][Dd]; do',
+  '    [ -f "\$e" ] && [ ! -L "\$e" ] && { put_path "\$e"; return; }',
+  '  done',
+  '  for e in "\$1"/* "\$1"/.[!.]* "\$1"/..?*; do',
+  '    [ "\$c" -lt 200 ] || return',
+  '    if [ -L "\$e" ]; then :',
+  '    elif [ -d "\$e" ]; then',
+  '      [ "\$2" -lt 2 ] && walk_plugin "\$e" \$((\$2 + 1))',
+  '    else',
+  '      case \$e in *.md) [ -f "\$e" ] && put_path "\$e" ;; esac',
+  '    fi',
+  '  done',
+  '}',
+];
 
 /// Defines `rec`, which prints the line that starts a record of kind $1
 /// for the path $2. A path with a newline would start another record after
@@ -250,13 +337,14 @@ const _emitMd = [
   '}',
 ];
 
-/// Prints a record of kind $1 for the file $2 with its content, at most
-/// 256 KiB; nothing for a file it cannot read. Needs [_record].
+/// Prints a record of kind $1 for the file $2 with its content, at most $3
+/// bytes, by default 256 KiB; nothing for a file it cannot read. Needs
+/// [_record].
 const _emitFile = [
   'emit_file() {',
   '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
   '  rec "\$1" "\$2" || return 0',
-  "  head -c 262144 -- \"\$2\" | sed 's/^/$_contentMark/'",
+  "  head -c \"\${3:-262144}\" -- \"\$2\" | sed 's/^/$_contentMark/'",
   '  echo',
   '}',
 ];
@@ -877,9 +965,64 @@ List<_Record> _records(String output) {
 /// for all projects or for the project of [cwd], and the settings enable
 /// it (`enabledPlugins` true; local settings over project settings over
 /// the user's), as Claude Code writes on install. Its commands are `<plugin>:<name>`. A skill whose
-/// frontmatter says `user-invocable: false` is left out.
+/// frontmatter says `user-invocable: false` is left out. The commands that
+/// a plugin's manifest names replace those of its `commands/`, and its
+/// skills directories add to `skills/` (see [claudePluginPaths]).
 List<SlashCommand> parseSlashCommands(String output, {String? cwd}) {
   final records = _records(output);
+  final plugins = _countingPlugins(records, cwd);
+  final manifests = _manifests(records, plugins);
+  final groups = {
+    for (final kind in const [
+      'user-skill',
+      'project-skill',
+      'user-command',
+      'project-command',
+      'plugin',
+    ])
+      kind: <SlashCommand>[],
+  };
+  // As in Claude Code, a directory with a SKILL.md gives only that.
+  final skillDirs = {
+    for (final r in records)
+      if (_isSkillFile(r.path)) _dirname(r.path),
+  };
+  for (final r in records) {
+    if (r.kind == 'plugin-source') {
+      groups['plugin']!.addAll(_mappedCommands(manifests, r));
+      continue;
+    }
+    final fromManifest = r.kind == 'plugin-command' || r.kind == 'plugin-skill';
+    final group = groups[fromManifest ? 'plugin' : r.kind];
+    if (group == null) continue;
+    if (!_isSkillFile(r.path) && skillDirs.contains(_dirname(r.path))) {
+      continue;
+    }
+    if ((r.kind == 'plugin' || r.kind == 'plugin-command') &&
+        _belowSkillDir(r.path, skillDirs)) {
+      continue;
+    }
+    final command = fromManifest
+        ? _manifestCommand(r, manifests)
+        : r.kind == 'plugin'
+        ? _pluginCommand(r, plugins, manifests)
+        : _command(r, skill: r.kind.endsWith('-skill'));
+    if (command != null) group.add(command);
+  }
+  // The commands of a manifest's map with their content in it.
+  groups['plugin']!.addAll(_mappedCommands(manifests, null));
+  // One per name: in a group the first found, then the first group.
+  final seen = <String>{};
+  return [
+    for (final group in groups.values)
+      for (final c in _byName(group))
+        if (seen.add(c.name)) c,
+  ];
+}
+
+/// The plugin name by install path of the plugins in [records] that count
+/// for [cwd] (see [parseSlashCommands]).
+Map<String, String> _countingPlugins(List<_Record> records, String? cwd) {
   final enabled = <String, bool>{};
   for (final kind in const [
     'user-settings',
@@ -917,40 +1060,170 @@ List<SlashCommand> parseSlashCommands(String output, {String? cwd}) {
       }
     }
   }
-  final groups = {
-    for (final kind in const [
-      'user-skill',
-      'project-skill',
-      'user-command',
-      'project-command',
-      'plugin',
-    ])
-      kind: <SlashCommand>[],
-  };
-  // As in Claude Code, a directory with a SKILL.md gives only that.
-  final skillDirs = {
+  return plugins;
+}
+
+/// A command of a manifest's `commands` map: its name, the file it reads
+/// (null for one with its `content` in the map), and the description and
+/// argument hint the map gives it.
+typedef _MapCommand = ({
+  String name,
+  String? source,
+  String? description,
+  String? argumentHint,
+});
+
+/// What a plugin's `.claude-plugin/plugin.json` says of its commands and
+/// skills, its paths normalized: with `commands`, those replace
+/// `commands/`, as paths ([commands]) or as a map ([mapped]); `skills` adds
+/// [skills] to `skills/`.
+typedef _Manifest = ({
+  bool replacesCommands,
+  List<String> commands,
+  List<String> skills,
+  List<_MapCommand> mapped,
+});
+
+/// The manifest of each plugin of [plugins] (by install path), by its
+/// install path normalized, with the plugin's name.
+Map<String, ({String plugin, _Manifest manifest})> _manifests(
+  List<_Record> records,
+  Map<String, String> plugins,
+) {
+  final found = {
     for (final r in records)
-      if (_isSkillFile(r.path)) _dirname(r.path),
+      if (r.kind == 'plugin-manifest') p.posix.normalize(r.path): r.content,
   };
-  for (final r in records) {
-    final group = groups[r.kind];
-    if (group == null) continue;
-    if (!_isSkillFile(r.path) && skillDirs.contains(_dirname(r.path))) {
+  return {
+    for (final MapEntry(key: path, value: plugin) in plugins.entries)
+      if (p.posix.normalize(path) case final dir)
+        dir: (
+          plugin: plugin,
+          manifest: _manifest(
+            dir,
+            _json(found['$dir/.claude-plugin/plugin.json'] ?? ''),
+          ),
+        ),
+  };
+}
+
+/// [json], the manifest of the plugin in [dir], as Claude Code reads its
+/// `commands` (a path, a list of paths, or a map of names to a `source`
+/// or a `content`) and `skills` (a path or a list of paths). Another type
+/// counts as no key; a path or an entry [_inPlugin] does not take is left
+/// out.
+_Manifest _manifest(String dir, Object? json) {
+  List<String>? paths(Object? value) => switch (value) {
+    final String path => [path],
+    final List<dynamic> list when list.every((e) => e is String) =>
+      list.cast<String>(),
+    _ => null,
+  };
+  final manifest = json is Map<String, dynamic> ? json : const {};
+  final commands = manifest['commands'];
+  final listed = paths(commands);
+  final mapped = <_MapCommand>[];
+  if (commands case final Map<String, dynamic> map) {
+    for (final MapEntry(:key, :value) in map.entries) {
+      if (value is! Map<String, dynamic>) continue;
+      final source = value['source'];
+      final content = value['content'];
+      // Exactly one of them, as Claude Code takes it.
+      if ((source == null) == (content == null)) continue;
+      if (content != null && content is! String) continue;
+      final String? at;
+      if (source == null) {
+        at = null;
+      } else {
+        at = source is String ? _inPlugin(dir, source) : null;
+        if (at == null) continue;
+      }
+      mapped.add((
+        name: key,
+        source: at,
+        description: value['description'] is String
+            ? value['description'] as String
+            : null,
+        argumentHint: value['argumentHint'] is String
+            ? value['argumentHint'] as String
+            : null,
+      ));
+    }
+  }
+  final skills = p.posix.normalize('$dir/skills');
+  return (
+    replacesCommands: listed != null || commands is Map<String, dynamic>,
+    commands: [for (final path in listed ?? const []) ?_inPlugin(dir, path)],
+    skills: [
+      for (final path in paths(manifest['skills']) ?? const [])
+        if (_inPlugin(dir, path, root: true) case final at? when at != skills)
+          at,
+    ],
+    mapped: mapped,
+  );
+}
+
+/// [path] of a manifest, as Claude Code takes one, in the plugin's [dir],
+/// normalized: `./` and more, with no `..` segment; with [root], also `.`
+/// or `./` for [dir]. Null for another, or for one that [_quotable] does
+/// not take.
+String? _inPlugin(String dir, String path, {bool root = false}) {
+  if (root && (path == '.' || path == './')) return p.posix.normalize(dir);
+  if (!path.startsWith('./') || path.length <= 2 || path.startsWith('/', 2)) {
+    return null;
+  }
+  if (path.split('/').contains('..') || !_quotable(path)) return null;
+  return p.posix.normalize('$dir/$path');
+}
+
+/// A command or a skill of [r], a `plugin-command` or `plugin-skill` of
+/// [claudePluginPathsCommand], when it lies under a path that the manifest
+/// of its plugin names.
+SlashCommand? _manifestCommand(
+  _Record r,
+  Map<String, ({String plugin, _Manifest manifest})> manifests,
+) {
+  final path = p.posix.normalize(r.path);
+  for (final MapEntry(key: dir, value: (:plugin, :manifest))
+      in manifests.entries) {
+    if (!path.startsWith('$dir/')) continue;
+    final skill = r.kind == 'plugin-skill';
+    final roots = skill ? manifest.skills : manifest.commands;
+    if (!roots.any((root) => path == root || path.startsWith('$root/'))) {
       continue;
     }
-    if (r.kind == 'plugin' && _belowSkillDir(r.path, skillDirs)) continue;
-    final command = r.kind == 'plugin'
-        ? _pluginCommand(r, plugins)
-        : _command(r, skill: r.kind.endsWith('-skill'));
-    if (command != null) group.add(command);
+    return _command(r, skill: skill, plugin: plugin);
   }
-  // One per name: in a group the first found, then the first group.
-  final seen = <String>{};
-  return [
-    for (final group in groups.values)
-      for (final c in _byName(group))
-        if (seen.add(c.name)) c,
-  ];
+  return null;
+}
+
+/// The commands of the manifests' maps that read [source], a
+/// `plugin-source` of [claudePluginPathsCommand], or with null those with
+/// their content in the map. The map's description and argument hint go
+/// over those of the file's frontmatter.
+Iterable<SlashCommand> _mappedCommands(
+  Map<String, ({String plugin, _Manifest manifest})> manifests,
+  _Record? source,
+) sync* {
+  final front = source == null
+      ? const <String, String>{}
+      : parseFrontmatter(source.content);
+  if (front['user-invocable']?.toLowerCase() == 'false') return;
+  for (final (:plugin, :manifest) in manifests.values) {
+    for (final c in manifest.mapped) {
+      if (c.source != source?.path) continue;
+      final name = '$plugin:${c.name}';
+      if (!slashCommandName.hasMatch(name)) continue;
+      yield SlashCommand(
+        name,
+        description: _oneLine(c.description ?? front['description'] ?? '', 300),
+        argumentHint: _oneLine(
+          c.argumentHint ?? front['argument-hint'] ?? '',
+          100,
+        ),
+      );
+    }
+  }
 }
 
 /// A SKILL.md, in any case, as Claude Code finds one.
@@ -1010,12 +1283,21 @@ bool _forProject(Map<Object?, Object?> entry, String? cwd) {
   return cwd == root || cwd.startsWith(root == '/' ? '/' : '$root/');
 }
 
-SlashCommand? _pluginCommand(_Record r, Map<String, String> plugins) {
+SlashCommand? _pluginCommand(
+  _Record r,
+  Map<String, String> plugins,
+  Map<String, ({String plugin, _Manifest manifest})> manifests,
+) {
   for (final MapEntry(key: root, value: plugin) in plugins.entries) {
     if (!r.path.startsWith('$root/')) continue;
     final rel = r.path.substring(root.length + 1);
     final skill = rel.startsWith('skills/');
     if (!skill && !rel.startsWith('commands/')) continue;
+    // A manifest's commands replace commands/.
+    if (!skill &&
+        manifests[p.posix.normalize(root)]?.manifest.replacesCommands == true) {
+      return null;
+    }
     return _command(r, skill: skill, plugin: plugin);
   }
   return null;
@@ -1144,7 +1426,8 @@ String _unquote(String s) {
   return s;
 }
 
-/// A [SlashCommandLookup] that runs [slashCommandsCommand], or for Codex
+/// A [SlashCommandLookup] that runs [slashCommandsCommand] and then, where
+/// [claudePluginPaths] names any, [claudePluginPathsCommand], or for Codex
 /// [codexSkillsCommand] and then, where [codexPluginRoots] names any,
 /// [codexPluginRootsCommand], on the remote host, on its own bounded exec
 /// channel each. Reads at most [maxSlashOutput] bytes; a file cut inside a
@@ -1173,19 +1456,27 @@ SlashCommandLookup slashCommandLookupBy(
     AgentKind.claude => slashCommandsCommand(cwd),
     AgentKind.codex => codexSkillsCommand(cwd),
   });
-  if (agent == AgentKind.codex) {
-    // A plugin's own skill directories, named in its manifest, take a
-    // second read.
-    final roots = out.contains('${slashMarker}codex-plugin-manifest ')
-        ? await Isolate.run(_pluginRoots(out))
-        : const <String>[];
-    if (roots.isNotEmpty) {
-      // One that fails leaves what the first read found.
-      try {
-        out = '$out\n${await run(codexPluginRootsCommand(roots))}';
-      } catch (e) {
-        debugPrint('shellherd: plugin skill lookup failed: $e');
-      }
+  // A plugin's own skill and command paths, named in its manifest, take
+  // a second read.
+  final String? more;
+  switch (agent) {
+    case AgentKind.codex:
+      final roots = out.contains('${slashMarker}codex-plugin-manifest ')
+          ? await Isolate.run(_pluginRoots(out))
+          : const <String>[];
+      more = roots.isEmpty ? null : codexPluginRootsCommand(roots);
+    case AgentKind.claude:
+      final paths = out.contains('${slashMarker}plugin-manifest ')
+          ? await Isolate.run(_claudePluginPaths(out, usableSlashCwd(cwd)))
+          : const <PluginPath>[];
+      more = paths.isEmpty ? null : claudePluginPathsCommand(paths);
+  }
+  if (more != null) {
+    // One that fails leaves what the first read found.
+    try {
+      out = '$out\n${await run(more)}';
+    } catch (e) {
+      debugPrint('shellherd: plugin skill lookup failed: $e');
     }
   }
   return Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
@@ -1195,6 +1486,11 @@ SlashCommandLookup slashCommandLookupBy(
 /// [_parse].
 List<String> Function() _pluginRoots(String out) =>
     () => codexPluginRoots(out);
+
+/// [claudePluginPaths] of [out], by a closure that holds only its input,
+/// as [_parse].
+List<PluginPath> Function() _claudePluginPaths(String out, String? cwd) =>
+    () => claudePluginPaths(out, cwd: cwd);
 
 /// The parse of [out] for [agent], by a closure that holds only its input:
 /// one made in the lookup would hold the SSH client, which no isolate

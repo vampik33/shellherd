@@ -22,7 +22,8 @@ shellherd is an independent project and is not affiliated with herdr.
   up to load older messages.
 - Slash commands from the chat: type `/` (or tap the `/` button) to pick
   one of Claude Code's own commands, your commands and skills, or those of
-  your enabled plugins, read from the computer. In Codex's chat the menu
+  your enabled plugins (also those a plugin's `plugin.json` names), read
+  from the computer. In Codex's chat the menu
   has Codex's own commands that run from the chat and your skills and
   those of your enabled plugins, which go in as `$name` (a plugin's as
   `$plugin:name`); type `$` for the skills alone. The menu follows
