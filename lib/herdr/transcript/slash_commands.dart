@@ -258,18 +258,22 @@ String claudePluginPathsCommand(List<PluginPath> paths) {
     ..._emitMd,
     ..._walkPlugin,
     'unset CDPATH',
-    'dir_real() { (cd -P -- "\$1" 2>/dev/null && pwd); }',
-    // The file or directory $1 with links resolved; fails where it
-    // cannot tell.
+    // Sets t to the file or directory $1 with links resolved, every byte
+    // kept: the x after the newline of pwd or realpath keeps command
+    // substitution from taking trailing newlines of the name off. Fails
+    // for one with a newline in it, or where it cannot tell.
     'real_of() {',
-    '  if [ -d "\$1" ]; then dir_real "\$1"; return; fi',
-    '  if [ -L "\$1" ]; then realpath -- "\$1" 2>/dev/null; return; fi',
-    '  rd=\$(dir_real "\$(dirname -- "\$1")") || return 1',
-    '  printf %s "\$rd/\$(basename -- "\$1")"',
+    '  if [ -d "\$1" ]; then t=\$(cd -P -- "\$1" 2>/dev/null && pwd && echo x) || return 1',
+    '  elif [ -L "\$1" ]; then t=\$(realpath -- "\$1" 2>/dev/null && echo x) || return 1',
+    '  else t=\$(cd -P -- "\${1%/*}" 2>/dev/null && pwd && echo x) || return 1',
+    '  fi',
+    '  t=\${t%x}; t=\${t%"\$nl"}',
+    '  [ -d "\$1" ] || [ -L "\$1" ] || t=\$t/\${1##*/}',
+    '  case \$t in *"\$nl"*) return 1 ;; esac',
     '}',
     // $2 lies in $1, the plugin's directory with links resolved.
     'inside() {',
-    '  t=\$(real_of "\$2") || return 1',
+    '  real_of "\$2" || return 1',
     '  case \$t in "\$1" | "\$1"/*) return 0 ;; esac',
     '  return 1',
     '}',
@@ -295,7 +299,7 @@ String claudePluginPathsCommand(List<PluginPath> paths) {
     '  done',
     '}',
     'while [ \$# -ge 3 ]; do',
-    '  if r=\$(dir_real "\$2") && [ -n "\$r" ]; then',
+    '  if real_of "\$2" && r=\$t && [ -n "\$r" ]; then',
     '    case \$1 in',
     '      c) emit_command_path "\$r" "\$3" ;;',
     '      s) emit_skill_root "\$r" "\$3" ;;',

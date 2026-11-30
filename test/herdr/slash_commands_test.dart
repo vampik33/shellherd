@@ -790,6 +790,52 @@ void main() {
         }
       });
 
+      test('a link to a sibling whose name is the plugin\'s and newlines '
+          'lies outside, under each shell', () async {
+        final c = config.path;
+        final tool = '${root.path}/plugins/tool';
+        put('$tool\n/x.md', '');
+        put('$tool\n/SKILL.md', '---\nname: away\n---\n');
+        put(
+          '$tool/.claude-plugin/plugin.json',
+          _json({
+            'commands': ['./cmds'],
+            'skills': ['./skills-link'],
+          }),
+        );
+        Link('$tool/cmds').createSync('$tool\n');
+        Link('$tool/skills-link').createSync('$tool\n');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+            },
+          }),
+        );
+        put('$c/settings.json', '{"enabledPlugins": {"tool@m": true}}');
+        for (final shell in await _shells()) {
+          Future<String> sh(String command) async {
+            final r = await Process.run(
+              shell.first,
+              [...shell.skip(1), '-c', command],
+              environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+            );
+            expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+            return r.stdout as String;
+          }
+
+          final first = await sh(slashCommandsCommand(null));
+          final more = await sh(
+            claudePluginPathsCommand(claudePluginPaths(first)),
+          );
+          expect(more, isEmpty, reason: '$shell');
+        }
+      });
+
       test('a command in a subdirectory is named by its path, as Claude '
           'Code does', () async {
         final c = config.path;
