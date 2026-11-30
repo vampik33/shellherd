@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -85,6 +86,32 @@ Duration retryWait(int failures, Duration first, Duration most) {
 /// newline. A longer one, such as a record with a large inline image, is
 /// dropped: the phone would hold it several times over.
 const maxTranscriptLine = 8 * 1024 * 1024;
+
+/// Transcript lines of at least this many bytes are parsed on another
+/// isolate: a record can be megabytes, and its parse would stall the UI.
+/// The others, most lines, are parsed in place, which costs less than an
+/// isolate.
+const offIsolateLine = 256 * 1024;
+
+/// Runs [parse], a parse of transcript lines, by default on another
+/// isolate (see [offIsolateLine]).
+typedef TranscriptParseRunner = Future<List<ParsedLine?>> Function(
+  List<ParsedLine?> Function() parse,
+);
+
+Future<List<ParsedLine?>> _onIsolate(List<ParsedLine?> Function() parse) =>
+    Isolate.run(parse);
+
+/// The parse of [lines] of [kind]'s transcript, by a closure that holds
+/// only its input: one made in the stream would hold the stream, which no
+/// isolate message can carry.
+List<ParsedLine?> Function() _parseLines(
+  AgentKind kind,
+  List<List<int>> lines,
+) => () {
+  final parse = transcriptParser(kind);
+  return [for (final l in lines) parse(utf8.decode(l, allowMalformed: true))];
+};
 
 /// A line that [ByteLines] split off: its bytes without the newline, null
 /// for a line that was dropped, and how many bytes it took with the
@@ -312,11 +339,15 @@ class TranscriptView {
 ///
 /// A new opener (a new link) or a new session (after `/clear`) starts a
 /// new read. When a read fails before its header, for example because the
-/// transcript cannot be found, [unavailable] turns true and stays so until
-/// the next link or session: the pane shows its text then. A read that
-/// ends after its header, because the link stalled, starts again after
-/// [retryDelay], doubled for each read in a row that brought nothing new,
-/// up to [maxRetryDelay].
+/// open timed out or the agent has no directory of transcripts before its
+/// first one, [unavailable] turns true: the pane shows its text then. It
+/// is tried again, whether the chat runs or not, after [retryDelay],
+/// doubled for each failure in a row, up to [maxRetryDelay], and
+/// [unavailable] turns false once a try has its header. Only a read whose
+/// command cannot be made for the session stays failed until the next
+/// link or session. A read that ends after its header, because the link
+/// stalled, starts again after the same waits, counted in reads in a row
+/// that brought nothing new.
 class TranscriptStream {
   TranscriptStream(
     this._opener,
@@ -326,6 +357,7 @@ class TranscriptStream {
     this.openTimeout = const Duration(seconds: 15),
     this.retryDelay = const Duration(seconds: 1),
     this.maxRetryDelay = const Duration(seconds: 30),
+    this._parseRunner = _onIsolate,
   }) {
     changes.addListener(_follow);
     _lastOpener = _opener();
@@ -351,6 +383,10 @@ class TranscriptStream {
 
   final Duration retryDelay;
   final Duration maxRetryDelay;
+
+  /// Parses the lines of [offIsolateLine] bytes or more, and the earlier
+  /// lines that [loadEarlier] reads.
+  final TranscriptParseRunner _parseRunner;
 
   final view = ValueNotifier(const TranscriptView());
 
@@ -382,6 +418,10 @@ class TranscriptStream {
   TranscriptChannel? _channel;
   Timer? _retry;
 
+  /// The next try of a read that failed before its header: it runs while
+  /// the chat does not, as the pane screen stops it while [unavailable].
+  Timer? _heal;
+
   /// Shows the records that came in one turn of the event loop at once.
   Timer? _publish;
   var _running = false;
@@ -402,6 +442,7 @@ class TranscriptStream {
   void dispose() {
     _closed = true;
     changes.removeListener(_follow);
+    _heal?.cancel();
     _stop();
     view.dispose();
     unavailable.dispose();
@@ -442,9 +483,11 @@ class TranscriptStream {
         inLine: kept.inLine,
       );
       if (!current()) return;
-      kept.transcript.prepend(
-        found.lines.map((l) => utf8.decode(l, allowMalformed: true)),
-      );
+      final parsed = found.lines.isEmpty
+          ? const <ParsedLine?>[]
+          : await _parseRunner(_parseLines(session.kind, found.lines));
+      if (!current()) return;
+      kept.transcript.prependParsed(parsed);
       kept.earlierBytes += start - found.start;
       kept.start = found.start;
       kept.inLine = found.inLine;
@@ -506,6 +549,8 @@ class TranscriptStream {
   void _reset() {
     // Stopped first: clearing [unavailable] can start a read at once.
     _stop();
+    _heal?.cancel();
+    _heal = null;
     _why = null;
     _failures = 0;
     unavailable.value = false;
@@ -532,6 +577,17 @@ class TranscriptStream {
     if (_reading || _retry != null) return;
     _reading = true;
     unawaited(_read(_opener()!, _session()!, ++_run));
+  }
+
+  /// Tries the read again after it failed before its header, though it
+  /// does not run: see [_heal].
+  void _tryAgain() {
+    _heal = null;
+    final opener = _opener();
+    final session = _session();
+    if (_closed || _reading || opener == null || session == null) return;
+    _reading = true;
+    unawaited(_read(opener, session, ++_run));
   }
 
   Future<void> _read(
@@ -587,14 +643,25 @@ class TranscriptStream {
       await for (final chunk in channel.output) {
         if (!current()) return;
         for (final (:bytes, size: length) in splitter.add(chunk)) {
-          final line = bytes == null
-              ? null
-              : utf8.decode(bytes, allowMalformed: true);
           if (!header) {
-            if (line == null) continue;
-            final at = transcriptStart(line);
+            if (bytes == null) continue;
+            final at = transcriptStart(
+              utf8.decode(bytes, allowMalformed: true),
+            );
             if (at == null) continue;
             header = true;
+            if (unavailable.value) {
+              // A try after a failure: the read works again. The pane
+              // screen runs the chat now, if it shows it.
+              _why = null;
+              _failures = 0;
+              unavailable.value = false;
+              if (!current()) return;
+              if (!_running) {
+                _stop();
+                return;
+              }
+            }
             start = at.start;
             inode = at.inode;
             initial = at.size - start;
@@ -623,8 +690,18 @@ class TranscriptStream {
               break read;
             }
             // Already in the transcript.
-          } else if (line != null && (received > 0 || !dropFirst)) {
-            transcript.add(line);
+          } else if (bytes != null && (received > 0 || !dropFirst)) {
+            if (bytes.length < offIsolateLine) {
+              transcript.add(utf8.decode(bytes, allowMalformed: true));
+            } else {
+              // Awaited here, which pauses the read: no later line
+              // overtakes it.
+              final [parsed] = await _parseRunner(
+                _parseLines(session.kind, [bytes]),
+              );
+              if (!current()) return;
+              transcript.addParsed(parsed);
+            }
           }
           final lineStart = start + received;
           received += length;
@@ -669,6 +746,17 @@ class TranscriptStream {
       debugPrint('shellherd: no transcript for session $session: $why');
       _why = why.trim().split('\n').first;
       unavailable.value = true;
+      // Only a command that cannot be made for the session fails for
+      // good; anything else, a link too slow or a transcript directory
+      // not made yet, can heal.
+      if (failure is! ArgumentError) {
+        _failures++;
+        _heal?.cancel();
+        _heal = Timer(
+          retryWait(_failures, retryDelay, maxRetryDelay),
+          _tryAgain,
+        );
+      }
       return;
     }
     _failures = received > initial ? 0 : _failures + 1;

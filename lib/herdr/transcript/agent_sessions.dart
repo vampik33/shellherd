@@ -34,7 +34,10 @@ AgentSessionLookup sshAgentSessionLookup(
 /// then again every [refreshEvery] while it stays wanted: `/clear`,
 /// `/new` and `/resume` change the session in the same process, and
 /// nothing tells of that. [onChange] runs when [known] changed by a lookup. A failed lookup
-/// keeps what was known and tries again at the next refresh.
+/// keeps what was known and tries again at the next refresh. A known
+/// session goes only when two lookups in a row miss it: Claude Code
+/// rewrites its session file in place, and a read between the truncate
+/// and the write finds none.
 class AgentSessions {
   AgentSessions(
     this._lookup, {
@@ -58,6 +61,9 @@ class AgentSessions {
 
   /// Pids looked up, or being looked up, since they became wanted.
   final _asked = <int>{};
+
+  /// Pids whose known session the last lookup missed.
+  final _missed = <int>{};
   var _busy = false;
   var _closed = false;
 
@@ -70,6 +76,7 @@ class AgentSessions {
     _wanted = {...pids};
     _known.removeWhere((pid, _) => !_wanted.contains(pid));
     _asked.removeWhere((pid) => !_wanted.contains(pid));
+    _missed.removeWhere((pid) => !_wanted.contains(pid));
     if (_wanted.any((pid) => !_asked.contains(pid))) unawaited(_run());
   }
 
@@ -100,10 +107,13 @@ class AgentSessions {
         for (final pid in pids) {
           if (!_wanted.contains(pid)) continue;
           final session = found[pid];
+          if (session != null) _missed.remove(pid);
           if (_known[pid] == session) continue;
+          if (session == null && _missed.add(pid)) continue;
           changed = true;
           if (session == null) {
             _known.remove(pid);
+            _missed.remove(pid);
           } else {
             _known[pid] = session;
           }

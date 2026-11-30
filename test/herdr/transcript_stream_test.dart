@@ -14,6 +14,7 @@ import 'package:shellherd/herdr/earlier_load.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/transcript.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
+import 'package:shellherd/ssh/ssh_exec.dart';
 
 import '../support/fake_transcripts.dart';
 import '../support/poll.dart';
@@ -294,7 +295,7 @@ void main() {
   });
 
   test(
-    'a read that fails before its header falls back, until a new link',
+    'a read that fails before its header falls back; a new link clears it',
     () async {
       stream.running = true;
       await until(
@@ -307,14 +308,75 @@ void main() {
       await until(() => stream.unavailable.value, 'stream.unavailable.value');
       expect(stream.whyUnavailable, contains('cannot read'));
       expect(stream.canRead, isFalse);
-      change();
-      await Future<void>.delayed(_settle);
-      expect(transcripts.opened, hasLength(1), reason: 'no retry on the link');
       opener = FakeTranscripts().open;
       change();
       expect(stream.unavailable.value, isFalse);
     },
   );
+
+  test('a read that fails before its header is tried again ever later '
+      'while the pane shows its text, until one has its header', () async {
+    // As the pane screen does: no read runs while the read is unavailable.
+    stream.unavailable.addListener(
+      () => stream.running = !stream.unavailable.value,
+    );
+    stream.running = true;
+    Future<void> opened(int n) =>
+        until(() => transcripts.opened.length == n, '$n reads');
+    await opened(1);
+    final failed = [DateTime.now()];
+    // Before the agent's first transcript, its directory can be missing.
+    transcripts.last.fail(
+      const ExecFailed('transcript read', 66, 'no Claude Code transcripts'),
+    );
+    await until(() => stream.unavailable.value, 'stream.unavailable.value');
+    expect(stream.whyUnavailable, contains('no Claude Code transcripts'));
+    await opened(2);
+    expect(stream.unavailable.value, isTrue, reason: 'no header yet');
+    failed.add(DateTime.now());
+    transcripts.last.fail(StateError('channel refused'));
+    await opened(3);
+    expect(stream.whyUnavailable, contains('channel refused'));
+    transcripts.last.file([claudeUser('hi')]);
+    await until(() => !stream.unavailable.value, 'the read works again');
+    expect(stream.whyUnavailable, isNull);
+    await until(() => items()?.length == 1, 'items()?.length == 1');
+    expect(transcripts.opened, hasLength(3), reason: 'the same read goes on');
+    expect(transcripts.last.closed, isFalse);
+    // From each failure to the next try: retryDelay, then twice that.
+    final waits = [
+      for (var i = 0; i < 2; i++)
+        transcripts.openedAt[i + 1].difference(failed[i]).inMilliseconds,
+    ];
+    expect(waits[0], greaterThanOrEqualTo(10), reason: '$waits');
+    expect(waits[1], greaterThanOrEqualTo(20), reason: '$waits');
+  });
+
+  test('a try that has its header while the chat does not run ends, and '
+      'the next run reads', () async {
+    stream.running = true;
+    await until(() => transcripts.opened.length == 1, 'the read');
+    transcripts.last.fail(StateError('channel refused'));
+    await until(() => stream.unavailable.value, 'stream.unavailable.value');
+    stream.running = false;
+    await until(() => transcripts.opened.length == 2, 'the try');
+    transcripts.last.file([claudeUser('hi')]);
+    await until(() => !stream.unavailable.value, 'the read works again');
+    expect(transcripts.last.closed, isTrue);
+    stream.running = true;
+    await until(() => transcripts.opened.length == 3, 'the next read');
+    transcripts.last.file([claudeUser('hi')]);
+    await until(() => items()?.length == 1, 'items()?.length == 1');
+  });
+
+  test('a read whose command cannot be made for the session is not tried '
+      'again', () async {
+    transcripts.failOpen = ArgumentError.value('x', 'session');
+    stream.running = true;
+    await until(() => stream.unavailable.value, 'stream.unavailable.value');
+    await Future<void>.delayed(_settle * 3);
+    expect(transcripts.opened, isEmpty);
+  });
 
   test('a read without a header in time falls back', () async {
     stream.running = true;
@@ -379,6 +441,130 @@ void main() {
       'transcripts.opened.length == 2',
     );
     expect(transcripts.last.session, session);
+  });
+
+  group('a parse off the UI isolate', () {
+    late Completer<void> gate;
+    late int runs;
+
+    setUp(() {
+      gate = Completer();
+      runs = 0;
+      stream.dispose();
+      stream = TranscriptStream(
+        () => opener,
+        () => session,
+        changes: changes,
+        ranges: () => rangeReader,
+        openTimeout: const Duration(milliseconds: 300),
+        retryDelay: const Duration(milliseconds: 10),
+        parseRunner: (parse) async {
+          runs++;
+          await gate.future;
+          return parse();
+        },
+      );
+    });
+
+    final big = 'x' * offIsolateLine;
+
+    /// Starts a read of a file of one small line, then sends [big] and a
+    /// small line, and waits until the large one is in the runner.
+    Future<void> sendBig() async {
+      stream.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'a read');
+      transcripts.last.file([claudeUser('first')]);
+      await until(() => items()?.length == 1, 'the first line');
+      expect(runs, 0, reason: 'a small line is parsed in place');
+      transcripts.last.text('${claudeUser(big)}\n${claudeUser('second')}\n');
+      await until(() => runs == 1, 'the large line in the runner');
+    }
+
+    test('takes a large line, and no later line overtakes it', () async {
+      await sendBig();
+      transcripts.last.text('${claudeUser('third')}\n');
+      await Future<void>.delayed(_settle);
+      expect(items(), const [ChatPrompt('first')], reason: 'none overtakes it');
+      gate.complete();
+      await until(() => items()?.length == 4, 'all lines');
+      expect(items(), [
+        const ChatPrompt('first'),
+        ChatPrompt(big),
+        const ChatPrompt('second'),
+        const ChatPrompt('third'),
+      ]);
+      expect(runs, 1, reason: 'small lines are parsed in place');
+    });
+
+    test('a line parsed after a new session started is dropped', () async {
+      await sendBig();
+      session = claudeSession('s2');
+      change();
+      await until(() => transcripts.opened.length == 2, 'the next read');
+      transcripts.last.file([claudeUser('new')]);
+      await until(() => items()?.length == 1, 'the new chat');
+      gate.complete();
+      await Future<void>.delayed(_settle);
+      expect(items(), const [ChatPrompt('new')]);
+    });
+
+    test('a line parsed after dispose changes nothing', () async {
+      await sendBig();
+      stream.dispose();
+      gate.complete();
+      await Future<void>.delayed(_settle);
+      // tearDown disposes again: build a fresh stream for it.
+      stream = TranscriptStream(() => null, () => null, changes: changes);
+    });
+
+    test('takes the lines that loadEarlier reads', () async {
+      final ranges = FakeTranscriptRanges();
+      rangeReader = ranges.read;
+      final lines = [for (var i = 0; i < 3; i++) claudeUser('m$i')];
+      ranges.file = transcriptFile(lines);
+      final cut = transcriptFile(lines.take(1).toList()).length + 2;
+      stream.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'a read');
+      transcripts.last
+        ..header(ranges.file.length, start: cut)
+        ..bytes(ranges.file.sublist(cut));
+      await until(() => items() != null, 'the chat');
+      expect(runs, 0);
+      final load = stream.loadEarlier();
+      await until(() => runs == 1, 'the earlier lines in the runner');
+      expect(items(), const [ChatPrompt('m2')]);
+      gate.complete();
+      await load;
+      expect(items(), const [
+        ChatPrompt('m0'),
+        ChatPrompt('m1'),
+        ChatPrompt('m2'),
+      ]);
+    });
+
+    test(
+      'earlier lines parsed after the session changed are dropped',
+      () async {
+        final ranges = FakeTranscriptRanges();
+        rangeReader = ranges.read;
+        final lines = [for (var i = 0; i < 3; i++) claudeUser('m$i')];
+        ranges.file = transcriptFile(lines);
+        final cut = transcriptFile(lines.take(1).toList()).length + 2;
+        stream.running = true;
+        await until(() => transcripts.opened.isNotEmpty, 'a read');
+        transcripts.last
+          ..header(ranges.file.length, start: cut)
+          ..bytes(ranges.file.sublist(cut));
+        await until(() => items() != null, 'the chat');
+        final load = stream.loadEarlier();
+        await until(() => runs == 1, 'the earlier lines in the runner');
+        session = claudeSession('s2');
+        change();
+        gate.complete();
+        await load;
+        expect(items(), isNull);
+      },
+    );
   });
 
   test('a pane without a transcript reads nothing', () async {

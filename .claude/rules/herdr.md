@@ -46,7 +46,18 @@ paths:
 - The composer's slash commands come from one SSH exec
   (`slashCommandsCommand` in lib/herdr/transcript/slash_commands.dart)
   that prints the frontmatter of Claude Code's command and skill files and
-  the plugin and settings JSON; Dart decides which plugins count. Claude
+  the plugin and settings JSON; Dart decides which plugins count. A
+  plugin's components go under the `name` of its
+  `.claude-plugin/plugin.json`, else of its entry; the manifest can name
+  its commands
+  (`commands`: paths, or a map of names to a `source` file or inline
+  `content`, which replace `commands/`) and more skill folders
+  (`skills`, `.` its root, which add to `skills/`); those take a second
+  SSH exec (`claudePluginPathsCommand`), which reads each only where it
+  lies in the plugin with links resolved, as Claude Code requires (Codex
+  checks its manifest's roots by their text only, and so does the app). Not read: the components a
+  marketplace entry adds, and a plugin root that is one skill without a
+  `skills` key. Claude
   Code's own commands are a fixed list there, without the ones that open
   a picker in the terminal. For Codex, `codexSkillsCommand` prints the
   frontmatter of the `SKILL.md` files Codex lists: in CODEX_HOME's

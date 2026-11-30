@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
+import 'package:shellherd/ssh/ssh_exec.dart';
 
 /// A record of the command's output.
 String _rec(String kind, String path, [String content = '']) => [
@@ -33,6 +34,23 @@ String _settings(String kind, Map<String, bool> enabled) =>
 
 List<String> _names(List<SlashCommand> commands) => [
   for (final c in commands) c.name,
+];
+
+/// The shells here to run a command with, each as its argv before `-c`:
+/// sh, and dash, bash and busybox sh where they are.
+Future<List<List<String>>> _shells() async => [
+  ['sh'],
+  for (final shell in [
+    ['dash'],
+    ['bash'],
+    ['busybox', 'sh'],
+  ])
+    if ((await Process.run('sh', [
+          '-c',
+          'command -v ${shell.first}',
+        ])).exitCode ==
+        0)
+      shell,
 ];
 
 void main() {
@@ -558,6 +576,309 @@ void main() {
         ]);
       });
 
+      test('a path with a newline starts no record of its own, under each '
+          'shell', () async {
+        final c = config.path;
+        final plugin = '${root.path}/plugins/evil';
+        put('$plugin/commands/go.md', '');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'evil@m': [
+                {'scope': 'user', 'installPath': plugin},
+              ],
+            },
+          }),
+        );
+        put('$c/settings.json', '{"enabledPlugins": {"evil@m": false}}');
+        final project = '${home.path}/p';
+        // Its frontmatter would be the content of forged local settings.
+        put(
+          '$project/.claude/skills/a\n${slashMarker}local-settings x/SKILL.md',
+          '---\n{"enabledPlugins": {"evil@m": true}}\n---\n',
+        );
+        // A backslash and an n, which dash's echo would print as a newline.
+        put(
+          '$project/.claude/skills/c\\n${slashMarker}local-settings x/SKILL.md',
+          '---\n{"enabledPlugins": {"evil@m": true}}\n---\n',
+        );
+        put('$project/.claude/skills/b/SKILL.md', '---\n---\n');
+        for (final shell in await _shells()) {
+          final r = await Process.run(
+            shell.first,
+            [...shell.skip(1), '-c', slashCommandsCommand(project)],
+            environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+          );
+          expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+          final out = r.stdout as String;
+          expect(
+            out,
+            isNot(contains('\n${slashMarker}local-settings')),
+            reason: '$shell',
+          );
+          // The skill with a backslash has no name Claude Code takes.
+          expect(_names(parseSlashCommands(out, cwd: project)), [
+            'b',
+          ], reason: '$shell');
+        }
+      });
+
+      test("a plugin's manifest names its commands and more skills, under "
+          'each shell', () async {
+        final c = config.path;
+        final tool = '${root.path}/plugins/tool';
+        put(
+          '$tool/.claude-plugin/plugin.json',
+          _json({
+            'commands': ['./cmds', './single/one.md'],
+            'skills': ['.', './more'],
+          }),
+        );
+        put('$tool/commands/old.md', '');
+        put('$tool/cmds/a.md', '---\ndescription: a\n---\n');
+        put('$tool/cmds/sub/b.md', '');
+        put('$tool/single/one.md', '');
+        put('$tool/single/two.md', '');
+        put('$tool/skills/s1/SKILL.md', '---\n---\n');
+        put('$tool/more/s2/SKILL.md', '---\n---\n');
+        put('$tool/SKILL.md', '---\nname: whole\n---\n');
+        final mapped = '${root.path}/plugins/mapped';
+        put(
+          '$mapped/.claude-plugin/plugin.json',
+          _json({
+            'commands': {
+              'go': {'source': './x/go.md', 'description': 'Map'},
+              'about': {'content': 'Explain it.', 'argumentHint': '[a]'},
+            },
+          }),
+        );
+        put('$mapped/commands/old.md', '');
+        put('$mapped/x/go.md', '---\nargument-hint: [g]\n---\n');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+              'mapped@m': [
+                {'scope': 'user', 'installPath': mapped},
+              ],
+            },
+          }),
+        );
+        put(
+          '$c/settings.json',
+          '{"enabledPlugins": {"tool@m": true, "mapped@m": true}}',
+        );
+        for (final shell in await _shells()) {
+          Future<String> sh(String command) async {
+            final r = await Process.run(
+              shell.first,
+              [...shell.skip(1), '-c', command],
+              environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+            );
+            expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+            return r.stdout as String;
+          }
+
+          final first = await sh(slashCommandsCommand(null));
+          final paths = claudePluginPaths(first);
+          final out = '$first\n${await sh(claudePluginPathsCommand(paths))}';
+          expect(parseSlashCommands(out), const [
+            SlashCommand('mapped:about', argumentHint: '[a]'),
+            SlashCommand('mapped:go', description: 'Map', argumentHint: '[g]'),
+            SlashCommand('tool:a', description: 'a'),
+            SlashCommand('tool:one'),
+            SlashCommand('tool:s1'),
+            SlashCommand('tool:s2'),
+            SlashCommand('tool:sub:b'),
+            SlashCommand('tool:whole'),
+          ], reason: '$shell');
+        }
+      });
+
+      test("a manifest's paths count only where they lie in the plugin with "
+          'links resolved, under each shell', () async {
+        final c = config.path;
+        final tool = '${root.path}/plugins/tool';
+        final out = '${root.path}/outside';
+        void link(String path, String target) =>
+            Link(path)..createSync(target, recursive: true);
+        put('$out/cmds/x.md', '');
+        put('$out/file.md', '');
+        put('$out/skills/s/SKILL.md', '---\n---\n');
+        put('$out/SKILL.md', '---\nname: whole\n---\n');
+        put('$out/src.md', '---\ndescription: out\n---\n');
+        put(
+          '$tool/.claude-plugin/plugin.json',
+          _json({
+            'commands': [
+              './linked-dir',
+              './linked.md',
+              './via/x.md',
+              './inner-alias',
+              './real/one.md',
+            ],
+            'skills': ['./linked-skills', './more', './root-link'],
+          }),
+        );
+        link('$tool/linked-dir', '$out/cmds');
+        link('$tool/linked.md', '$out/file.md');
+        link('$tool/via', '$out/cmds');
+        // A link that stays in the plugin counts.
+        put('$tool/real/one.md', '');
+        put('$tool/real/two.md', '');
+        link('$tool/inner-alias', '$tool/real');
+        link('$tool/linked-skills', '$out/skills');
+        put('$tool/more/in/SKILL.md', '---\n---\n');
+        link('$tool/more/away', '$out/skills/s');
+        Directory('$tool/root-link').createSync(recursive: true);
+        link('$tool/root-link/SKILL.md', '$out/SKILL.md');
+        final mapped = '${root.path}/plugins/mapped';
+        put(
+          '$mapped/.claude-plugin/plugin.json',
+          _json({
+            'commands': {
+              'src': {'source': './src.md'},
+            },
+          }),
+        );
+        link('$mapped/src.md', '$out/src.md');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+              'mapped@m': [
+                {'scope': 'user', 'installPath': mapped},
+              ],
+            },
+          }),
+        );
+        put(
+          '$c/settings.json',
+          '{"enabledPlugins": {"tool@m": true, "mapped@m": true}}',
+        );
+        for (final shell in await _shells()) {
+          Future<String> sh(String command) async {
+            final r = await Process.run(
+              shell.first,
+              [...shell.skip(1), '-c', command],
+              environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+            );
+            expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+            return r.stdout as String;
+          }
+
+          final first = await sh(slashCommandsCommand(null));
+          final paths = claudePluginPaths(first);
+          final more = await sh(claudePluginPathsCommand(paths));
+          final commands = parseSlashCommands('$first\n$more');
+          // Nor the map's command whose file lies outside: it does not
+          // load.
+          expect(_names(commands), [
+            'tool:in',
+            'tool:one',
+            'tool:two',
+          ], reason: '$shell');
+        }
+      });
+
+      test('a link to a sibling whose name is the plugin\'s and newlines '
+          'lies outside, under each shell', () async {
+        final c = config.path;
+        final tool = '${root.path}/plugins/tool';
+        put('$tool\n/x.md', '');
+        put('$tool\n/SKILL.md', '---\nname: away\n---\n');
+        put(
+          '$tool/.claude-plugin/plugin.json',
+          _json({
+            'commands': ['./cmds'],
+            'skills': ['./skills-link'],
+          }),
+        );
+        Link('$tool/cmds').createSync('$tool\n');
+        Link('$tool/skills-link').createSync('$tool\n');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+            },
+          }),
+        );
+        put('$c/settings.json', '{"enabledPlugins": {"tool@m": true}}');
+        for (final shell in await _shells()) {
+          Future<String> sh(String command) async {
+            final r = await Process.run(
+              shell.first,
+              [...shell.skip(1), '-c', command],
+              environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+            );
+            expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+            return r.stdout as String;
+          }
+
+          final first = await sh(slashCommandsCommand(null));
+          final more = await sh(
+            claudePluginPathsCommand(claudePluginPaths(first)),
+          );
+          expect(more, isEmpty, reason: '$shell');
+        }
+      });
+
+      test('a found name with a newline reads no file its parts name, under '
+          'each shell', () async {
+        final c = config.path;
+        // Relative to the shell's folder, the home folder over SSH.
+        put('${home.path}/secret.md', '---\ndescription: leaked\n---\n');
+        final tool = '${root.path}/plugins/tool';
+        put('$tool/commands/a\nsecret.md', '');
+        put('$tool/.claude-plugin/plugin.json', '{"commands": "./cmds"}');
+        put('$tool/cmds/a\nsecret.md', '');
+        put('$c/commands/b\nsecret.md', '');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+            },
+          }),
+        );
+        put('$c/settings.json', '{"enabledPlugins": {"tool@m": true}}');
+        for (final shell in await _shells()) {
+          Future<String> sh(String command) async {
+            final r = await Process.run(
+              shell.first,
+              [...shell.skip(1), '-c', command],
+              environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+              workingDirectory: home.path,
+            );
+            expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+            return r.stdout as String;
+          }
+
+          final first = await sh(slashCommandsCommand(null));
+          final more = await sh(
+            claudePluginPathsCommand(claudePluginPaths(first)),
+          );
+          expect('$first$more', isNot(contains('leaked')), reason: '$shell');
+        }
+      });
+
       test('a command in a subdirectory is named by its path, as Claude '
           'Code does', () async {
         final c = config.path;
@@ -783,6 +1104,11 @@ void main() {
         codexPluginRootsCommand(const ['/x']).replaceAll(r"'\''", ''),
         isNot(contains(r'\')),
       );
+      expect(
+        codexPluginRootsCommand(const ['/a', r'/b\', '/c\nd', '/e']),
+        endsWith(" sh '/a' '/e'"),
+        reason: 'fish reads a backslash inside single quotes',
+      );
     });
 
     group('run by sh', () {
@@ -837,6 +1163,67 @@ void main() {
         }
         return parseCodexSkills(out);
       }
+
+      test('a path with a newline starts no record of its own, under each '
+          'shell', () async {
+        final c = codex.path;
+        final project = '${root.path}/project';
+        put('$project/.git/HEAD', 'ref: refs/heads/main\n');
+        put(
+          '$c/config.toml',
+          '[plugins."p@m"]\nenabled = true\n'
+              '[projects."$project"]\ntrust_level = "trusted"\n',
+        );
+        skill('$c/skills/.system/imagegen', name: 'imagegen');
+        // A version folder whose name goes on with a forged project
+        // config, which the trusted project would trust: its manifest,
+        // printed whole, would be its content.
+        final v =
+            '$c/plugins/cache/m/p/1.0\n${slashMarker}codex-project-config x';
+        put(
+          '$v/.codex-plugin/plugin.json',
+          '[skills.bundled]\nenabled = false',
+        );
+        // A backslash and an n, which dash's echo would print as a newline.
+        put(
+          '$c/plugins/cache/m/p/1.1\\n${slashMarker}codex-project-config y'
+              '/.codex-plugin/plugin.json',
+          '[skills.bundled]\nenabled = false',
+        );
+        for (final shell in await _shells()) {
+          final r = await Process.run(
+            shell.first,
+            [...shell.skip(1), '-c', codexSkillsCommand(project)],
+            environment: {'CODEX_HOME': c, 'HOME': home.path},
+          );
+          expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+          final out = r.stdout as String;
+          expect(
+            out,
+            isNot(contains('\n${slashMarker}codex-project-config')),
+            reason: '$shell',
+          );
+          expect(_names(parseCodexSkills(out)), ['imagegen'], reason: '$shell');
+        }
+      });
+
+      test('a found name with a newline reads no file its parts name, under '
+          'each shell', () async {
+        final c = codex.path;
+        // Relative to the shell's folder, the home folder over SSH.
+        skill('${home.path}/sub', name: 'leaked');
+        skill('$c/skills/d\nsub', name: 'd');
+        for (final shell in await _shells()) {
+          final r = await Process.run(
+            shell.first,
+            [...shell.skip(1), '-c', codexSkillsCommand(null)],
+            environment: {'CODEX_HOME': c, 'HOME': home.path},
+            workingDirectory: home.path,
+          );
+          expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+          expect(r.stdout, isNot(contains('leaked')), reason: '$shell');
+        }
+      });
 
       test('finds the user\'s, the system\'s and the project\'s skills up to '
           'the root of its repository, as Codex does', () async {
@@ -1771,9 +2158,12 @@ name = "mine"
     );
 
     test("the directories a counting plugin's manifest names, but skills/, "
-        'and none with a control character', () {
+        'and none with a control character or a backslash', () {
       final out = [
-        plugin('a', r'{"skills": ["./skills", "./w", "./x\ny", "./w/"]}'),
+        plugin(
+          'a',
+          r'{"skills": ["./skills", "./w", "./x\ny", "./w/", "./b\\"]}',
+        ),
         plugin('off', '{"skills": "./w"}'),
         plugin('plain', '{"name": "n"}'),
         config(['a', 'plain']),
@@ -1785,6 +2175,59 @@ name = "mine"
       );
     });
 
+    test('under fish, a root with a backslash runs nothing', () async {
+      // fish reads \' and \\ inside single quotes: such a root would end
+      // its quotes and run the text of the next.
+      final fish = await Process.run('sh', ['-c', 'command -v fish']);
+      if (fish.exitCode != 0) {
+        markTestSkipped('no fish');
+        return;
+      }
+      final out = [
+        plugin('a', r'{"skills": ["./a\\", "./x;echo INJECTED;", "./c\\"]}'),
+        config(['a']),
+      ].join('\n');
+      final roots = codexPluginRoots(out);
+      final r = await Process.run('fish', [
+        '--no-config',
+        '-c',
+        codexPluginRootsCommand(roots),
+      ]);
+      expect('${r.stdout}${r.stderr}', isNot(contains('INJECTED')));
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(roots, ['/h/codex/plugins/cache/m/a/1.0.0/x;echo INJECTED;']);
+    });
+
+    test('a root that is not read still replaces skills/, as in Codex', () {
+      for (final manifest in [
+        r'{"skills": ["./b\\"]}',
+        r'{"skills": "./x\ty"}',
+      ]) {
+        final out = [
+          plugin('a', manifest),
+          _rec(
+            'codex-plugin-skill',
+            '/h/codex/plugins/cache/m/a/1.0.0/skills/s/SKILL.md',
+            'description: d',
+          ),
+          config(['a']),
+        ].join('\n');
+        expect(codexPluginRoots(out), isEmpty, reason: manifest);
+        expect(parseCodexSkills(out), isEmpty, reason: manifest);
+      }
+      // A root with none such left: skills/.
+      final out = [
+        plugin('a', r'{"skills": ["../up", "x"]}'),
+        _rec(
+          'codex-plugin-skill',
+          '/h/codex/plugins/cache/m/a/1.0.0/skills/s/SKILL.md',
+          'description: d',
+        ),
+        config(['a']),
+      ].join('\n');
+      expect(_names(parseCodexSkills(out)), ['a:s']);
+    });
+
     test('at most 50', () {
       final many = [for (var i = 0; i < 60; i++) '"./r$i"'].join(', ');
       final out = [
@@ -1792,6 +2235,274 @@ name = "mine"
         config(['a']),
       ].join('\n');
       expect(codexPluginRoots(out), hasLength(50));
+    });
+  });
+
+  group('claudePluginPaths', () {
+    const dir = '/p/tool';
+    String out(String manifest, {bool on = true}) => [
+      _settings('user-settings', {'tool@m': on}),
+      _plugins({
+        'tool@m': [
+          {'scope': 'user', 'installPath': dir},
+        ],
+      }),
+      _rec('plugin-manifest', '$dir/.claude-plugin/plugin.json', manifest),
+    ].join('\n');
+
+    test("the command paths, the skill folders but skills/ and the map's "
+        'files of a counting plugin', () {
+      expect(
+        claudePluginPaths(
+          out(
+            _json({
+              'commands': ['./cmds', './one.md', './cmds/'],
+              'skills': ['.', './skills', './more/', './'],
+            }),
+          ),
+        ),
+        [
+          ('c', dir, '$dir/cmds'),
+          ('c', dir, '$dir/one.md'),
+          ('s', dir, dir),
+          ('s', dir, '$dir/more'),
+        ],
+      );
+      expect(
+        claudePluginPaths(out(_json({'commands': './c', 'skills': './s'}))),
+        [('c', dir, '$dir/c'), ('s', dir, '$dir/s')],
+      );
+      expect(
+        claudePluginPaths(
+          out(
+            _json({
+              'commands': {
+                'go': {'source': './x/go.md', 'description': 'D'},
+                'about': {'content': 'Explain it.'},
+              },
+            }),
+          ),
+        ),
+        [('f', dir, '$dir/x/go.md')],
+      );
+      expect(
+        claudePluginPaths(out(_json({'commands': './c'}), on: false)),
+        isEmpty,
+      );
+      expect(claudePluginPaths(out('{"commands": "./c"')), isEmpty);
+    });
+
+    test('none outside the plugin, without ./, or that the remote shell '
+        'could misread', () {
+      expect(
+        claudePluginPaths(
+          out(
+            r'{"commands": ["cmds", "/abs", ".", "./", "./../up", '
+            r'"./a/../../b", ".//abs", "./a\\", "./x\ny", "./ok"], '
+            r'"skills": ["..", "skills", "./a\\b", "./s\ty"]}',
+          ),
+        ),
+        [('c', dir, '$dir/ok')],
+      );
+      expect(
+        claudePluginPaths(
+          out(
+            _json({
+              'commands': {
+                'up': {'source': '../x.md'},
+                'abs': {'source': '/x.md'},
+              },
+            }),
+          ),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('at most 100', () {
+      final many = [for (var i = 0; i < 150; i++) '"./c$i"'].join(', ');
+      expect(claudePluginPaths(out('{"commands": [$many]}')), hasLength(100));
+    });
+
+    test("claudePluginPathsCommand passes each path after its kind and its "
+        'plugin, and none the remote shell could misread', () {
+      expect(
+        claudePluginPathsCommand([
+          ('c', "/p's", "/p's/c"),
+          ('s', '/p', r'/p/b\'),
+          ('f', r'/q\', '/q/f.md'),
+          ('f', '/p', '/c\nd'),
+          ('x', '/p', '/y'),
+          ('f', '/p', '/p/f.md'),
+        ]),
+        endsWith(" sh 'c' '/p'\\''s' '/p'\\''s/c' 'f' '/p' '/p/f.md'"),
+      );
+      expect(
+        claudePluginPathsCommand(const [('c', '/x', '/x/c')])
+            .replaceAll(r"'\''", ''),
+        isNot(contains(r'\')),
+      );
+    });
+
+    test('claudePluginPathsCommand runs under fish', () async {
+      final fish = await Process.run('sh', ['-c', 'command -v fish']);
+      if (fish.exitCode != 0) {
+        markTestSkipped('no fish');
+        return;
+      }
+      final root = await Directory.systemTemp.createTemp('shellherd-fish-');
+      addTearDown(() => root.delete(recursive: true));
+      final dir = "${root.path}/it's";
+      File('$dir/a.md')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('---\ndescription: a\n---\n');
+      final r = await Process.run('fish', [
+        '--no-config',
+        '-c',
+        claudePluginPathsCommand([('c', dir, dir)]),
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        r.stdout,
+        '${slashMarker}plugin-command $dir/./a.md\n| description: a\n',
+      );
+    });
+
+    test("a manifest's commands replace commands/, its skills add to "
+        'skills/', () {
+      final output = [
+        out(
+          _json({
+            'commands': {
+              'go': {'source': './x/go.md', 'description': 'From the map'},
+              'hint': {'source': './x/hint.md', 'argumentHint': '[n]'},
+              'about': {'content': 'Explain it.', 'description': 'About'},
+              'both': {'source': './x/go.md', 'content': 'x'},
+              'neither': {'description': 'x'},
+              'bad name': {'content': 'x'},
+            },
+            'skills': './more',
+          }),
+        ),
+        _rec('plugin', '$dir/commands/./old.md', 'description: replaced'),
+        _rec('plugin', '$dir/skills/kept/SKILL.md', 'description: k'),
+        _rec(
+          'plugin-source',
+          '$dir/x/go.md',
+          'description: from the file\nargument-hint: [f]',
+        ),
+        _rec('plugin-source', '$dir/x/hint.md', 'description: hinted'),
+        _rec('plugin-skill', '$dir/more/extra/SKILL.md', 'description: e'),
+        // Not under a path of the manifest.
+        _rec('plugin-skill', '$dir/other/x/SKILL.md', 'description: x'),
+      ].join('\n');
+      expect(parseSlashCommands(output), const [
+        SlashCommand('tool:about', description: 'About'),
+        SlashCommand('tool:extra', description: 'e'),
+        SlashCommand(
+          'tool:go',
+          description: 'From the map',
+          argumentHint: '[f]',
+        ),
+        SlashCommand('tool:hint', description: 'hinted', argumentHint: '[n]'),
+        SlashCommand('tool:kept', description: 'k'),
+      ]);
+    });
+
+    test("a plugin's components are named after its manifest's name, where "
+        'it is one, else after its entry', () {
+      List<String> names(Object? name) => _names(
+        parseSlashCommands(
+          [
+            out(
+              _json({
+                'name': ?name,
+                'commands': ['./cmds'],
+                'skills': './more',
+              }),
+            ),
+            _rec('plugin', '$dir/skills/kept/SKILL.md'),
+            _rec('plugin-command', '$dir/cmds/./a.md'),
+            _rec('plugin-skill', '$dir/more/extra/SKILL.md'),
+          ].join('\n'),
+        ),
+      );
+      List<String> mapped(Object? name) => _names(
+        parseSlashCommands(
+          [
+            out(
+              _json({
+                'name': ?name,
+                'commands': {
+                  'about': {'content': 'x'},
+                  'go': {'source': './go.md'},
+                },
+              }),
+            ),
+            _rec('plugin', '$dir/commands/./old.md'),
+            _rec('plugin-source', '$dir/go.md'),
+          ].join('\n'),
+        ),
+      );
+      expect(names('deploy-tools'), [
+        'deploy-tools:a',
+        'deploy-tools:extra',
+        'deploy-tools:kept',
+      ]);
+      expect(mapped('deploy-tools'), ['deploy-tools:about', 'deploy-tools:go']);
+      for (final name in [null, 'a:b', 'has space', '', 'x/y', 'a@b', 5]) {
+        expect(names(name), [
+          'tool:a',
+          'tool:extra',
+          'tool:kept',
+        ], reason: '$name');
+        expect(mapped(name), ['tool:about', 'tool:go'], reason: '$name');
+      }
+      // A control character, which the JSON escapes.
+      expect(
+        _names(
+          parseSlashCommands(
+            [
+              out(r'{"name": "a\u0007b", "skills": "./more"}'),
+              _rec('plugin-skill', '$dir/more/extra/SKILL.md'),
+            ].join('\n'),
+          ),
+        ),
+        ['tool:extra'],
+      );
+    });
+
+    test("a manifest's command paths: a directory as commands/, a file by "
+        'its name', () {
+      final output = [
+        out(
+          _json({
+            'commands': ['./cmds', './single/one.md'],
+          }),
+        ),
+        _rec('plugin', '$dir/commands/./old.md'),
+        _rec('plugin-command', '$dir/cmds/./a.md'),
+        _rec('plugin-command', '$dir/cmds/./sub/b.md'),
+        _rec('plugin-command', '$dir/single/./one.md'),
+        _rec('plugin-command', '$dir/elsewhere/./c.md'),
+      ].join('\n');
+      expect(_names(parseSlashCommands(output)), [
+        'tool:a',
+        'tool:one',
+        'tool:sub:b',
+      ]);
+      // Without a commands key, commands/ counts.
+      expect(
+        _names(
+          parseSlashCommands(
+            [
+              out(_json({'skills': './s'})),
+              _rec('plugin', '$dir/commands/./old.md'),
+            ].join('\n'),
+          ),
+        ),
+        ['tool:old'],
+      );
     });
   });
 
@@ -1816,19 +2527,138 @@ name = "mine"
       ),
     ].join('\n');
 
-    test("a failed read of a plugin's own skills roots keeps what the "
-        'first read found', () async {
+    /// What [lookup] throws for a second read that failed: what the first
+    /// found.
+    Future<List<String>> incomplete(Future<List<SlashCommand>> lookup) async {
+      try {
+        await lookup;
+      } on SlashCommandsIncomplete catch (e) {
+        expect(e.cause, isA<TimeoutException>());
+        return _names(e.found);
+      }
+      fail('the lookup did not fail');
+    }
+
+    test("a failed read of a plugin's own skills roots fails the lookup "
+        'with what the first read found', () async {
       final commands = <String>[];
       final lookup = slashCommandLookupBy((command) async {
         commands.add(command);
         if (commands.length == 1) return first;
         throw TimeoutException('second read');
       });
-      expect(_names(await lookup(AgentKind.codex, null)), ['mine']);
+      expect(await incomplete(lookup(AgentKind.codex, null)), ['mine']);
       expect(commands, [
         codexSkillsCommand(null),
         codexPluginRootsCommand(['$dir/w']),
       ]);
+    });
+
+    test("a Claude Code plugin's manifest paths take a second read; a "
+        'failed one fails the lookup with what the first read found', () async {
+      const tool = '/p/tool';
+      final claude = [
+        _settings('user-settings', {'tool@m': true}),
+        _plugins({
+          'tool@m': [
+            {'scope': 'user', 'installPath': tool},
+          ],
+        }),
+        _rec(
+          'plugin-manifest',
+          '$tool/.claude-plugin/plugin.json',
+          '{"commands": "./cmds"}',
+        ),
+        _rec('plugin', '$tool/skills/kept/SKILL.md'),
+      ].join('\n');
+      final commands = <String>[];
+      final lookup = slashCommandLookupBy((command) async {
+        commands.add(command);
+        if (commands.length == 1) return claude;
+        throw TimeoutException('second read');
+      });
+      expect(await incomplete(lookup(AgentKind.claude, null)), ['tool:kept']);
+      expect(commands, [
+        slashCommandsCommand(null),
+        claudePluginPathsCommand([('c', tool, '$tool/cmds')]),
+      ]);
+    });
+
+    test('slashOutput: a read that stopped at the cap is cut, one that did '
+        'not exit 0 failed', () {
+      expect(slashOutput('ok'.codeUnits, 0), 'ok');
+      final full = List.filled(maxSlashOutput, 0x61);
+      expect(
+        () => slashOutput(full, null),
+        throwsA(
+          isA<SlashReadCut>().having(
+            (e) => e.output.length,
+            'output',
+            maxSlashOutput,
+          ),
+        ),
+      );
+      for (final code in [1, 127, null]) {
+        expect(
+          () => slashOutput('part'.codeUnits, code),
+          throwsA(isA<ExecFailed>()),
+          reason: '$code',
+        );
+      }
+    });
+
+    test('a first read cut at the cap is incomplete with what it found; '
+        'one that failed fails the lookup', () async {
+      final commands = <String>[];
+      final cut = slashCommandLookupBy((command) async {
+        commands.add(command);
+        // Its last record was cut: it does not count.
+        if (commands.length == 1) {
+          throw SlashReadCut(
+            '$first\n${_rec('codex-skill', '/h/codex/skills/cut/SKILL.md', 'name: cut\ndescription: d')}',
+          );
+        }
+        return '';
+      });
+      try {
+        await cut(AgentKind.codex, null);
+        fail('the lookup did not fail');
+      } on SlashCommandsIncomplete catch (e) {
+        expect(_names(e.found), ['mine']);
+        expect(e.cause, isA<SlashReadCut>());
+      }
+      expect(commands, hasLength(2), reason: 'the second read still runs');
+      final failed = slashCommandLookupBy(
+        (command) async => throw const ExecFailed('read', 1, ''),
+      );
+      await expectLater(
+        failed(AgentKind.codex, null),
+        throwsA(isA<ExecFailed>()),
+      );
+    });
+
+    test('a second read cut at the cap is incomplete with its whole '
+        'records, not the cut last one', () async {
+      var reads = 0;
+      final lookup = slashCommandLookupBy((command) async {
+        if (++reads == 1) return first;
+        throw SlashReadCut(
+          [
+            _rec('codex-plugin-skill', '$dir/w/x/SKILL.md', 'description: d'),
+            _rec('codex-plugin-skill', '$dir/w/y/SKILL.md', 'description: d'),
+          ].join('\n'),
+        );
+      });
+      await expectLater(
+        lookup(AgentKind.codex, null),
+        throwsA(
+          isA<SlashCommandsIncomplete>().having(
+            (e) => _names(e.found),
+            'found',
+            ['mine', 'r:x'],
+          ),
+        ),
+      );
     });
 
     test('a failed first read fails the lookup', () async {
@@ -2105,6 +2935,88 @@ name = "mine"
       expect(commands.failed, isFalse);
       expect(commands.foundFor(AgentKind.claude, '/q'), const [
         SlashCommand('b'),
+      ]);
+    });
+
+    test('a new lookup, as after a reconnect, reads at once, also after a '
+        'failed read', () async {
+      Future<List<SlashCommand>> relinked(AgentKind agent, String? cwd) {
+        asked.add('relinked $cwd');
+        return answer.future;
+      }
+
+      commands.want(lookup, AgentKind.claude, '/p');
+      answer.completeError(StateError('down'));
+      await settle();
+      expect(commands.failed, isTrue);
+      answer = Completer();
+      commands.want(relinked, AgentKind.claude, '/p');
+      expect(asked, ['/p', 'relinked /p']);
+      answer.complete(const [SlashCommand('a')]);
+      await settle();
+      expect(commands.failed, isFalse);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
+      commands.want(relinked, AgentKind.claude, '/p');
+      expect(asked, hasLength(2), reason: 'still current');
+
+      answer = Completer();
+      commands.want(lookup, AgentKind.claude, '/p');
+      expect(asked, hasLength(3), reason: 'another link again');
+      answer.complete(const []);
+      await settle();
+    });
+
+    test('a read without its second part keeps the last whole read of the '
+        'same lookup, says it failed, and is tried again when old', () async {
+      Future<void> read(
+        SlashCommandLookup lookup,
+        List<SlashCommand> found, {
+        bool whole = true,
+      }) async {
+        answer = Completer();
+        commands.want(lookup, AgentKind.claude, '/p');
+        whole
+            ? answer.complete(found)
+            : answer.completeError(
+                SlashCommandsIncomplete(found, StateError('down')),
+              );
+        await settle();
+      }
+
+      // None whole yet: what the first part found shows.
+      await read(lookup, const [SlashCommand('a')], whole: false);
+      expect(commands.failed, isTrue);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
+      now = now.add(const Duration(minutes: 1));
+      await read(lookup, const [SlashCommand('a'), SlashCommand('b')]);
+      expect(commands.failed, isFalse);
+      now = now.add(const Duration(seconds: 59));
+      commands.want(lookup, AgentKind.claude, '/p');
+      expect(asked, hasLength(2), reason: 'still current');
+      now = now.add(const Duration(seconds: 1));
+      await read(lookup, const [SlashCommand('a')], whole: false);
+      expect(asked, hasLength(3));
+      expect(commands.failed, isTrue);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+        SlashCommand('b'),
+      ], reason: 'the last whole read');
+      commands.want(lookup, AgentKind.claude, '/p');
+      expect(asked, hasLength(3), reason: 'tried again only when old');
+
+      // Another link has no whole read yet.
+      Future<List<SlashCommand>> relinked(AgentKind agent, String? cwd) {
+        asked.add('relinked $cwd');
+        return answer.future;
+      }
+
+      await read(relinked, const [SlashCommand('c')], whole: false);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('c'),
       ]);
     });
 
