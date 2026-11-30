@@ -85,7 +85,9 @@ class SshShellSession implements ShellSession {
     try {
       // dartssh2 waits for a channel open with no deadline of its own.
       shell = await boundedOpen(
-        client.shell(pty: SSHPtyConfig(width: width, height: height)),
+        client.shell(
+          pty: SSHPtyConfig(width: width, height: height),
+        ),
         timeout,
         (late) => late.channel.destroy(),
       );
