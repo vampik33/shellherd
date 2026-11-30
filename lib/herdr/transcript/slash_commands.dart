@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
 import 'package:yaml/yaml.dart';
 
@@ -266,9 +267,9 @@ const _emitFile = [
 /// - `real`: after each skill, its path with links resolved.
 ///
 /// As Codex does, it looks in subdirectories too and follows links; at
-/// most 200 files per directory and 100 plugin versions. Which plugins
-/// and skills count is for [parseCodexSkills] to decide. [cwd] as for
-/// [slashCommandsCommand].
+/// most 200 files per directory and 100 versions of the plugins that
+/// `config.toml` names. Which plugins and skills count is for
+/// [parseCodexSkills] to decide. [cwd] as for [slashCommandsCommand].
 String codexSkillsCommand(String? cwd) {
   final inner = [
     'd="$codexHome"',
@@ -309,6 +310,9 @@ String codexSkillsCommand(String? cwd) {
     'n=0',
     'for v in "\$d"/plugins/cache/*/*/*; do',
     '  [ -d "\$v" ] || continue',
+    // Only a plugin that config.toml names can count.
+    '  k=\${v%/*}; pl=\${k##*/}; k=\${k%/*}; k="\$pl@\${k##*/}"',
+    '  grep -qF -- "\$k" "\$d/config.toml" 2>/dev/null || continue',
     '  n=\$((n + 1))',
     '  [ "\$n" -le 100 ] || break',
     '  echo "${slashMarker}codex-plugin \$v"',
@@ -346,7 +350,7 @@ List<SlashCommand> parseCodexSkills(String output) {
   final records = _records(output);
   final config = _CodexConfig.of(records);
   final plugins = _activePlugins(records, config.plugins);
-  final skills = <({SlashCommand command, String path, String? real})>[];
+  final first = <String, SlashCommand>{};
   for (final (i, r) in records.indexed) {
     final String? namespace;
     switch (r.kind) {
@@ -358,7 +362,7 @@ List<SlashCommand> parseCodexSkills(String output) {
         final root = plugins.keys.where((p) => r.path.startsWith('$p/'));
         if (root.isEmpty) continue;
         final plugin = plugins[root.first]!;
-        final path = _normalPath(r.path);
+        final path = p.posix.normalize(r.path);
         if (!plugin.roots.any((d) => path.startsWith('$d/'))) continue;
         namespace = plugin.namespace;
       default:
@@ -374,16 +378,12 @@ List<SlashCommand> parseCodexSkills(String output) {
     final name = namespace == null ? own : '$namespace:$own';
     if (!slashCommandName.hasMatch(name)) continue;
     final next = i + 1 < records.length ? records[i + 1] : null;
-    skills.add((
-      command: SlashCommand(name, description: description, sign: r'$'),
-      path: r.path,
-      real: next?.kind == 'real' ? next!.path : null,
-    ));
-  }
-  final first = <String, SlashCommand>{};
-  for (final s in skills) {
-    if (!config.enabled(s.command.name, s.path, s.real)) continue;
-    first.putIfAbsent(s.command.name, () => s.command);
+    final real = next?.kind == 'real' ? next!.path : null;
+    if (!config.enabled(name, r.path, real)) continue;
+    first.putIfAbsent(
+      name,
+      () => SlashCommand(name, description: description, sign: r'$'),
+    );
   }
   return first.values.toList()..sort((a, b) => a.name.compareTo(b.name));
 }
@@ -427,7 +427,7 @@ class _CodexConfig {
   /// Codex's own skills count.
   final bool bundled;
 
-  /// The `[[skills.config]]` entries in order, one per name or path.
+  /// The `[[skills.config]]` entries in order.
   final List<_SkillRule> rules;
 
   /// The plugins that are on, as `<plugin>@<marketplace>`.
@@ -436,8 +436,8 @@ class _CodexConfig {
   /// The skill [name] at [path], or [real] with links resolved, counts:
   /// the last entry of its name or path decides.
   bool enabled(String name, String path, String? real) {
-    final at = _normalPath(path);
-    final realAt = real == null ? null : _normalPath(real);
+    final at = p.posix.normalize(path);
+    final realAt = real == null ? null : p.posix.normalize(real);
     var on = true;
     for (final r in rules) {
       final hit = r.name != null
@@ -451,7 +451,7 @@ class _CodexConfig {
 
 /// `[skills]` of a config in [dir], or null where a value has the wrong
 /// type, as Codex reads it. A relative `path` is from [dir]; paths are
-/// kept by [_normalPath].
+/// kept normalized by text (Codex resolves them on disk).
 ({bool bundled, List<_SkillRule> rules})? _skillsConfig(
   Object? value,
   String dir,
@@ -491,44 +491,18 @@ class _CodexConfig {
         // Codex ignores an entry with both, with neither, or with an
         // empty name.
         if ((name == null) == (path == null)) continue;
-        final _SkillRule rule = name is String
-            ? (name: name.trim(), path: null, enabled: enabled)
-            : (
-                name: null,
-                path: _normalPath(
-                  (path as String).startsWith('/') ? path : '$dir/$path',
-                ),
-                enabled: enabled,
-              );
-        if (rule.name == '') continue;
-        rules
-          ..removeWhere((r) => r.name == rule.name && r.path == rule.path)
-          ..add(rule);
+        if (name is String) {
+          if (name.trim().isEmpty) continue;
+          rules.add((name: name.trim(), path: null, enabled: enabled));
+        } else {
+          final at = p.posix.normalize(p.posix.join(dir, path as String));
+          rules.add((name: null, path: at, enabled: enabled));
+        }
       }
     default:
       return null;
   }
   return (bundled: bundled, rules: rules);
-}
-
-/// [path] without `.` segments and repeated or trailing slashes, each
-/// `..` taking off the segment before it, never above the root. Codex
-/// compares paths after resolving them on disk; this does it by text only.
-String _normalPath(String path) {
-  final absolute = path.startsWith('/');
-  final parts = <String>[];
-  for (final part in path.split('/')) {
-    if (part.isEmpty || part == '.') continue;
-    if (part != '..') {
-      parts.add(part);
-    } else if (parts.isNotEmpty && parts.last != '..') {
-      parts.removeLast();
-    } else if (!absolute) {
-      parts.add(part);
-    }
-  }
-  final joined = parts.join('/');
-  return absolute ? '/$joined' : (joined.isEmpty ? '.' : joined);
 }
 
 /// A version directory Codex takes: only ASCII letters, digits and `.`,
@@ -578,7 +552,7 @@ Map<String, ({String namespace, List<String> roots})> _activePlugins(
   return active;
 }
 
-/// The directories, by [_normalPath], whose skills count for the plugin
+/// The directories, normalized, whose skills count for the plugin
 /// version [dir] with the manifest [json], as Codex reads its `skills`: a
 /// path or a list of paths, each `./` and more, without a `..` segment.
 /// Other entries are left out; with none left, or another type, `skills`.
@@ -597,11 +571,11 @@ List<String> _pluginSkillRoots(String dir, Object? json) {
           path.length > 2 &&
           !path.startsWith('/', 2) &&
           !path.substring(2).split('/').contains('..'))
-        _normalPath('$dir/$path'),
+        p.posix.normalize('$dir/$path'),
   ];
   return [
-    if (roots.isEmpty) _normalPath('$dir/skills') else ...roots,
-    _normalPath('$dir/.codex-plugin/migrated-command-skills'),
+    if (roots.isEmpty) p.posix.normalize('$dir/skills') else ...roots,
+    p.posix.normalize('$dir/.codex-plugin/migrated-command-skills'),
   ];
 }
 

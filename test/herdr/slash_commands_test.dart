@@ -904,6 +904,24 @@ enabled = false
           ]);
         });
 
+        test('the script skips plugins config.toml does not name, so they '
+            'take none of the 100 plugin versions it reads', () async {
+          for (var i = 0; i < 101; i++) {
+            skill('${plugin('p$i@a', '1.0.0')}/skills/s', name: 's');
+          }
+          skill('${plugin('tool@m', '1.0.0')}/skills/hello', name: 'hello');
+          config('[plugins."tool@m"]\nenabled = true\n');
+          final r = await Process.run(
+            'sh',
+            ['-c', codexSkillsCommand(null)],
+            environment: {'CODEX_HOME': codex.path, 'HOME': home.path},
+          );
+          expect(r.exitCode, 0, reason: '${r.stderr}');
+          final out = r.stdout as String;
+          expect(out, isNot(contains('/cache/a/')));
+          expect(_names(parseCodexSkills(out)), ['tool:hello']);
+        });
+
         test('[skills.bundled] turns off Codex\'s own skills; '
             '[[skills.config]] turns skills off by name or path, the later '
             'over the earlier', () async {
