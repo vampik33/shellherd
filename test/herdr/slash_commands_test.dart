@@ -1137,7 +1137,9 @@ void main() {
       answer.complete(const [SlashCommand('a')]);
       await settle();
       expect(commands.loading, isFalse);
-      expect(commands.found, const [SlashCommand('a')]);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
       expect(notified, 2);
 
       commands.want(lookup, AgentKind.claude, '/p');
@@ -1167,16 +1169,22 @@ void main() {
       commands.want(lookup, AgentKind.claude, '/p');
       await settle();
       expect(commands.failed, isTrue);
-      expect(commands.found, const [SlashCommand('a')]);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
       commands.want(lookup, AgentKind.claude, '/p');
       expect(asked.length, 2);
 
       answer = Completer();
       commands.want(lookup, AgentKind.claude, '/q');
-      expect(commands.found, isEmpty, reason: 'not the commands of /p');
+      expect(
+        commands.foundFor(AgentKind.claude, '/q'),
+        isEmpty,
+        reason: 'not the commands of /p',
+      );
       answer.completeError(StateError('down'));
       await settle();
-      expect(commands.found, isEmpty);
+      expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
       expect(commands.failed, isTrue);
 
       now = now.add(const Duration(minutes: 1));
@@ -1184,7 +1192,9 @@ void main() {
       commands.want(lookup, AgentKind.claude, '/q');
       await settle();
       expect(commands.failed, isFalse);
-      expect(commands.found, const [SlashCommand('b')]);
+      expect(commands.foundFor(AgentKind.claude, '/q'), const [
+        SlashCommand('b'),
+      ]);
     });
 
     test('another agent in the same directory reads again, and starts with '
@@ -1201,10 +1211,12 @@ void main() {
       answer = Completer();
       commands.want(byAgent, AgentKind.codex, '/p');
       expect(agents, [AgentKind.claude, AgentKind.codex]);
-      expect(commands.found, isEmpty);
+      expect(commands.foundFor(AgentKind.codex, '/p'), isEmpty);
       answer.complete(const [SlashCommand('s', sign: r'$')]);
       await settle();
-      expect(commands.found, const [SlashCommand('s', sign: r'$')]);
+      expect(commands.foundFor(AgentKind.codex, '/p'), const [
+        SlashCommand('s', sign: r'$'),
+      ]);
       commands.want(byAgent, AgentKind.codex, '/p');
       expect(agents, hasLength(2), reason: 'still current');
     });
@@ -1215,7 +1227,122 @@ void main() {
       other.dispose();
       answer.complete(const [SlashCommand('a')]);
       await settle();
-      expect(other.found, isEmpty);
+      expect(other.foundFor(AgentKind.claude, '/p'), isEmpty);
+    });
+
+    group('asked for another agent or directory during a read', () {
+      late List<(AgentKind, String?)> asks;
+      late List<Completer<List<SlashCommand>>> answers;
+
+      Future<List<SlashCommand>> queued(AgentKind agent, String? cwd) {
+        asks.add((agent, cwd));
+        answers.add(Completer());
+        return answers.last.future;
+      }
+
+      setUp(() {
+        asks = [];
+        answers = [];
+      });
+
+      test('shows none of what is read, and reads it after', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        now = now.add(const Duration(minutes: 1));
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.codex, '/p');
+        expect(asks, hasLength(2), reason: 'one read at a time');
+        expect(commands.foundFor(AgentKind.codex, '/p'), isEmpty);
+        expect(commands.loading, isTrue);
+
+        answers[1].complete(const [SlashCommand('b')]);
+        await settle();
+        expect(
+          commands.foundFor(AgentKind.codex, '/p'),
+          isEmpty,
+          reason: "Claude Code's",
+        );
+        expect(commands.foundFor(AgentKind.claude, '/p'), const [
+          SlashCommand('b'),
+        ]);
+        expect(asks, [
+          (AgentKind.claude, '/p'),
+          (AgentKind.claude, '/p'),
+          (AgentKind.codex, '/p'),
+        ]);
+        expect(commands.loading, isTrue);
+
+        answers[2].complete(const [SlashCommand('s', sign: r'$')]);
+        await settle();
+        expect(commands.loading, isFalse);
+        expect(commands.foundFor(AgentKind.codex, '/p'), const [
+          SlashCommand('s', sign: r'$'),
+        ]);
+      });
+
+      test('the read that ends is not shown for the one asked for', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.claude, '/q');
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+        expect(asks.last, (AgentKind.claude, '/q'));
+        answers[1].complete(const []);
+        await settle();
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+      });
+
+      test('only the last asked for is read after, and none when it is the '
+          'one being read', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.claude, '/q');
+        commands.want(queued, AgentKind.claude, '/r');
+        answers[0].complete(const []);
+        await settle();
+        expect(asks, [(AgentKind.claude, '/p'), (AgentKind.claude, '/r')]);
+
+        answers[1].complete(const []);
+        await settle();
+        commands.want(queued, AgentKind.claude, '/q');
+        commands.want(queued, AgentKind.claude, '/r');
+        commands.want(queued, AgentKind.claude, '/q');
+        answers[2].complete(const []);
+        await settle();
+        expect(asks, hasLength(3));
+        expect(commands.loading, isFalse);
+      });
+
+      test('a failed read of another leaves it with none found', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        now = now.add(const Duration(minutes: 1));
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.claude, '/q');
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+        answers[1].completeError(StateError('down'));
+        await settle();
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+        expect(commands.foundFor(AgentKind.claude, '/p'), const [
+          SlashCommand('a'),
+        ]);
+        expect(asks.last, (AgentKind.claude, '/q'));
+        answers[2].completeError(StateError('down'));
+        await settle();
+        expect(commands.failed, isTrue);
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+      });
+
+      test('none is read after dispose', () async {
+        final other = SlashCommands();
+        other.want(queued, AgentKind.claude, '/p');
+        other.want(queued, AgentKind.claude, '/q');
+        other.dispose();
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        expect(asks, hasLength(1));
+      });
     });
   });
 }

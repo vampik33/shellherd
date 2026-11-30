@@ -737,9 +737,9 @@ List<SlashCommand> slashMatches(
 
 /// The commands that a lookup found, for one screen. Reads again when the
 /// menu wants them for another agent or directory, or after [maxAge]; one
-/// read at a time. A read for another agent or directory starts with none
-/// found. A failed read keeps what was found for the same directory, and is
-/// tried again after [maxAge].
+/// read at a time. One wanted for another agent or directory while a read
+/// runs is read after it. A failed read keeps what was found before for the
+/// same agent and directory, and is tried again after [maxAge].
 class SlashCommands extends ChangeNotifier {
   SlashCommands({
     this.maxAge = const Duration(minutes: 1),
@@ -750,14 +750,19 @@ class SlashCommands extends ChangeNotifier {
   final DateTime Function() _now;
 
   var _found = const <SlashCommand>[];
+  (AgentKind, String?)? _foundKey;
   var _loading = false;
   var _failed = false;
   var _disposed = false;
   DateTime? _at;
   (AgentKind, String?)? _key;
+  (SlashCommandLookup, (AgentKind, String?))? _next;
 
-  /// What the last read found; empty before it.
-  List<SlashCommand> get found => _found;
+  /// What the last read that did not fail found, when it was for [agent]
+  /// in [cwd]; empty otherwise. Another agent's commands, or another
+  /// directory's project ones, are not these.
+  List<SlashCommand> foundFor(AgentKind agent, String? cwd) =>
+      _foundKey == (agent, cwd) ? _found : const [];
 
   /// A read runs.
   bool get loading => _loading;
@@ -765,18 +770,20 @@ class SlashCommands extends ChangeNotifier {
   /// The last read failed.
   bool get failed => _failed;
 
-  /// Starts a read with [lookup] of [agent]'s commands unless one runs, or
-  /// the last one for [agent] and [cwd] is younger than [maxAge]. Without
+  /// Starts a read with [lookup] of [agent]'s commands unless the last one
+  /// for [agent] and [cwd] is younger than [maxAge]. While a read runs, it
+  /// keeps only the last [agent] and [cwd] wanted, to read after. Without
   /// [lookup], as with no link, it does nothing.
   void want(SlashCommandLookup? lookup, AgentKind agent, String? cwd) {
-    if (lookup == null || _loading || _disposed) return;
+    if (lookup == null || _disposed) return;
     final key = (agent, cwd);
+    if (_loading) {
+      _next = (lookup, key);
+      return;
+    }
     final at = _at;
     if (at != null && _key == key && _now().difference(at) < maxAge) return;
     _loading = true;
-    // Another agent's commands, or another directory's project ones, are
-    // not these.
-    if (_key != key) _found = const [];
     notifyListeners();
     unawaited(_load(lookup, key));
   }
@@ -789,6 +796,7 @@ class SlashCommands extends ChangeNotifier {
       final found = await lookup(key.$1, key.$2);
       if (_disposed) return;
       _found = List.unmodifiable(found);
+      _foundKey = key;
       _failed = false;
     } catch (e) {
       if (_disposed) return;
@@ -798,6 +806,9 @@ class SlashCommands extends ChangeNotifier {
     _at = _now();
     _key = key;
     _loading = false;
+    final next = _next;
+    _next = null;
+    if (next != null) want(next.$1, next.$2.$1, next.$2.$2);
     notifyListeners();
   }
 

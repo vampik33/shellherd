@@ -645,7 +645,7 @@ class _PaneScreenState extends State<PaneScreen> {
       if (query == null) return const SizedBox.shrink();
       final commands = slashMatches(
         query.query,
-        _slash.found,
+        _slash.foundFor(agent, _pane?.cwd),
         agent: agent,
         sign: query.sign,
         recent: recentSlashCommands(_transcript.view.value.items ?? const []),

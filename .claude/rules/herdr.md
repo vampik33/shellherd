@@ -52,7 +52,10 @@ paths:
   frontmatter of the `SKILL.md` files Codex lists: in CODEX_HOME's
   `skills` (its own in `.system`), `~/.agents/skills`, and the
   project's `.agents/skills` and `.codex/skills` from the pane's folder
-  up to the git root; a skill goes in as `$name`. Codex 0.171 has no
+  up to the git root; a skill goes in as `$name`. The scan does not know
+  which skills Codex has turned off (`[skills.bundled] enabled = false`,
+  `[[skills.config]] enabled = false`): they still show, and a picked one
+  goes in as plain text. Codex 0.171 has no
   custom prompts (`/prompts:` is gone); `/new` in a git repository and
   a bare `/review` open a picker, and a command Codex does not know stays
   in its composer, in front of the next message.
