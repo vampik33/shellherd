@@ -575,9 +575,18 @@ class _ImportKeyDialogState extends State<_ImportKeyDialog> {
         passphrase: passphrase.isEmpty ? null : passphrase,
       );
       if (mounted) Navigator.pop(context, id);
-    } on KeyImportException {
+    } on KeyImportException catch (e) {
       // Not the parser's message: it can quote the pasted key.
-      _fail('This is not a private key, or the passphrase is wrong.');
+      _fail(switch (e.problem) {
+        KeyImportProblem.notAKey => 'This is not a private key.',
+        KeyImportProblem.passphrase when passphrase.isEmpty =>
+          'This key has a passphrase. Type it.',
+        KeyImportProblem.passphrase => 'The passphrase is wrong.',
+        KeyImportProblem.unsupported =>
+          'shellherd cannot read this kind of key. On the PC, '
+              'ssh-keygen -p -f <key file> saves it in the OpenSSH format, '
+              'which it reads.',
+      });
     } catch (e) {
       _fail('Cannot store the key: $e');
     }

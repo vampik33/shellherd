@@ -500,9 +500,178 @@ void main() {
       final keys = KeyStore(MemorySecretStore());
       await expectLater(
         keys.importPem('not a key'),
-        throwsA(isA<KeyImportException>()),
+        throwsA(
+          isA<KeyImportException>().having(
+            (e) => e.problem,
+            'problem',
+            KeyImportProblem.notAKey,
+          ),
+        ),
       );
       expect(await keys.ids(), isEmpty);
     });
+  });
+
+  group('KeyStore import of ssh-keygen keys', () {
+    /// Makes a key with ssh-keygen in [format] (null: OpenSSH) and returns
+    /// its private PEM text and the type and base64 of its public line.
+    Future<(String, String)> keygen(
+      String type, {
+      String? format,
+      String passphrase = '',
+    }) async {
+      final path = '${dir.path}/$type-${format ?? 'openssh'}';
+      final r = await Process.run('ssh-keygen', [
+        '-q',
+        '-t',
+        type,
+        if (type == 'rsa') ...['-b', '2048'],
+        if (format != null) ...['-m', format],
+        '-N',
+        passphrase,
+        '-C',
+        'imported',
+        '-f',
+        path,
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final public = await File('$path.pub').readAsString();
+      return (
+        await File(path).readAsString(),
+        public.split(' ').take(2).join(' '),
+      );
+    }
+
+    Future<String> publicOf(KeyStore keys, String id) async =>
+        (await keys.publicLine(id)).split(' ').take(2).join(' ');
+
+    String kindOf(String type, String? format) =>
+        '$type ${format ?? 'OpenSSH'}';
+
+    for (final (type, format) in [
+      ('ed25519', null),
+      ('rsa', null),
+      ('ecdsa', null),
+      ('rsa', 'PEM'),
+      ('ecdsa', 'PEM'),
+    ]) {
+      test('imports a ${kindOf(type, format)} key, also with a passphrase '
+          'typed for none', () async {
+        final (pem, public) = await keygen(type, format: format);
+        final keys = KeyStore(MemorySecretStore());
+        expect(await publicOf(keys, await keys.importPem(pem)), public);
+        final typed = await keys.importPem(pem, passphrase: 'typed anyway');
+        expect(await publicOf(keys, typed), public);
+      });
+    }
+
+    for (final (type, format) in [
+      ('ed25519', null),
+      ('rsa', null),
+      ('ecdsa', null),
+      ('rsa', 'PEM'),
+    ]) {
+      test('imports a ${kindOf(type, format)} key with its passphrase, and '
+          'blames a missing or wrong one', () async {
+        final (pem, public) = await keygen(
+          type,
+          format: format,
+          passphrase: 'pass phrase',
+        );
+        final keys = KeyStore(MemorySecretStore());
+        for (final wrong in [null, 'wrong']) {
+          await expectLater(
+            keys.importPem(pem, passphrase: wrong),
+            throwsA(
+              isA<KeyImportException>().having(
+                (e) => e.problem,
+                'problem',
+                KeyImportProblem.passphrase,
+              ),
+            ),
+          );
+        }
+        final id = await keys.importPem(pem, passphrase: 'pass phrase');
+        expect(await publicOf(keys, id), public);
+      });
+    }
+
+    Matcher unsupported() => throwsA(
+      isA<KeyImportException>().having(
+        (e) => e.problem,
+        'problem',
+        KeyImportProblem.unsupported,
+      ),
+    );
+
+    test(
+      'an EC key in PEM with a passphrase is a kind it cannot read',
+      () async {
+        final (pem, _) = await keygen(
+          'ecdsa',
+          format: 'PEM',
+          passphrase: 'pass phrase',
+        );
+        final keys = KeyStore(MemorySecretStore());
+        await expectLater(
+          keys.importPem(pem, passphrase: 'pass phrase'),
+          unsupported(),
+        );
+        await expectLater(keys.importPem(pem), unsupported());
+        expect(await keys.ids(), isEmpty);
+      },
+    );
+
+    test('a PKCS#8 key is a kind it cannot read, with or without a '
+        'passphrase', () async {
+      final (plain, _) = await keygen('ecdsa', format: 'PKCS8');
+      expect(plain, contains('BEGIN PRIVATE KEY'));
+      final keys = KeyStore(MemorySecretStore());
+      await expectLater(keys.importPem(plain), unsupported());
+      await File('${dir.path}/ecdsa-PKCS8').delete();
+      final (encrypted, _) = await keygen(
+        'ecdsa',
+        format: 'PKCS8',
+        passphrase: 'pass phrase',
+      );
+      expect(encrypted, contains('BEGIN ENCRYPTED PRIVATE KEY'));
+      await expectLater(
+        keys.importPem(encrypted, passphrase: 'pass phrase'),
+        unsupported(),
+      );
+      expect(await keys.ids(), isEmpty);
+    });
+
+    test(
+      'ssh-keygen -p makes such a key one it reads, as the dialog says',
+      () async {
+        final (pem, public) = await keygen(
+          'ecdsa',
+          format: 'PEM',
+          passphrase: 'pass phrase',
+        );
+        final keys = KeyStore(MemorySecretStore());
+        await expectLater(
+          keys.importPem(pem, passphrase: 'pass phrase'),
+          unsupported(),
+        );
+        final path = '${dir.path}/ecdsa-PEM';
+        final r = await Process.run('ssh-keygen', [
+          '-q',
+          '-p',
+          '-P',
+          'pass phrase',
+          '-N',
+          'pass phrase',
+          '-f',
+          path,
+        ]);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        final converted = await File(path).readAsString();
+        expect(converted, contains('BEGIN OPENSSH PRIVATE KEY'));
+        final id = await keys.importPem(converted, passphrase: 'pass phrase');
+        expect(await publicOf(keys, id), public);
+      },
+    );
   });
 }

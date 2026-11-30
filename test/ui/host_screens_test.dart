@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart' show OpenSSHKeyPair, SSHKeyPair;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -544,10 +545,7 @@ void main() {
       await openImport(tester);
       await tester.enterText(pemField(), 'not-a-key-SENSITIVE');
       await tapText(tester, 'Import');
-      await untilFound(
-        tester,
-        find.text('This is not a private key, or the passphrase is wrong.'),
-      );
+      await untilFound(tester, find.text('This is not a private key.'));
       expect(await services.keys.ids(), isEmpty);
     });
 
@@ -566,6 +564,70 @@ void main() {
       await tapText(tester, 'Import');
       await untilFound(tester, find.text(line));
       expect(await services.keys.ids(), hasLength(1));
+    });
+
+    Finder passphraseField() =>
+        find.widgetWithText(TextField, 'Passphrase, if it has one');
+
+    testWidgets('a kind of key it cannot read says so', (tester) async {
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await openImport(tester);
+      await tester.enterText(
+        pemField(),
+        '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----',
+      );
+      await tapText(tester, 'Import');
+      await untilFound(
+        tester,
+        find.textContaining('cannot read this kind of key'),
+      );
+      expect(await services.keys.ids(), isEmpty);
+    });
+
+    testWidgets('a key with a passphrase asks for it, and says when it is '
+        'wrong', (tester) async {
+      final id = await services.keys.generate();
+      final pair = SSHKeyPair.fromPem(pemOf(id)).single as OpenSSHKeyPair;
+      final line = await services.keys.publicLine(id);
+      await services.keys.delete(id);
+
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await openImport(tester);
+      await tester.enterText(
+        pemField(),
+        pair.toPem(passphrase: 'pass phrase', rounds: 2),
+      );
+      await tapText(tester, 'Import');
+      await untilFound(
+        tester,
+        find.text('This key has a passphrase. Type it.'),
+      );
+      await tester.enterText(passphraseField(), 'wrong');
+      await tapText(tester, 'Import');
+      await untilFound(tester, find.text('The passphrase is wrong.'));
+      expect(await services.keys.ids(), isEmpty);
+      await tester.enterText(passphraseField(), 'pass phrase');
+      await tapText(tester, 'Import');
+      await untilFound(tester, find.text(line));
+    });
+
+    testWidgets('a passphrase typed for a key that has none is ignored', (
+      tester,
+    ) async {
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      final line = await services.keys.publicLine(id);
+      await services.keys.delete(id);
+
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await openImport(tester);
+      await tester.enterText(pemField(), pem);
+      await tester.enterText(passphraseField(), 'typed anyway');
+      await tapText(tester, 'Import');
+      await untilFound(tester, find.text(line));
     });
   });
 

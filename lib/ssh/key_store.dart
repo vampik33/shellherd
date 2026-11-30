@@ -31,16 +31,32 @@ class KeyStore {
   }
 
   /// Imports a private key in PEM text (OpenSSH, PKCS#1 RSA or SEC1 EC) and
-  /// returns its id. Throws [KeyImportException] when the text is not a key
-  /// or [passphrase] is missing or wrong.
+  /// returns its id. A [passphrase] for a key that has none is ignored.
+  /// Throws [KeyImportException] when the text is not a key, [passphrase]
+  /// is missing or wrong, or dartssh2 cannot read this kind of key.
   Future<String> importPem(String pem, {String? passphrase}) async {
     final List<SSHKeyPair> pairs;
+    var encrypted = false;
     try {
-      pairs = SSHKeyPair.fromPem(pem, passphrase);
+      encrypted = SSHKeyPair.isEncryptedPem(pem);
+      // dartssh2 rejects a passphrase for a key that has none.
+      pairs = SSHKeyPair.fromPem(pem, encrypted ? passphrase : null);
+    } on UnsupportedError catch (e) {
+      // PKCS#8, an SEC1 EC key with a passphrase, or another cipher or key
+      // type.
+      throw KeyImportException(KeyImportProblem.unsupported, '$e');
     } catch (e) {
-      throw KeyImportException('$e');
+      throw KeyImportException(
+        encrypted ? KeyImportProblem.passphrase : KeyImportProblem.notAKey,
+        '$e',
+      );
     }
-    if (pairs.isEmpty) throw const KeyImportException('no key in the text');
+    if (pairs.isEmpty) {
+      throw const KeyImportException(
+        KeyImportProblem.notAKey,
+        'no key in the text',
+      );
+    }
     return _store(pairs.first);
   }
 
@@ -85,8 +101,23 @@ class KeyStore {
       (throw StateError('no SSH key with id $id'));
 }
 
+/// Why [KeyStore.importPem] did not import a key.
+enum KeyImportProblem {
+  /// The text is not a private key, or the key is damaged.
+  notAKey,
+
+  /// The key has a passphrase, and none or another one was given.
+  passphrase,
+
+  /// A kind of key that dartssh2 cannot read.
+  unsupported,
+}
+
 class KeyImportException implements Exception {
-  const KeyImportException(this.message);
+  const KeyImportException(this.problem, this.message);
+  final KeyImportProblem problem;
+
+  /// The parser's message. It can quote the key: never show it.
   final String message;
 
   @override
