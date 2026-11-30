@@ -33,6 +33,7 @@ live_tags='herdr|hc|sshd|docker'
 # The user's own herdr and herdr-core sessions, keyring and app data: hidden in the sandbox.
 masks=()
 for d in "$HOME/.config/herdr" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr" \
+  "$HOME/.config/herdr-core" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core" \
   "$HOME/.local/state/herdr" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr" \
   "$HOME/.local/state/herdr-core" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core" \
   "$HOME/.local/share/keyrings" "${XDG_DATA_HOME:-$HOME/.local/share}/keyrings" \
@@ -43,16 +44,29 @@ done
 # ---------------------------------------------------------------- helpers
 
 child=""
+docker_run="" # the label value of this run's Docker containers, while they may exist
 cleanup() {
-  local i
-  [ -n "$child" ] || return 0
-  kill -TERM -- "-$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null
-  for ((i = 0; i < 50; i++)); do
-    kill -0 "$child" 2>/dev/null || break
-    sleep 0.1
-  done
-  kill -KILL -- "-$child" 2>/dev/null
-  child=""
+  local i ids
+  if [ -n "$child" ]; then
+    kill -TERM -- "-$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null
+    for ((i = 0; i < 50; i++)); do
+      kill -0 "$child" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL -- "-$child" 2>/dev/null
+    child=""
+  fi
+  if [ -n "$docker_run" ]; then
+    if ! ids=$(docker ps -aq --filter "label=shellherd-test-run=$docker_run" 2>/dev/null); then
+      echo "NOTE docker ps failed: remove this run's containers by hand (label shellherd-test-run=$docker_run)"
+    elif [ -n "$ids" ]; then
+      # shellcheck disable=SC2086 # one container id per word
+      docker rm -f $ids >/dev/null 2>&1 &&
+        echo "NOTE removed Docker containers of this run: $(tr '\n' ' ' <<<"$ids")" ||
+        echo "NOTE docker rm failed: remove this run's containers by hand (label shellherd-test-run=$docker_run)"
+    fi
+    docker_run=""
+  fi
   return 0
 }
 trap cleanup EXIT
@@ -458,11 +472,15 @@ if want full; then
   done < <(tests_in "$out/test-all.json" skipped)
   # DockerSshd labels its containers with this run's id, so another session's Docker tests
   # running at the same time never count here.
+  # A failed or interrupted run removes them on exit (cleanup).
   run_id="verify-$$-$(date +%s%N)"
+  docker_run="$run_id"
   flutter_step test-docker env SHELLHERD_TEST_RUN="$run_id" flutter test --no-pub -t docker --file-reporter "json:$out/test-docker.json"
   t0=$SECONDS
-  new=$(docker ps -aq --filter "label=shellherd-test-run=$run_id")
+  new=$(docker ps -aq --filter "label=shellherd-test-run=$run_id" 2>&1) ||
+    fail leftovers /dev/null "docker ps failed, so leftovers are unknown: $new"
   [ -z "$new" ] || fail leftovers /dev/null "Docker containers of this run (label shellherd-test-run=$run_id) left behind: $(tr '\n' ' ' <<<"$new")"
+  docker_run=""
   passed leftovers "$t0"
   isolation_step
 fi
@@ -542,7 +560,7 @@ if want release; then
   [ -n "$cert" ] && [ "$cert" = "$want_cert" ] ||
     fail release /dev/null "the signing certificate SHA-256 is '${cert:-unreadable}', README Install says '$want_cert'"
   slug=$(git remote get-url origin | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')
-  if gh release view "v$name" --repo "$slug" --json name,assets,body >"$out/release.json" 2>/dev/null; then
+  if gh release view "v$name" --repo "$slug" --json name,assets,body >"$out/release.json" 2>"$out/release.err"; then
     git ls-remote --exit-code --tags origin "refs/tags/v$name" >/dev/null ||
       fail release /dev/null "release v$name exists, but origin has no tag v$name"
     jq -e --arg t "shellherd $name" '.name == $t' "$out/release.json" >/dev/null ||
@@ -552,16 +570,26 @@ if want release; then
     digest="sha256:$(sha256sum "$apk_file" | cut -d' ' -f1)"
     remote=$(jq -r '.assets[0].digest // empty' "$out/release.json")
     if [ -z "$remote" ]; then # older gh has no digest: hash the asset itself
-      remote="sha256:$(gh release download "v$name" --repo "$slug" -p shellherd.apk -O - | sha256sum | cut -d' ' -f1)"
+      remote=$(gh release download "v$name" --repo "$slug" -p shellherd.apk -O - 2>"$out/release.err" | sha256sum | cut -d' ' -f1) ||
+        fail release "$out/release.err" "could not download shellherd.apk of release v$name"
+      remote="sha256:$remote"
     fi
     [ "$remote" = "$digest" ] || fail release /dev/null "shellherd.apk on the release ($remote) is not the local APK ($digest)"
     jq -e --arg c "Covers $name" '(.body | startswith($c)) and (.body | test("(?m)^#+ *Install"))' "$out/release.json" >/dev/null ||
       fail release "$out/release.json" "the notes do not start with 'Covers $name' or have no Install section"
     echo "NOTE release v$name exists: checked against it"
-  else
-    if git ls-remote --tags origin "refs/tags/v$name" | grep -q .; then fail release /dev/null "tag v$name is already on origin"; fi
+  elif grep -qx 'release not found' "$out/release.err"; then
+    # --exit-code: 2 when origin has no such tag; any other failure leaves it unknown.
+    git ls-remote --exit-code --tags origin "refs/tags/v$name" >/dev/null 2>"$out/release.err"
+    case $? in
+      0) fail release /dev/null "tag v$name is already on origin" ;;
+      2) ;;
+      *) fail release "$out/release.err" "git ls-remote origin failed, so whether tag v$name is there is unknown" ;;
+    esac
     if git rev-parse -q --verify "refs/tags/v$name" >/dev/null; then fail release /dev/null "tag v$name already exists here"; fi
     echo "NOTE no release v$name yet: ready to tag and publish (README, Release, steps 4-5)"
+  else
+    fail release "$out/release.err" "gh release view v$name failed, so whether the release exists is unknown"
   fi
   passed release "$t0"
 fi

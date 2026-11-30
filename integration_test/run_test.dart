@@ -101,11 +101,13 @@ void main() {
     if (r.exitCode != 0) fail('import $file failed: ${r.stderr}');
   }
 
-  Future<void> notified(String line, String what) async {
+  /// The first line of notify.log that [match]es.
+  Future<String> notified(bool Function(String) match, String what) async {
     for (var i = 0; i < 300; i++) {
-      if (notifyLog.existsSync() &&
-          notifyLog.readAsLinesSync().any((l) => l.startsWith(line))) {
-        return;
+      if (notifyLog.existsSync()) {
+        for (final l in notifyLog.readAsLinesSync()) {
+          if (match(l)) return l;
+        }
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
@@ -246,7 +248,11 @@ void main() {
         within: const Duration(seconds: 30),
       );
       report('blocked');
-      await notified('Notify ', 'Notify for the blocked agent');
+      final shown = await notified(
+        (l) => l.startsWith('Notify '),
+        'Notify for the blocked agent',
+      );
+      final desktopId = shown.split(' ')[1];
       await tester.tap(find.text('hcbox'));
       await untilFound(tester, find.widgetWithText(Chip, 'live'));
       await untilFound(tester, find.text('needs you'));
@@ -261,7 +267,11 @@ void main() {
       // Back at work: the notification goes. (The app sends no text to a
       // blocked agent.)
       report('working');
-      await notified('Close ', 'Close after the agent went back to work');
+      // The close of that notification, not of another id.
+      await notified(
+        (l) => l == 'Close $desktopId',
+        'Close of notification $desktopId after the agent went back to work',
+      );
       await untilFound(tester, find.text('working'));
 
       await tester.tap(find.text('work › 1').first);

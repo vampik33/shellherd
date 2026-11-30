@@ -3,7 +3,8 @@
 It owns org.freedesktop.Notifications on the session bus it is started on
 (the private one of dbus-run-session) and appends one line per call to the
 log named by its first argument: "Notify <id> <summary> | <body>" and
-"Close <id>". It shows nothing.
+"Close <id>", or "Close <id> unknown" for an id it has not given out or has
+closed. It shows nothing.
 """
 
 import sys
@@ -22,6 +23,7 @@ class Server(dbus.service.Object):
         super().__init__(bus, PATH)
         self.log = log
         self.last = 0
+        self.live = set()
 
     def write(self, line):
         with open(self.log, "a", encoding="utf-8") as f:
@@ -39,11 +41,16 @@ class Server(dbus.service.Object):
     def Notify(self, app, replaces, icon, summary, body, actions, hints, timeout):
         nid = int(replaces) or self.last + 1
         self.last = max(self.last, nid)
+        self.live.add(nid)
         self.write(f"Notify {nid} {summary} | {body}")
         return dbus.UInt32(nid)
 
     @dbus.service.method(NAME, in_signature="u", out_signature="")
     def CloseNotification(self, nid):
+        if int(nid) not in self.live:
+            self.write(f"Close {int(nid)} unknown")
+            return
+        self.live.discard(int(nid))
         self.write(f"Close {int(nid)}")
         self.NotificationClosed(nid, dbus.UInt32(3))
 

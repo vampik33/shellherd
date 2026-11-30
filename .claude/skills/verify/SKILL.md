@@ -31,7 +31,7 @@ Every run starts with `setup` (lock, base), `deps` (per tier), `hygiene` (repo-l
 | Tier | Steps |
 | --- | --- |
 | quick | `analyze`, `test` (`-x herdr,hc,sshd,docker`) |
-| full | `analyze`, `sandbox`, `test-all` (boxed, `-x docker`), `test-docker` (unboxed; Docker must answer), `leftovers` (no new container labelled `shellherd-test=1`), `isolation` |
+| full | `analyze`, `sandbox`, `test-all` (boxed, `-x docker`), `test-docker` (unboxed; Docker must answer), `leftovers` (no container labelled with this run's id; a failed or interrupted run removes them on exit), `isolation` |
 | run | `sandbox`, `run` (`integration_test/run_test.dart` via `flutter test -d linux`, which also builds the app), `run-inspect`, `isolation` |
 | apk | `flutter build apk --debug` with the Gradle and Kotlin daemons off; none may stay behind |
 | release | clean tree at `origin/main`; `app-release.apk` version equals `pubspec.yaml`; signing certificate equals README Install; then either no tag yet, or the GitHub release's title, single `shellherd.apk` (same digest) and notes shape |
@@ -40,7 +40,7 @@ Every run starts with `setup` (lock, base), `deps` (per tier), `hygiene` (repo-l
 
 ## The sandbox
 
-`bwrap --unshare-user --gid <tty> --unshare-net --unshare-pid --die-with-parent --dev-bind / / --dev /dev --tmpfs /tmp --tmpfs /run`, an empty private `/run/user/<uid>`, and tmpfs over `~/.config/herdr`, `~/.local/state/herdr`, `~/.local/state/herdr-core`, `~/.local/share/keyrings` and the app's data dir. No network; `--tmpfs /run` also hides the Unix sockets that cross a network namespace (your herdr-core, session bus, `/run/docker.sock`). The gid inside is the tty group's, because sshd's pty `chown` fails in a user namespace otherwise. `isolation` checks that the process listening on your herdr-core `default.sock`, that socket and the real app data dir are unchanged; restarting the Herdr app, or another session starting the app by hand, during a run trips it too.
+`bwrap --unshare-user --gid <tty> --unshare-net --unshare-pid --die-with-parent --dev-bind / / --dev /dev --tmpfs /tmp --tmpfs /run`, an empty private `/run/user/<uid>`, and tmpfs over `~/.config/herdr`, `~/.config/herdr-core` (its config can name another core's socket), `~/.local/state/herdr`, `~/.local/state/herdr-core`, `~/.local/share/keyrings` and the app's data dir. No network; `--tmpfs /run` also hides the Unix sockets that cross a network namespace (your herdr-core, session bus, `/run/docker.sock`). The gid inside is the tty group's, because sshd's pty `chown` fails in a user namespace otherwise. `isolation` checks that the process listening on your herdr-core `default.sock`, that socket and the real app data dir are unchanged; restarting the Herdr app, or another session starting the app by hand, during a run trips it too.
 
 **Dependency:** bubblewrap, and on Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) an AppArmor profile that lets `/usr/bin/bwrap` use user namespaces; on this machine `/etc/apparmor.d/codex-bwrap` (no package owns it). `deps` probes a real `bwrap --unshare-net` and names it when that fails.
 
