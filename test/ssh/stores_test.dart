@@ -328,6 +328,7 @@ void main() {
           user: pick(['dev', 'root', 'a b']),
           auth: auth,
           keyId: auth == SshAuth.key ? randomId() : null,
+          passwordId: auth == SshAuth.password ? maybe(randomId()) : null,
           herdrKind: pick(HerdrKind.values),
           herdrSession: maybe('work'),
           herdrSocket: maybe('/run/herdr.sock'),
@@ -373,6 +374,86 @@ void main() {
         'moshServer': 'mosh-server',
         'notify': false,
         'disconnected': false,
+      });
+    });
+
+    test('a password lives in a slot of its own, or under the id of a host '
+        'saved before slots', () {
+      Host password({String? passwordId}) => Host(
+        id: 'p',
+        label: 'l',
+        address: 'a',
+        user: 'u',
+        auth: SshAuth.password,
+        passwordId: passwordId,
+      );
+      expect(password(passwordId: 's1').passwordSlot, 's1');
+      expect(password().passwordSlot, 'p');
+      expect(password(passwordId: 's1').toJson()['passwordId'], 's1');
+      expect(password().toJson().containsKey('passwordId'), isFalse);
+      expect(host('k').passwordSlot, isNull, reason: 'a key host has none');
+      expect(
+        () => Host(
+          id: 'x',
+          label: 'l',
+          address: 'a',
+          user: 'u',
+          keyId: 'k',
+          passwordId: 's1',
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    group('a save or remove that names the host it read', () {
+      late HostStore store;
+      setUp(() async {
+        store = HostStore(JsonFile(fileNamed('hosts.json')));
+        await store.save(host('a'));
+      });
+
+      test('lands while the saved host is still that one', () async {
+        await store.save(host('a', label: 'renamed'), expected: host('a'));
+        expect((await store.get('a'))!.label, 'renamed');
+      });
+
+      test('lands over a disconnect, which it does not own', () async {
+        await store.setDisconnected('a', true);
+        await store.save(host('a', label: 'renamed'), expected: host('a'));
+        final saved = (await store.get('a'))!;
+        expect(saved.label, 'renamed');
+        expect(saved.disconnected, isTrue);
+      });
+
+      test('is refused, and writes nothing, once another save changed it', () async {
+        await store.save(host('a', session: 'other'));
+        final before = fileNamed('hosts.json').readAsStringSync();
+        await expectLater(
+          store.save(host('a', label: 'renamed'), expected: host('a')),
+          throwsA(isA<HostChangedException>()),
+        );
+        await expectLater(
+          store.remove('a', expected: host('a')),
+          throwsA(isA<HostChangedException>()),
+        );
+        expect(fileNamed('hosts.json').readAsStringSync(), before);
+      });
+
+      test('a save is refused once the host is gone; a remove has nothing '
+          'to do', () async {
+        await store.remove('a');
+        await expectLater(
+          store.save(host('a', label: 'renamed'), expected: host('a')),
+          throwsA(isA<HostChangedException>()),
+        );
+        await store.remove('a', expected: host('a'));
+        expect(await store.list(), isEmpty);
+      });
+
+      test('a remove lands while the host is that one', () async {
+        await store.setDisconnected('a', true);
+        await store.remove('a', expected: host('a'));
+        expect(await store.list(), isEmpty);
       });
     });
 
@@ -505,6 +586,78 @@ void main() {
       await keys.delete(id);
       expect(await keys.ids(), isEmpty);
       await expectLater(keys.identities(id), throwsStateError);
+    });
+
+    group('a delete that fails', () {
+      late _FailingDeletes secrets;
+      late JsonFile left;
+      late KeyStore keys;
+      setUp(() {
+        secrets = _FailingDeletes();
+        left = JsonFile(fileNamed('left-secrets.json'));
+        keys = KeyStore(secrets, left: left);
+      });
+
+      Host keyHost(String keyId) =>
+          Host(id: 'h-$keyId', label: 'l', address: 'a', user: 'u', keyId: keyId);
+      Host passwordHost(String slot) => Host(
+        id: 'p-$slot',
+        label: 'l',
+        address: 'a',
+        user: 'u',
+        auth: SshAuth.password,
+        passwordId: slot,
+      );
+
+      test('still throws, and the next deleteLeft deletes it', () async {
+        final key = await keys.generate();
+        await keys.savePassword('s1', 'pw');
+        secrets.fail = true;
+        await expectLater(keys.delete(key), throwsStateError);
+        await expectLater(keys.deletePassword('s1'), throwsStateError);
+        expect(await keys.ids(), [key]);
+        final listed = fileNamed('left-secrets.json').readAsStringSync();
+        expect(listed, isNot(contains('pw')), reason: 'names only');
+
+        secrets.fail = false;
+        await keys.deleteLeft(const []);
+        expect(secrets.values, isEmpty);
+        expect((await left.read())['names'], isEmpty);
+      });
+
+      test('deleteLeft keeps what a saved host uses by then, and takes it off '
+          'the list', () async {
+        final key = await keys.generate();
+        await keys.savePassword('s1', 'pw');
+        secrets.fail = true;
+        await expectLater(keys.delete(key), throwsStateError);
+        await expectLater(keys.deletePassword('s1'), throwsStateError);
+        secrets.fail = false;
+        await keys.deleteLeft([keyHost(key), passwordHost('s1')]);
+        expect(await keys.ids(), [key]);
+        expect(await keys.password('s1'), 'pw');
+        expect((await left.read())['names'], isEmpty);
+      });
+
+      test('deleteLeft keeps on the list what it still cannot delete', () async {
+        final key = await keys.generate();
+        secrets.fail = true;
+        await expectLater(keys.delete(key), throwsStateError);
+        await keys.deleteLeft(const []);
+        expect(await keys.ids(), [key]);
+        secrets.fail = false;
+        await keys.deleteLeft(const []);
+        expect(await keys.ids(), isEmpty);
+      });
+
+      test('with no list it only throws', () async {
+        final bare = KeyStore(secrets);
+        final key = await bare.generate();
+        secrets.fail = true;
+        await expectLater(bare.delete(key), throwsStateError);
+        await bare.deleteLeft(const []);
+        expect(fileNamed('left-secrets.json').existsSync(), isFalse);
+      });
     });
 
     test('text that is not a key is a KeyImportException', () async {
@@ -685,4 +838,15 @@ void main() {
       },
     );
   });
+}
+
+/// A [MemorySecretStore] whose deletes fail while [fail] is set.
+class _FailingDeletes extends MemorySecretStore {
+  var fail = false;
+
+  @override
+  Future<void> delete(String key) async {
+    if (fail) throw StateError('delete failed');
+    await super.delete(key);
+  }
 }

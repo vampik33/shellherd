@@ -18,6 +18,7 @@ Future<void> main() async {
     secrets: SecureSecretStore(),
   );
   unawaited(services.chatDetails.load());
+  unawaited(services.deleteLeftSecrets());
   runApp(ShellherdApp(services));
   // Notifications set up after the first screen, so they cannot hold it up.
   // The host's own OS: a debug build can emulate another target platform.

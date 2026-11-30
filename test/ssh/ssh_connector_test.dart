@@ -91,6 +91,25 @@ void main() {
       });
     }
 
+    test('a password host reads the password of its own slot', () async {
+      await KnownHosts(JsonFile(knownHostsFile()))
+          .trust('workbox', 22, const HostKey('ssh-ed25519', 'SHA256:x'));
+      final secrets = MemorySecretStore()
+        ..values['ssh-password.h1'] = 'the password under the host id';
+      final error = await failure(
+        Host(
+          id: 'h1',
+          label: 'workbox',
+          address: 'workbox',
+          user: 'dev',
+          auth: SshAuth.password,
+          passwordId: 's1',
+        ),
+        secrets: secrets,
+      );
+      expect(error, isA<SshSecretsMissing>());
+    });
+
     test('a host with no trusted key and no saved key fails before it asks '
         'or reaches the network', () async {
       // connector() fails a trust prompt, and the login fails first.

@@ -26,7 +26,10 @@ class AppServices {
     required SecretStore secrets,
     HostStore? hosts,
   }) : hosts = hosts ?? HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
-       keys = KeyStore(secrets),
+       keys = KeyStore(
+         secrets,
+         left: JsonFile(File('${dataDir.path}/left-secrets.json')),
+       ),
        knownHosts = KnownHosts(
          JsonFile(File('${dataDir.path}/known_hosts.json')),
        ),
@@ -141,19 +144,33 @@ class AppServices {
   /// trusted server key unless another host connects to the same server.
   /// Throws only if the host stays. Once it is gone, each of the others is
   /// tried even if one before failed; returns what could not be deleted.
+  /// Throws [HostChangedException] if the saved host is no longer [host].
   Future<List<String>> removeHost(Host host) async {
-    await hosts.remove(host.id);
+    await hosts.remove(host.id, expected: host);
     final left = <String>[];
     if (host.keyId case final keyId?) {
       await cleanUp(left, 'its private key', () => keys.delete(keyId));
     }
-    await cleanUp(left, 'its password', () => keys.deletePassword(host.id));
+    if (host.passwordSlot case final slot?) {
+      await cleanUp(left, 'its password', () => keys.deletePassword(slot));
+    }
     await cleanUp(
       left,
       'the trusted server key',
       () => forgetUnusedServerKey(host.address, host.port),
     );
     return left;
+  }
+
+  /// Deletes again the keys and passwords whose delete failed before,
+  /// unless a saved host uses them by then; main runs it at start. A
+  /// failure is only logged.
+  Future<void> deleteLeftSecrets() async {
+    try {
+      await keys.deleteLeft(await hosts.list());
+    } catch (e) {
+      debugPrint('shellherd: cannot delete the keys left before: $e');
+    }
   }
 
   /// Forgets the trusted key of [address] and [port] unless a saved host
