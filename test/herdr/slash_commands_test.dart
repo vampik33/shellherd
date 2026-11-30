@@ -2236,6 +2236,36 @@ name = "mine"
       ]);
     });
 
+    test('a new lookup, as after a reconnect, reads at once, also after a '
+        'failed read', () async {
+      Future<List<SlashCommand>> relinked(AgentKind agent, String? cwd) {
+        asked.add('relinked $cwd');
+        return answer.future;
+      }
+
+      commands.want(lookup, AgentKind.claude, '/p');
+      answer.completeError(StateError('down'));
+      await settle();
+      expect(commands.failed, isTrue);
+      answer = Completer();
+      commands.want(relinked, AgentKind.claude, '/p');
+      expect(asked, ['/p', 'relinked /p']);
+      answer.complete(const [SlashCommand('a')]);
+      await settle();
+      expect(commands.failed, isFalse);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
+      commands.want(relinked, AgentKind.claude, '/p');
+      expect(asked, hasLength(2), reason: 'still current');
+
+      answer = Completer();
+      commands.want(lookup, AgentKind.claude, '/p');
+      expect(asked, hasLength(3), reason: 'another link again');
+      answer.complete(const []);
+      await settle();
+    });
+
     test('another agent in the same directory reads again, and starts with '
         'none found', () async {
       final agents = <AgentKind>[];

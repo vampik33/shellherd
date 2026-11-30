@@ -1293,8 +1293,8 @@ List<SlashCommand> slashMatches(
 typedef _Want = ({AgentKind agent, String? cwd});
 
 /// The commands that a lookup found, for one screen. Reads again when the
-/// menu wants them for another agent or directory, or after [maxAge]; one
-/// read at a time. One wanted for another agent or directory while a read
+/// menu wants them for another agent or directory, with another lookup (a
+/// new link), or after [maxAge]; one read at a time. One wanted for another agent or directory while a read
 /// runs is read after it. A failed read keeps what was found before for the
 /// same agent and directory, and is tried again after [maxAge].
 class SlashCommands extends ChangeNotifier {
@@ -1313,6 +1313,9 @@ class SlashCommands extends ChangeNotifier {
   var _disposed = false;
   DateTime? _at;
   _Want? _key;
+
+  /// The lookup of the last read: a new link reads again.
+  SlashCommandLookup? _lookup;
   (SlashCommandLookup, _Want)? _next;
 
   /// What the last read that did not fail found, when it was for [agent]
@@ -1327,8 +1330,8 @@ class SlashCommands extends ChangeNotifier {
   /// The last read failed.
   bool get failed => _failed;
 
-  /// Starts a read with [lookup] of [agent]'s commands unless the last one
-  /// for [agent] and [cwd] is younger than [maxAge]. While a read runs, it
+  /// Starts a read with [lookup] of [agent]'s commands unless the last one,
+  /// with [lookup], for [agent] and [cwd] is younger than [maxAge]. While a read runs, it
   /// keeps only the last [agent] and [cwd] wanted, to read after. Without
   /// [lookup], as with no link, it does nothing.
   void want(SlashCommandLookup? lookup, AgentKind agent, String? cwd) {
@@ -1339,7 +1342,12 @@ class SlashCommands extends ChangeNotifier {
       return;
     }
     final at = _at;
-    if (at != null && _key == key && _now().difference(at) < maxAge) return;
+    if (at != null &&
+        _key == key &&
+        identical(_lookup, lookup) &&
+        _now().difference(at) < maxAge) {
+      return;
+    }
     _loading = true;
     notifyListeners();
     unawaited(_load(lookup, key));
@@ -1359,6 +1367,7 @@ class SlashCommands extends ChangeNotifier {
     }
     _at = _now();
     _key = key;
+    _lookup = lookup;
     _loading = false;
     final next = _next;
     _next = null;
