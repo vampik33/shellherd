@@ -102,6 +102,11 @@ String _where(HerdrSnapshot s, Agent agent) {
 /// watch on does not notify about what is already on the screen. The
 /// statuses stay over a lost link, so a change during the gap notifies once
 /// the link is back, and nothing notifies twice.
+///
+/// A watcher before this one, or an earlier run, may have left alerts up
+/// that it can no longer take back. So the first snapshot takes back those
+/// of the agents that neither alert nor are idle, and an idle agent's goes
+/// once it leaves idle for a status that does not alert, or goes away.
 class AgentWatcher {
   AgentWatcher(
     this.host,
@@ -120,6 +125,10 @@ class AgentWatcher {
 
   Map<String, AgentStatus>? _last;
   Set<String> _idleAlerts = const {};
+
+  /// The agents idle in the first snapshot and since: an earlier watcher
+  /// may have left their done alert up.
+  final _idleAtStart = <String>{};
   String? _shown;
   Timer? _retry;
 
@@ -153,14 +162,41 @@ class AgentWatcher {
     final snapshot = connection.snapshot.value;
     if (snapshot == null) return;
     final before = _last;
-    _last = {for (final a in snapshot.agents) a.paneId: a.status};
-    if (before == null) return;
+    final now = _last = {for (final a in snapshot.agents) a.paneId: a.status};
+    if (before == null) {
+      for (final MapEntry(key: paneId, value: status) in now.entries) {
+        if (status == AgentStatus.idle) {
+          _idleAtStart.add(paneId);
+        } else if (!alertStatuses.contains(status)) {
+          _cancel(paneId);
+        }
+      }
+      return;
+    }
     final changes = agentChanges(before, snapshot, idleAlerts: _idleAlerts);
     _idleAlerts = changes.idleAlerts;
     changes.cancel.forEach(_cancel);
+    _idleAtStart.removeWhere((paneId) {
+      final status = now[paneId];
+      if (status == AgentStatus.idle) return false;
+      if (status == null || !alertStatuses.contains(status)) _cancel(paneId);
+      return true;
+    });
     for (final alert in changes.show) {
       if (alert.paneId != _shown) {
         unawaited(_logged('show', notifier.show(host, alert)));
+      }
+    }
+  }
+
+  /// Takes back the alerts of this host, which no longer is watched: no
+  /// watcher would take them back later.
+  void cancelAlerts() {
+    for (final MapEntry(key: paneId, value: status) in (_last ?? {}).entries) {
+      if (alertStatuses.contains(status) ||
+          _idleAlerts.contains(paneId) ||
+          _idleAtStart.contains(paneId)) {
+        _cancel(paneId);
       }
     }
   }

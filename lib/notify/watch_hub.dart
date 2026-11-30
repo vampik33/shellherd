@@ -72,6 +72,8 @@ class WatchHub {
       if (host != null && _settings(host) == _settings(watcher.host)) {
         watcher.connection.connect();
       } else {
+        // A changed host gets a new watcher, which takes its alerts over.
+        if (host == null) watcher.cancelAlerts();
         _stop(id);
       }
     }
@@ -122,6 +124,23 @@ class WatchHub {
     LinkNoServer() => '${host.herdrKind.label} is not running',
     LinkFailed() => 'stopped, open the host in the app',
   };
+
+  /// Takes back the alerts of the hosts no longer watched, as [reload]
+  /// would, and stops watching: the app stops the background service
+  /// itself when the last watched host goes.
+  Future<void> close() async {
+    try {
+      final watched = {
+        for (final h in await loadHosts())
+          if (h.watched) h.id,
+      };
+      for (final MapEntry(key: id, value: watcher) in _watchers.entries) {
+        if (!watched.contains(id)) watcher.cancelAlerts();
+      }
+    } finally {
+      dispose();
+    }
+  }
 
   void dispose() {
     _disposed = true;

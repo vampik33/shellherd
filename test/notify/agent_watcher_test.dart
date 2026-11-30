@@ -301,6 +301,8 @@ void main() {
 
     test('takes the notification back when the agent works again', () async {
       await live();
+      // The first snapshot took back any alert of the working agent.
+      notifier.cancelled.clear();
       links.change({'w1:p1': 'blocked'});
       await until(() => notifier.shown.isNotEmpty, 'a notification');
       links.change({'w1:p1': 'working'});
@@ -311,6 +313,8 @@ void main() {
     test('the pane on the screen does not notify, and its notification '
         'goes', () async {
       await live();
+      // The first snapshot took back any alert of the working agent.
+      notifier.cancelled.clear();
       watcher.shownPane = 'w1:p1';
       expect(notifier.cancelled, [('h', 'w1:p1')]);
       links.change({'w1:p1': 'blocked', 'w1:p2': 'done'});
@@ -345,6 +349,8 @@ void main() {
     test('herdr: an agent that finishes as idle notifies, and the '
         'notification goes when it works again', () async {
       await live();
+      // The first snapshot took back any alert of the working agent.
+      notifier.cancelled.clear();
       links.change({'w1:p1': 'idle'});
       await until(() => notifier.shown.isNotEmpty, 'a notification');
       expect(_shown(notifier), [('h', 'w1:p1', AgentStatus.done)]);
@@ -366,6 +372,8 @@ void main() {
         notifier: notifier,
       )..start();
       await live();
+      // The first snapshot took back any alert of the working agent.
+      notifier.cancelled.clear();
       links.change({'w1:p1': 'idle'});
       await until(() => notifier.shown.isNotEmpty, 'a notification');
       expect(_shown(notifier), [('h', 'w1:p1', AgentStatus.done)]);
@@ -417,6 +425,34 @@ void main() {
       },
     );
 
+    test('a new watcher takes back the alerts an earlier one left for '
+        'agents that moved on', () async {
+      final fresh = RecordingNotifier();
+      watcher.dispose();
+      links = _Links({
+        'w1:p1': 'working',
+        'w1:p2': 'idle',
+        'w1:p3': 'blocked',
+        'w1:p4': 'idle',
+      });
+      watcher = AgentWatcher(_host('h'), links.connection(), notifier: fresh)
+        ..start();
+      await live();
+      expect(fresh.cancelled, [('h', 'w1:p1')]);
+      expect(fresh.shown, isEmpty);
+      // An idle agent's done alert goes when it works again; one that
+      // finishes alerts as before.
+      links.change({
+        'w1:p1': 'working',
+        'w1:p2': 'working',
+        'w1:p3': 'blocked',
+        'w1:p4': 'done',
+      });
+      await until(() => fresh.cancelled.length == 2, 'the cancel');
+      expect(fresh.cancelled.last, ('h', 'w1:p2'));
+      expect(_shown(fresh), [('h', 'w1:p4', AgentStatus.done)]);
+    });
+
     test('looks again for a herdr server that was not running', () async {
       await live();
       links.failWith = HerdrConnectException(
@@ -438,6 +474,7 @@ void main() {
     late List<Host> hosts;
     late RecordingNotifier notifier;
     late List<HerdrConnection> connections;
+    late Map<String, _Links> links;
     late WatchHub hub;
     late Object? loadError;
 
@@ -445,6 +482,7 @@ void main() {
       hosts = [_host('a'), _host('b', notify: false)];
       notifier = RecordingNotifier();
       connections = [];
+      links = {};
       loadError = null;
       hub = WatchHub(
         loadHosts: () async {
@@ -452,7 +490,9 @@ void main() {
           return hosts;
         },
         connect: (host) {
-          final c = _Links({'w1:p1': 'working'}).connection();
+          final c = (links[host.id] = _Links({
+            'w1:p1': 'working',
+          })).connection();
           connections.add(c);
           return c;
         },
@@ -460,6 +500,69 @@ void main() {
       );
     });
     tearDown(() => hub.dispose());
+
+    /// Starts watching [ids], each with an agent blocked.
+    Future<void> alerted(List<String> ids) async {
+      hosts = [for (final id in ids) _host(id)];
+      await hub.reload();
+      await until(
+        () => connections.every((c) => c.state.value is LinkLive),
+        'the watchers to go live',
+      );
+      for (final id in ids) {
+        links[id]!.change({'w1:p1': 'blocked'});
+      }
+      await until(() => notifier.shown.length == ids.length, 'the alerts');
+      notifier.cancelled.clear();
+    }
+
+    test('takes back the alerts of a host removed or no longer watched, '
+        'which no watcher would take back', () async {
+      await alerted(['a', 'b', 'c', 'd']);
+      hosts = [
+        _host('b', notify: false),
+        _host('c', disconnected: true),
+        _host('d'),
+      ];
+      await hub.reload();
+      expect(
+        notifier.cancelled,
+        unorderedEquals([('a', 'w1:p1'), ('b', 'w1:p1'), ('c', 'w1:p1')]),
+      );
+    });
+
+    test('takes back the done alert of an agent that finished as idle on a '
+        'host no longer watched', () async {
+      hosts = [_host('a')];
+      await hub.reload();
+      await until(
+        () => connections.single.state.value is LinkLive,
+        'the watcher to go live',
+      );
+      links['a']!.change({'w1:p1': 'idle'});
+      await until(() => notifier.shown.isNotEmpty, 'the alert');
+      notifier.cancelled.clear();
+      hosts = [];
+      await hub.reload();
+      expect(notifier.cancelled, [('a', 'w1:p1')]);
+    });
+
+    test('close takes back the alerts of the hosts no longer watched, and '
+        'stops every watcher', () async {
+      await alerted(['a', 'b']);
+      hosts = [_host('a'), _host('b', notify: false)];
+      await hub.close();
+      expect(notifier.cancelled, [('b', 'w1:p1')]);
+      for (final c in connections) {
+        expect(() => c.state.addListener(() {}), throwsFlutterError);
+      }
+      // For the tearDown, which disposes it.
+      hub = WatchHub(
+        loadHosts: () async => [],
+        connect: (_) => throw StateError('not used'),
+        notifier: notifier,
+      );
+    });
 
     test('watches only the hosts with notify on', () async {
       await hub.reload();

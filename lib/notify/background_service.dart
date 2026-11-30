@@ -245,7 +245,12 @@ class _WatchTask extends TaskHandler {
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     _log('onDestroy${isTimeout ? ', timed out' : ''}');
-    _hub?.dispose();
+    final hub = _hub;
     _hub = null;
+    try {
+      await hub?.close();
+    } catch (e) {
+      debugPrint('shellherd watch: cannot read the hosts: $e');
+    }
   }
 }

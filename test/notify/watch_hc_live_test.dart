@@ -109,6 +109,8 @@ Future<void> main() async {
         () => hub.summary.value == 'box-a: watching',
         'the watcher to go live',
       );
+      // The first snapshot took back any alert of the working agent.
+      notifier.cancelled.clear();
       return agent;
     }
 
