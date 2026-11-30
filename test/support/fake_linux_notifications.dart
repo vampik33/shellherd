@@ -14,7 +14,7 @@ enum LinuxCall { show, cancel }
 /// notification of the desktop id it had when it was called. A cancel
 /// forgets the desktop id at once and closes that notification when
 /// answered, so a later show gets a new desktop id and a late close never
-/// takes it down.
+/// takes it down. A cancel with no desktop id asks the desktop nothing.
 class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
   /// With [showAnswer], the next show waits for it; with [cancelAnswer],
   /// the next cancel.
@@ -36,6 +36,10 @@ class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
 
   /// The ids of the cancels the desktop answered.
   final cancelled = <int>[];
+
+  /// The ids of every cancel asked, also of those that had no desktop id
+  /// and so asked the desktop nothing.
+  final cancelAsked = <int>[];
 
   /// The notifications on the desktop: their ids by desktop id.
   final _desktop = <int, int>{};
@@ -107,13 +111,13 @@ class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
 
   @override
   Future<void> cancel({required int id}) async {
+    cancelAsked.add(id);
     final desktopId = _desktopIds.remove(id);
-    if (desktopId != null) _closing.add(desktopId);
+    if (desktopId == null) return;
+    _closing.add(desktopId);
     await answer(LinuxCall.cancel);
     cancelled.add(id);
-    if (desktopId != null) {
-      _desktop.remove(desktopId);
-      _closing.remove(desktopId);
-    }
+    _desktop.remove(desktopId);
+    _closing.remove(desktopId);
   }
 }
