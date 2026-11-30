@@ -224,9 +224,7 @@ String slashCommandsCommand(String? cwd) {
     'fi',
     'exit 0',
   ].join('\n');
-  final dir = usableSlashCwd(cwd);
-  final arg = dir == null ? '' : ' ${shQuote(dir)}';
-  return 'sh -c ${shQuote(inner)} sh$arg';
+  return _shWithCwd(inner, cwd);
 }
 
 /// Prints a record of kind $1 for the file $2 with its frontmatter, at most
@@ -275,9 +273,7 @@ String codexSkillsCommand(String? cwd) {
     'emit_skills "\$HOME/.agents/skills"',
     'exit 0',
   ].join('\n');
-  final dir = usableSlashCwd(cwd);
-  final arg = dir == null ? '' : ' ${shQuote(dir)}';
-  return 'sh -c ${shQuote(inner)} sh$arg';
+  return _shWithCwd(inner, cwd);
 }
 
 /// The skills in [output] of [codexSkillsCommand], by name, typed after
@@ -302,6 +298,14 @@ List<SlashCommand> parseCodexSkills(String output) {
     );
   }
   return first.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+}
+
+/// [script] run by `sh`, because the login shell can be fish, with [cwd]
+/// as its one argument when [usableSlashCwd] takes it.
+String _shWithCwd(String script, String? cwd) {
+  final dir = usableSlashCwd(cwd);
+  final arg = dir == null ? '' : ' ${shQuote(dir)}';
+  return 'sh -c ${shQuote(script)} sh$arg';
 }
 
 /// [cwd] when [slashCommandsCommand] can take it, else null.
@@ -670,13 +674,10 @@ List<String> recentSlashCommands(List<ChatItem> items, {int max = 5}) {
   final recent = <String>[];
   for (final item in items.reversed) {
     if (item is! ChatPrompt) continue;
-    final text = item.text;
-    if (!text.startsWith('/') && !text.startsWith(r'$')) continue;
-    final word = text.split(_spaces).first;
-    if (!slashCommandName.hasMatch(word.substring(1)) ||
-        recent.contains(word)) {
-      continue;
-    }
+    final word = item.text.split(_spaces).first;
+    if (word.isEmpty || (word[0] != '/' && word[0] != r'$')) continue;
+    if (!slashCommandName.hasMatch(word.substring(1))) continue;
+    if (recent.contains(word)) continue;
     recent.add(word);
     if (recent.length == max) break;
   }
@@ -700,12 +701,12 @@ List<SlashCommand> slashMatches(
 }) {
   final q = query.toLowerCase();
   final builtIns = builtInSlashCommandsOf(agent);
+  final ordered = agent == AgentKind.codex
+      ? [...builtIns, ...found]
+      : [...found, ...builtIns];
   final seen = <String>{};
   final all = [
-    for (final c
-        in agent == AgentKind.codex
-            ? [...builtIns, ...found]
-            : [...found, ...builtIns])
+    for (final c in ordered)
       if ((sign == '/' || c.sign == sign) && seen.add(c.typed)) c,
   ];
   int? bucket(SlashCommand c) {
@@ -735,6 +736,9 @@ List<SlashCommand> slashMatches(
   return [for (final m in matches) m.$4];
 }
 
+/// What [SlashCommands] reads for: an agent in a directory.
+typedef _Want = ({AgentKind agent, String? cwd});
+
 /// The commands that a lookup found, for one screen. Reads again when the
 /// menu wants them for another agent or directory, or after [maxAge]; one
 /// read at a time. One wanted for another agent or directory while a read
@@ -750,19 +754,19 @@ class SlashCommands extends ChangeNotifier {
   final DateTime Function() _now;
 
   var _found = const <SlashCommand>[];
-  (AgentKind, String?)? _foundKey;
+  _Want? _foundKey;
   var _loading = false;
   var _failed = false;
   var _disposed = false;
   DateTime? _at;
-  (AgentKind, String?)? _key;
-  (SlashCommandLookup, (AgentKind, String?))? _next;
+  _Want? _key;
+  (SlashCommandLookup, _Want)? _next;
 
   /// What the last read that did not fail found, when it was for [agent]
   /// in [cwd]; empty otherwise. Another agent's commands, or another
   /// directory's project ones, are not these.
   List<SlashCommand> foundFor(AgentKind agent, String? cwd) =>
-      _foundKey == (agent, cwd) ? _found : const [];
+      _foundKey == (agent: agent, cwd: cwd) ? _found : const [];
 
   /// A read runs.
   bool get loading => _loading;
@@ -776,7 +780,7 @@ class SlashCommands extends ChangeNotifier {
   /// [lookup], as with no link, it does nothing.
   void want(SlashCommandLookup? lookup, AgentKind agent, String? cwd) {
     if (lookup == null || _disposed) return;
-    final key = (agent, cwd);
+    final key = (agent: agent, cwd: cwd);
     if (_loading) {
       _next = (lookup, key);
       return;
@@ -788,12 +792,9 @@ class SlashCommands extends ChangeNotifier {
     unawaited(_load(lookup, key));
   }
 
-  Future<void> _load(
-    SlashCommandLookup lookup,
-    (AgentKind, String?) key,
-  ) async {
+  Future<void> _load(SlashCommandLookup lookup, _Want key) async {
     try {
-      final found = await lookup(key.$1, key.$2);
+      final found = await lookup(key.agent, key.cwd);
       if (_disposed) return;
       _found = List.unmodifiable(found);
       _foundKey = key;
@@ -808,7 +809,9 @@ class SlashCommands extends ChangeNotifier {
     _loading = false;
     final next = _next;
     _next = null;
-    if (next != null) want(next.$1, next.$2.$1, next.$2.$2);
+    if (next case (final lookup, final want)?) {
+      this.want(lookup, want.agent, want.cwd);
+    }
     notifyListeners();
   }
 
