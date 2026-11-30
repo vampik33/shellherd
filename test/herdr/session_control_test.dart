@@ -165,6 +165,118 @@ void main() {
       expectChanges([herdr.changes.last], [('pane.close', {'pane_id': 'w9:p1'})]);
     });
 
+    // The agent may run even though herdr's answer was lost or unreadable.
+    final lostReplies = <String, void Function(FakeHerdr)>{
+      'a reply of an unknown type': (h) => h.strangeReplies.add('agent.start'),
+      'a reply cut off': (h) => h.torn.add('agent.start'),
+      'a failed channel': (h) => h.broken.add('agent.start'),
+    };
+    for (final MapEntry(key: fault, value: inject) in lostReplies.entries) {
+      test('after $fault, an agent that herdr lists is started', () async {
+        inject(herdr);
+        herdr.snapshotJson = fakeSnapshot(
+          agents: [
+            fakeAgent('w9:p1', 'w9', 'idle', {'agent': 'claude'}),
+          ],
+        );
+        await control.startAgent('w1');
+        expect(herdr.methods, contains('session.snapshot'));
+        expect(herdr.methods, isNot(contains('pane.close')));
+      });
+
+      test('after $fault, no agent in the pane closes it', () async {
+        inject(herdr);
+        herdr.snapshotJson = fakeSnapshot(
+          agents: [
+            fakeAgent('w1:p1', 'w1', 'idle', {'agent': 'claude'}),
+          ],
+        );
+        await expectLater(
+          control.startAgent('w1'),
+          throwsA(
+            isA<HerdrException>().having(
+              (e) => '$e',
+              'error',
+              contains('agent.start'),
+            ),
+          ),
+        );
+        expect(herdr.methods.last, 'pane.close');
+        expectChanges(
+          [herdr.changes.last],
+          [
+            ('pane.close', {'pane_id': 'w9:p1'}),
+          ],
+        );
+      });
+    }
+
+    test('an unreadable start and a failed snapshot close the pane', () async {
+      herdr.strangeReplies.add('agent.start');
+      herdr.broken.add('session.snapshot');
+      await expectLater(
+        control.startAgent('w1'),
+        throwsA(
+          isA<HerdrProtocolException>().having(
+            (e) => e.message,
+            'message',
+            contains('agent.start'),
+          ),
+        ),
+      );
+      expect(herdr.methods, contains('session.snapshot'));
+      expectChanges(
+        [herdr.changes.last],
+        [
+          ('pane.close', {'pane_id': 'w9:p1'}),
+        ],
+      );
+    });
+
+    test(
+      'not ready and a failed snapshot close the pane and say not ready',
+      () async {
+        herdr.errors['agent.start'] = ['agent_not_ready'];
+        herdr.errors['session.snapshot'] = ['server_busy'];
+        await expectLater(
+          control.startAgent('w1'),
+          throwsA(
+            isA<HerdrApiException>().having(
+              (e) => e.code,
+              'code',
+              'agent_not_ready',
+            ),
+          ),
+        );
+        expectChanges(
+          [herdr.changes.last],
+          [
+            ('pane.close', {'pane_id': 'w9:p1'}),
+          ],
+        );
+      },
+    );
+
+    test('a refusal closes the pane without asking for a snapshot', () async {
+      herdr.errors['agent.start'] = ['agent_name_taken'];
+      herdr.snapshotJson = fakeSnapshot(
+        agents: [
+          fakeAgent('w9:p1', 'w9', 'idle', {'agent': 'claude'}),
+        ],
+      );
+      await expectLater(
+        control.startAgent('w1'),
+        throwsA(isA<HerdrApiException>()),
+      );
+      expect(herdr.methods, isNot(contains('session.snapshot')));
+      expectChanges(
+        [herdr.changes.last],
+        [
+          ('pane.close', {'pane_id': 'w9:p1'}),
+        ],
+      );
+    });
+
     test('a failed tab makes no agent', () async {
       herdr.errors['tab.create'] = ['workspace_not_found'];
       await expectLater(control.startAgent('w1'), throwsA(isA<HerdrApiException>()));

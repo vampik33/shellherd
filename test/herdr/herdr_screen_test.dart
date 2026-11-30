@@ -912,6 +912,23 @@ void main() {
       for (final (method, params) in herdr.changes) '$method ${params.values.first}',
     ];
 
+    /// The busy session where [pane] runs no agent, or the one of [names].
+    Map<String, Object?> busyWith(String pane, [Map<String, Object?>? names]) {
+      final session = _busySession();
+      session['agents'] = [
+        for (final a in session['agents']! as List<Map<String, Object?>>)
+          if (a['pane_id'] != pane) a,
+        if (names != null) fakeAgent(pane, 'w1', 'idle', names),
+      ];
+      for (final p in session['panes']! as List<Map<String, Object?>>) {
+        if (p['pane_id'] == pane) {
+          p.remove('agent');
+          p.addAll({...?names});
+        }
+      }
+      return session;
+    }
+
     testWidgets('a new space, named, with Claude Code in it', (tester) async {
       final herdr = await livePhone(tester);
       await tester.tap(nav('spaces'));
@@ -996,6 +1013,45 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('an agent that quits while the dialog is open is not closed', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await untilFound(tester, find.text('Close reviewer?'));
+      herdr.snapshotJson = busyWith('w1:p3');
+      herdr.push();
+      await untilGone(tester, find.byTooltip('Actions for reviewer'));
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text('reviewer is no longer running there. Nothing was closed.'),
+      );
+      expect(herdr.changes, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('another agent in the pane by then is not closed', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await untilFound(tester, find.text('Close reviewer?'));
+      herdr.snapshotJson = busyWith('w1:p3', {
+        'name': 'other',
+        'agent': 'claude',
+      });
+      herdr.push();
+      await untilFound(tester, find.byTooltip('Actions for other'));
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text('reviewer is no longer running there. Nothing was closed.'),
+      );
+      expect(herdr.changes, isEmpty);
+      await close(tester);
+    });
+
     testWidgets('a refused change says why', (tester) async {
       final herdr = await livePhone(tester);
       herdr.errors['pane.close'] = ['pane_not_found'];
@@ -1015,6 +1071,27 @@ void main() {
       await confirm(tester, 'Close agent');
       await untilGone(tester, find.byType(PaneScreen));
       expect(changed(herdr), ['pane.close w1:p1']);
+      await close(tester);
+    });
+
+    testWidgets('the open pane stays when its agent quits during the dialog', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p1');
+      await untilFound(tester, find.byTooltip('Close agent'));
+      await tester.tap(find.byTooltip('Close agent'));
+      await untilFound(tester, find.text('Close claude?'));
+      herdr.snapshotJson = busyWith('w1:p1');
+      herdr.push();
+      // The button goes with the agent; the dialog stays.
+      await untilGone(tester, find.byTooltip('Close agent'));
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text('claude is no longer running there. Nothing was closed.'),
+      );
+      expect(herdr.changes, isEmpty);
+      expect(find.byType(PaneScreen), findsOneWidget);
       await close(tester);
     });
 

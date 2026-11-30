@@ -55,6 +55,10 @@ class FakeHerdr {
   /// Methods whose channel fails with an error of the SSH library.
   final broken = <String>{};
 
+  /// Changes whose reply has a result type no client knows, after the
+  /// change was made.
+  final strangeReplies = <String>{};
+
   /// What `pane.read` answers, by source; [paneText] for the others.
   final paneTexts = <String, String>{};
   var paneText = 'hello';
@@ -206,7 +210,13 @@ class FakeHerdr {
         await holdChanges?.future;
         c.reply({
           'id': id,
-          'result': {'type': method == 'agent.start' ? 'agent_started' : 'ok'},
+          'result': {
+            'type': strangeReplies.contains(method)
+                ? 'something_new'
+                : method == 'agent.start'
+                ? 'agent_started'
+                : 'ok',
+          },
         });
         c.end();
       case 'events.subscribe':

@@ -290,8 +290,12 @@ class _HerdrScreenState extends State<HerdrScreen> {
     }
   }
 
-  /// Also for the open pane's own button.
+  /// Also for the open pane's own button. The agent can quit while the
+  /// dialog is open, and the pane run something else then: the server
+  /// closes only by pane, so the pane closes only if the last snapshot
+  /// still shows the agent the dialog was about.
   Future<void> _closeAgent(String paneId, String name) async {
+    final agent = _agentIn(paneId);
     final yes = await confirmDialog(
       context,
       title: 'Close $name?',
@@ -299,11 +303,24 @@ class _HerdrScreenState extends State<HerdrScreen> {
       action: 'Close agent',
     );
     if (!yes) return;
+    if (agent == null || _agentIn(paneId) != agent) {
+      _say('$name is no longer running there. Nothing was closed.');
+      return;
+    }
     final closed = await _change(
       (c) => c.closeAgent(paneId),
       failed: '$name was not closed',
     );
     if (closed && mounted && _pane == paneId) _closePane();
+  }
+
+  /// Which agent runs in [paneId] by the last snapshot; null for none.
+  (String?, String?, String?)? _agentIn(String paneId) {
+    final agents = _link.snapshot.value?.agents ?? const [];
+    return switch (agents.where((a) => a.paneId == paneId).firstOrNull) {
+      final a? => (a.name, a.agent, a.displayAgent),
+      null => null,
+    };
   }
 
   /// Runs [change] over the live link and says why it [failed], if it

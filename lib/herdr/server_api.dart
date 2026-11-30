@@ -116,10 +116,12 @@ class HerdrSessionControl implements SessionControl {
 
   /// Starts Claude Code in [pane], a new one at its shell prompt. One that
   /// waits at its start, for example to be told the folder is safe, runs
-  /// and needs the user: that is no failure, if herdr still lists it. On a
-  /// failure the pane goes,
-  /// so no shell is left where the agent should be; with it goes a tab or
-  /// a workspace that has no other pane.
+  /// and needs the user: that is no failure, if herdr still lists it. Nor
+  /// is a reply that was lost or could not be read, if herdr lists the
+  /// agent: it may have started, and closing its pane would end it. On a
+  /// failure the pane goes, so no shell is left where the agent should be;
+  /// with it goes a tab or a workspace that has no other pane. The error
+  /// thrown is the start's.
   Future<void> _startIn(String pane) async {
     try {
       await _client.agentStart(
@@ -127,19 +129,27 @@ class HerdrSessionControl implements SessionControl {
         name: herdrAgentName(pane),
         kind: claudeKind,
       );
-    } on HerdrApiException catch (e) {
-      if (e.code == 'agent_not_ready' && await _hasAgent(pane)) return;
-      await _closeQuietly(pane);
-      rethrow;
-    } on HerdrException {
+    } on HerdrException catch (e) {
+      // Any other answer of herdr's says that no agent started.
+      final mayRun = switch (e) {
+        HerdrApiException(:final code) => code == 'agent_not_ready',
+        _ => true,
+      };
+      if (mayRun && await _hasAgent(pane)) return;
       await _closeQuietly(pane);
       rethrow;
     }
   }
 
   /// `agent_not_ready` also comes for an agent that has quit to the shell.
-  Future<bool> _hasAgent(String pane) async =>
-      (await _client.snapshot()).agents.any((a) => a.paneId == pane);
+  /// False when the snapshot fails: the start's error is the one to tell.
+  Future<bool> _hasAgent(String pane) async {
+    try {
+      return (await _client.snapshot()).agents.any((a) => a.paneId == pane);
+    } on HerdrException {
+      return false;
+    }
+  }
 
   /// The error that matters is the one before this.
   Future<void> _closeQuietly(String pane) async {
