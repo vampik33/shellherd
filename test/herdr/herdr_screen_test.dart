@@ -295,6 +295,24 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('while the next attempt runs, it says it retries', (
+    tester,
+  ) async {
+    final attempt = Completer<FakeLink>();
+    script
+      ..add(failing(SshNetworkException(host, 'no route')))
+      ..add(() => attempt.future);
+    await pumpScreen(tester);
+    await untilFound(tester, find.text('No link. Retrying in 60 s.'));
+    await tester.tap(find.text('Now'));
+    await untilFound(tester, find.text('No link. Retrying…'));
+    expect(find.textContaining('no route'), findsOneWidget);
+    expect(find.text('Now'), findsNothing);
+    attempt.complete(FakeLink(_busySession()));
+    await live(tester);
+    await close(tester);
+  });
+
   testWidgets('the countdown goes down', (tester) async {
     script.add(failing(SshNetworkException(host, 'no route')));
     await pumpScreen(tester);
@@ -1147,6 +1165,25 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a change with no answer says it may have happened anyway', (
+      tester,
+    ) async {
+      script.add(
+        () => FakeLink(_busySession(), null, null, null, null, _Silent()),
+      );
+      await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text(
+          'reviewer was not closed: no answer from herdr. It may have '
+          'happened anyway.',
+        ),
+      );
+      await close(tester);
+    });
+
     testWidgets('a prompt that lands after its pane was left leaves no draft', (
       tester,
     ) async {
@@ -1302,4 +1339,11 @@ class _Refusing implements SessionControl {
   @override
   Future<void> startAgent(String spaceId, AgentKind agent) =>
       throw UnimplementedError();
+}
+
+/// Gets no answer when it closes an agent.
+class _Silent extends _Refusing {
+  @override
+  Future<void> closeAgent(String paneId) async =>
+      throw const HerdrTimeoutException('pane.close', Duration(seconds: 15));
 }
