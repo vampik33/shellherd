@@ -324,6 +324,7 @@ void main() {
     Future<void> opened(int n) =>
         until(() => transcripts.opened.length == n, '$n reads');
     await opened(1);
+    final failed = [DateTime.now()];
     // Before the agent's first transcript, its directory can be missing.
     transcripts.last.fail(
       const ExecFailed('transcript read', 66, 'no Claude Code transcripts'),
@@ -332,6 +333,7 @@ void main() {
     expect(stream.whyUnavailable, contains('no Claude Code transcripts'));
     await opened(2);
     expect(stream.unavailable.value, isTrue, reason: 'no header yet');
+    failed.add(DateTime.now());
     transcripts.last.fail(StateError('channel refused'));
     await opened(3);
     expect(stream.whyUnavailable, contains('channel refused'));
@@ -341,11 +343,13 @@ void main() {
     await until(() => items()?.length == 1, 'items()?.length == 1');
     expect(transcripts.opened, hasLength(3), reason: 'the same read goes on');
     expect(transcripts.last.closed, isFalse);
-    final gaps = [
-      for (var i = 1; i < 3; i++)
-        transcripts.openedAt[i].difference(transcripts.openedAt[i - 1]),
+    // From each failure to the next try: retryDelay, then twice that.
+    final waits = [
+      for (var i = 0; i < 2; i++)
+        transcripts.openedAt[i + 1].difference(failed[i]).inMilliseconds,
     ];
-    expect(gaps.last, greaterThan(gaps.first * 1.5), reason: '$gaps');
+    expect(waits[0], greaterThanOrEqualTo(10), reason: '$waits');
+    expect(waits[1], greaterThanOrEqualTo(20), reason: '$waits');
   });
 
   test('a try that has its header while the chat does not run ends, and '
