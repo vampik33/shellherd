@@ -28,6 +28,11 @@ class DockerSshd {
   /// Marks the containers of these tests.
   static const _label = 'shellherd-test=1';
 
+  /// Marks the containers of one verify run (verify.sh sets
+  /// SHELLHERD_TEST_RUN), so its leftover check sees only its own.
+  static String get _runLabel =>
+      'shellherd-test-run=${Platform.environment['SHELLHERD_TEST_RUN'] ?? ''}';
+
   final int port;
   final String _id;
 
@@ -68,6 +73,8 @@ class DockerSshd {
         '--rm',
         '--label',
         _label,
+        '--label',
+        _runLabel,
         '-p',
         '127.0.0.1::22',
         '--env',

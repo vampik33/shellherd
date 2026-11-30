@@ -69,10 +69,15 @@ tests_in() {
     | .[] | $names[.testID | tostring]' "$1" 2>/dev/null
 }
 
-# The first error a flutter --file-reporter json file holds, as one line.
+# Why a flutter test step failed, as one line: the first exception the test framework
+# caught (its log, $1), else the first error its --file-reporter json ($2) holds.
 first_error() {
-  jq -rs 'map(select(.type == "error")) | .[0].error // empty | split("\n")
-    | map(select(length > 0)) | .[0:3] | join(" ")' "$1" 2>/dev/null | cut -c1-400
+  local why
+  why=$(awk '/was thrown (running a test|while running async test code)/ { on = 1; next }
+    on && /^$/ { exit } on { printf "%s ", $0 }' "$1" 2>/dev/null)
+  [ -n "$why" ] || why=$(jq -rs 'map(select(.type == "error")) | .[0].error // empty | split("\n")
+    | map(select(length > 0)) | .[0:3] | join(" ")' "$2" 2>/dev/null)
+  printf '%s\n' "$why" | cut -c1-600
 }
 
 fail() { # $1 = step, $2 = log, $3 = why
@@ -108,7 +113,7 @@ flutter_step() { # $1 = name, rest = command (writes $out/<name>.json)
   local name="$1" t0=$SECONDS why n
   rm -f "$out/$name.json"
   if ! run_step "$@"; then
-    why=$(first_error "$out/$name.json")
+    why=$(first_error "$out/$name.log" "$out/$name.json")
     n=$(tests_in "$out/$name.json" failed | grep -c .)
     fail "$name" "$out/$name.log" "$n failed${why:+: $why}"
   fi
@@ -332,7 +337,7 @@ fi
 # ---------------------------------------------------------------- deps
 
 t0=$SECONDS
-need deps git flutter jq setsid timeout
+need deps git flutter jq setsid timeout ss
 if want full || want run; then
   need deps bwrap getent
   bwrap --unshare-user --unshare-net --dev-bind / / true >"$out/deps.log" 2>&1 ||
@@ -417,21 +422,22 @@ if want quick; then
   flutter_step test flutter test --no-pub -x "${live_tags//|/,}" --file-reporter "json:$out/test.json"
 fi
 
-# The user's herdr-core server, its socket and the real app data: unchanged by a run.
+# The user's own herdr-core (the process listening on its default.sock, not the test cores
+# that parallel sessions start), that socket and the real app data: unchanged by a run.
 appdata="${XDG_DATA_HOME:-$HOME/.local/share}/$app_id"
 isolation_state() {
-  echo "herdr-core serve: $(pgrep -u "$uid" -f '(^|/)herdr-core serve' | sort | tr '\n' ' ')"
-  echo "default.sock inode: $(stat -c %i "/run/user/$uid/herdr-core/default.sock" 2>/dev/null || echo none)"
+  local sock="/run/user/$uid/herdr-core/default.sock"
+  echo "default.sock server: $(ss -xlpnH 2>/dev/null | grep -F " $sock " | grep -oE 'pid=[0-9]+' | sort -u | tr '\n' ' ')"
+  echo "default.sock inode: $(stat -c %i "$sock" 2>/dev/null || echo none)"
   echo "app data: $(find "$appdata" -printf '%P %s %T@\n' 2>/dev/null | sort | md5sum | cut -c1-12)"
 }
 isolation_before=$(isolation_state)
-labelled() { docker ps -aq --filter label=shellherd-test=1 2>/dev/null | sort; }
 
 sandbox_step() {
   local t0=$SECONDS why
   if ! run_step sandbox bash "$self" __box bash "$self" __box_check; then
     why=$(grep '^REASON: ' "$out/sandbox.log" | tail -n 1 | sed 's/^REASON: //')
-    fail sandbox "$out/sandbox.log" "${why:-the sandbox did not start}"
+    fail sandbox "$out/sandbox.log" "${why:-the sandbox did not start: $(tail -n 1 "$out/sandbox.log")}"
   fi
   passed sandbox "$t0"
 }
@@ -450,11 +456,13 @@ if want full; then
   while IFS= read -r s; do
     [ -n "$s" ] && echo "NOTE skipped: $s"
   done < <(tests_in "$out/test-all.json" skipped)
-  containers_before=$(labelled)
-  flutter_step test-docker flutter test --no-pub -t docker --file-reporter "json:$out/test-docker.json"
+  # DockerSshd labels its containers with this run's id, so another session's Docker tests
+  # running at the same time never count here.
+  run_id="verify-$$-$(date +%s%N)"
+  flutter_step test-docker env SHELLHERD_TEST_RUN="$run_id" flutter test --no-pub -t docker --file-reporter "json:$out/test-docker.json"
   t0=$SECONDS
-  new=$(comm -13 <(echo "$containers_before") <(labelled))
-  [ -z "$new" ] || fail leftovers /dev/null "Docker containers labelled shellherd-test=1 left behind: $(tr '\n' ' ' <<<"$new")"
+  new=$(docker ps -aq --filter "label=shellherd-test-run=$run_id")
+  [ -z "$new" ] || fail leftovers /dev/null "Docker containers of this run (label shellherd-test-run=$run_id) left behind: $(tr '\n' ' ' <<<"$new")"
   passed leftovers "$t0"
   isolation_step
 fi
@@ -469,7 +477,7 @@ if want run; then
     if [ -z "$why" ] && ! grep -q '^✓ Built build/linux' "$out/run.log"; then
       why="the Linux build failed"
     fi
-    [ -n "$why" ] || why=$(first_error "$out/run.json")
+    [ -n "$why" ] || why=$(first_error "$out/run.log" "$out/run.json")
     fail run "$out/run.log" "${why:-exit code without a test error}"
   fi
   passed run "$t0"
@@ -542,8 +550,11 @@ if want release; then
     jq -e '.assets | length == 1 and .[0].name == "shellherd.apk"' "$out/release.json" >/dev/null ||
       fail release "$out/release.json" "the release does not have exactly one asset, shellherd.apk"
     digest="sha256:$(sha256sum "$apk_file" | cut -d' ' -f1)"
-    jq -e --arg d "$digest" '.assets[0].digest == $d' "$out/release.json" >/dev/null ||
-      fail release "$out/release.json" "shellherd.apk on the release is not the local APK"
+    remote=$(jq -r '.assets[0].digest // empty' "$out/release.json")
+    if [ -z "$remote" ]; then # older gh has no digest: hash the asset itself
+      remote="sha256:$(gh release download "v$name" --repo "$slug" -p shellherd.apk -O - | sha256sum | cut -d' ' -f1)"
+    fi
+    [ "$remote" = "$digest" ] || fail release /dev/null "shellherd.apk on the release ($remote) is not the local APK ($digest)"
     jq -e --arg c "Covers $name" '(.body | startswith($c)) and (.body | test("(?m)^#+ *Install"))' "$out/release.json" >/dev/null ||
       fail release "$out/release.json" "the notes do not start with 'Covers $name' or have no Install section"
     echo "NOTE release v$name exists: checked against it"
