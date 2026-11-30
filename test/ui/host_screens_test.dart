@@ -834,6 +834,26 @@ void main() {
       expect(secrets.values, isEmpty, reason: 'its key is deleted too');
     });
 
+    testWidgets('a key that cannot be deleted does not stop the rest, and '
+        'says so', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      secrets.failDeletes = true;
+      await remove(tester, host);
+      await untilFound(
+        tester,
+        find.text(
+          'Removed label-h1, but cannot delete its private key and its '
+          'password.',
+        ),
+      );
+      expect(await services.hosts.list(), isEmpty);
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
+      expect(notify.syncs, [false], reason: 'its watcher stops');
+      expect(find.text('No hosts yet. Add your PC.'), findsOneWidget);
+    });
+
     testWidgets('Cancel removes nothing', (tester) async {
       final host = await savedHost();
       await pumpApp(tester);

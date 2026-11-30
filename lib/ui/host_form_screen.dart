@@ -297,9 +297,16 @@ class _HostFormScreenState extends State<HostFormScreen> {
       return;
     }
     await _run('Cannot remove the host', () async {
-      await _services.removeHost(host);
+      final left = await _services.removeHost(host);
       await _syncNotify();
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (left.isNotEmpty) {
+        final what = left.length == 1
+            ? left.single
+            : '${left.take(left.length - 1).join(', ')} and ${left.last}';
+        _snack('Removed ${host.label}, but cannot delete $what.');
+      }
+      Navigator.of(context).pop();
     });
   }
 

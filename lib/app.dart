@@ -119,11 +119,29 @@ class AppServices {
 
   /// Removes [host] and what only it uses: its key or password, and the
   /// trusted server key unless another host connects to the same server.
-  Future<void> removeHost(Host host) async {
+  /// Throws only if the host stays. Once it is gone, each of the others is
+  /// tried even if one before failed; returns what could not be deleted.
+  Future<List<String>> removeHost(Host host) async {
     await hosts.remove(host.id);
-    if (host.keyId case final keyId?) await keys.delete(keyId);
-    await keys.deletePassword(host.id);
-    await forgetUnusedServerKey(host.address, host.port);
+    final left = <String>[];
+    Future<void> delete(String what, Future<void> Function() step) async {
+      try {
+        await step();
+      } catch (e) {
+        debugPrint('shellherd: cannot delete $what of ${host.id}: $e');
+        left.add(what);
+      }
+    }
+
+    if (host.keyId case final keyId?) {
+      await delete('its private key', () => keys.delete(keyId));
+    }
+    await delete('its password', () => keys.deletePassword(host.id));
+    await delete(
+      'the trusted server key',
+      () => forgetUnusedServerKey(host.address, host.port),
+    );
+    return left;
   }
 
   /// Forgets the trusted key of [address] and [port] unless a saved host
