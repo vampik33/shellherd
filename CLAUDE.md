@@ -8,7 +8,8 @@ this file adds only what agents need. Area rules are in `.claude/rules/`.
 ## Commands
 
 ```sh
-xvfb-run -a flutter run -d linux   # no display; send q on stdin to quit
+.claude/skills/verify/verify.sh    # before a commit: picks its tiers from the diff
+xvfb-run -a flutter run -d linux   # by hand only (your hosts and keyring); q on stdin quits
 ```
 
 The full `flutter test` takes about 90 s.
@@ -29,6 +30,7 @@ The full `flutter test` takes about 90 s.
   foreground-service isolate (background_service.dart)
 - lib/ui: host list, host form, host-key and Tailscale check dialogs
 - test/support: fakes, throwaway servers and wait helpers for the tests
+- integration_test: the run check of the real Linux app (verify skill)
 
 ## Rules
 
@@ -38,3 +40,12 @@ The full `flutter test` takes about 90 s.
 - Never touch the user's own herdr or herdr-core, in tests or by hand: run
   `hc` without the `HC_TERMINAL_*` variables and with `HC_SESSION=<name>`
   (`HcTestSession` does).
+- Before every commit that touches `lib/`, `test/`, `integration_test/`,
+  `linux/`, `android/`, `assets/` or `pubspec.*`, run the `verify` skill.
+  Plain `flutter test` never starts the built app; `verify.sh run` does.
+- Don't start the Linux app outside the verify sandbox to check a change: a
+  host added in its form uses the default herdr and herdr-core session, the
+  user's own.
+- No Android device or emulator here: a change to `android/` or
+  `lib/notify/background_service.dart` says in its report what was checked
+  on a phone, or that nothing was.

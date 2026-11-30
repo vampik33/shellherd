@@ -103,6 +103,17 @@ sudo usermod -aG docker $USER   # gives root-equivalent access
 Until you log in again, a shell without the docker group runs the suite as
 `sg docker -c "flutter test"`.
 
+`.claude/skills/verify/verify.sh` runs what fits the change: the pair above,
+the live tests in a bubblewrap sandbox, and the Linux app itself from
+`main()` under Xvfb (see its `SKILL.md`). Besides the packages above it needs:
+
+```sh
+sudo apt install bubblewrap xvfb xauth dbus gnome-keyring python3-dbus python3-gi imagemagick jq
+```
+
+On Ubuntu 24.04 (`kernel.apparmor_restrict_unprivileged_userns=1`) bwrap also
+needs an AppArmor profile that lets `/usr/bin/bwrap` use user namespaces.
+
 ### Contributing
 
 - Work on a branch and open a pull request; pull requests are merged with

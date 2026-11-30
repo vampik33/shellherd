@@ -16,3 +16,6 @@ paths:
   for a widget only the next screen has (`app_flow_live_test`, #9).
 - Some test files are not `dart format`-clean: format only the lines you
   change.
+- A value that reaches the test beside the thing under test (a server's
+  stdout, a file, a process list) is waited for, not read at once; helpers
+  signal and count only processes the test started.
