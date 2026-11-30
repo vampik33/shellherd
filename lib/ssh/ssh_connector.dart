@@ -138,7 +138,7 @@ class SshConnector {
         SshAuth.key => _Login(identities: await keys.identities(host.keyId!)),
         SshAuth.password => _Login(
           password:
-              await keys.password(host.id) ??
+              await keys.password(host.passwordSlot!) ??
               (throw StateError('no saved password')),
         ),
         // Only the "none" method: Tailscale SSH needs nothing more.

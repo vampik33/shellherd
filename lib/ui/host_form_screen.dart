@@ -40,7 +40,6 @@ class _HostFormScreenState extends State<HostFormScreen> {
     text: widget.host?.moshServer ?? Host.defaultMoshServer,
   );
 
-  /// Also where the password is saved, before the host is.
   late final _id = widget.host?.id ?? randomId();
   late SshAuth _auth = widget.host?.auth ?? SshAuth.key;
 
@@ -95,7 +94,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
     var hasPassword = false;
     if (host.auth == SshAuth.password) {
       try {
-        hasPassword = await _services.keys.password(host.id) != null;
+        hasPassword = await _services.keys.password(host.passwordSlot!) != null;
       } on SecretStoreException {
         unreadable = true;
       } catch (_) {
@@ -236,6 +235,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
       final moshServer = _moshServer.text.trim();
       // All of it before the first await: the fields stay editable while
       // the save runs, and what is saved is what is compared below.
+      final password = byPassword ? _password.text : '';
       final host = Host(
         id: _id,
         label: _label.text.trim(),
@@ -244,6 +244,11 @@ class _HostFormScreenState extends State<HostFormScreen> {
         user: _user.text.trim(),
         auth: _auth,
         keyId: keyId,
+        passwordId: password.isNotEmpty
+            ? randomId()
+            : byPassword
+            ? old?.passwordId
+            : null,
         herdrKind: _herdrKind,
         herdrSession: old?.herdrSession,
         herdrSocket: old?.herdrSocket,
@@ -251,40 +256,47 @@ class _HostFormScreenState extends State<HostFormScreen> {
         moshServer: moshServer.isEmpty ? Host.defaultMoshServer : moshServer,
         notify: _notify,
       );
-      final password = byPassword ? _password.text : '';
-      // First, so that no saved host lacks its password. A failed save puts
-      // the previous one back: the old host must not get the new password.
-      String? previous;
+      final oldKey = old?.keyId != keyId ? old?.keyId : null;
+      final oldSlot = old?.passwordSlot != host.passwordSlot
+          ? old?.passwordSlot
+          : null;
+      // What the save stops using goes on the keystore's list first, so
+      // that a crash before its delete leaves it to the next start.
+      await _services.keys.mayBeUnused(keyId: oldKey, passwordSlot: oldSlot);
+      // A new password goes to a slot of its own before the host is saved:
+      // no saved host lacks its password, and the host as it was, which a
+      // watcher may still log in to, keeps reading the old one.
       if (password.isNotEmpty) {
-        if (old != null) previous = await _services.keys.password(_id);
-        await _services.keys.savePassword(_id, password);
+        await _services.keys.savePassword(host.passwordSlot!, password);
       }
       try {
-        await _services.hosts.save(host);
+        // Only over the host this form opened: another form may have saved
+        // it since, with a key or password this save would leave behind.
+        await _services.hosts.save(host, expected: old);
       } catch (_) {
         if (password.isNotEmpty) {
-          await (previous == null
-                  ? _services.keys.deletePassword(_id)
-                  : _services.keys.savePassword(_id, previous))
+          await _services.keys
+              .deletePassword(host.passwordSlot!)
               .catchError((Object _) {});
         }
         rethrow;
       }
       _unsavedKeys.remove(keyId); // the host owns it now
+      await _services.keys.inUse(keyId: keyId, passwordSlot: host.passwordSlot);
       // The host is saved: what fails from here on is only left behind.
       final left = <String>[];
-      if (old?.keyId case final oldKey? when oldKey != keyId) {
+      if (oldKey != null) {
         await cleanUp(
           left,
           'its old private key',
           () => _services.keys.delete(oldKey),
         );
       }
-      if (!byPassword) {
+      if (oldSlot != null) {
         await cleanUp(
           left,
           'its old password',
-          () => _services.keys.deletePassword(_id),
+          () => _services.keys.deletePassword(oldSlot),
         );
       }
       if (old != null &&

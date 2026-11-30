@@ -21,6 +21,7 @@ import 'package:shellherd/ssh/known_hosts.dart';
 import 'package:shellherd/ssh/secret_store.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
 import 'package:shellherd/terminal/terminal_screen.dart';
+import 'package:shellherd/ui/host_form_screen.dart';
 import 'package:shellherd/ui/host_list_screen.dart';
 
 import '../support/live_widgets.dart';
@@ -70,7 +71,13 @@ void main() {
       return probeAnswers[address]?.call() ?? Future.value(false);
     };
   });
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() async {
+    // A form that closed with the test may still delete an unsaved key,
+    // which also writes the keystore's list in dir.
+    await pumpEventQueue();
+    await services.keys.leftNames();
+    await dir.delete(recursive: true);
+  });
 
   const trusted = HostKey('ssh-ed25519', 'SHA256:the-server');
 
@@ -93,7 +100,20 @@ void main() {
       mosh: mosh,
     );
     await services.hosts.save(host);
+    await services.keys.inUse(keyId: host.keyId);
     return host;
+  }
+
+  /// What the next start of the app does with the keys and passwords left:
+  /// this process no longer runs then.
+  Future<void> nextStart() async {
+    final later = AppServices(
+      dataDir: dir,
+      secrets: secrets,
+      hosts: hosts,
+      processRunning: (_) => false,
+    );
+    await later.deleteLeft(await later.leftSecrets());
   }
 
   Future<void> pumpApp(WidgetTester tester) async {
@@ -430,10 +450,7 @@ void main() {
     await tapText(tester, 'Save');
     await untilFound(
       tester,
-      find.text(
-        'Saved label-h1, but cannot delete its old private key and its old '
-        'password.',
-      ),
+      find.text('Saved label-h1, but cannot delete its old private key.'),
     );
     await untilGone(tester, hostField('Label'));
     secrets.failDeletes = false;
@@ -443,6 +460,77 @@ void main() {
       await services.keys.ids(),
       unorderedEquals([host.keyId, saved.keyId]),
     );
+    // The next start deletes it.
+    await nextStart();
+    expect(await services.keys.ids(), [saved.keyId]);
+  });
+
+  group('a form whose host changed since it opened', () {
+    /// Opens two forms on [host]; the one on top renames it and saves.
+    Future<void> renameFromAnotherForm(WidgetTester tester, Host host) async {
+      final navigator = services.navigatorKey.currentState!;
+      for (var i = 0; i < 2; i++) {
+        unawaited(
+          navigator.push(
+            MaterialPageRoute<void>(
+              builder: (_) => HostFormScreen(services, host: host),
+            ),
+          ),
+        );
+      }
+      // The form below is offstage once the one on top is in.
+      await until(
+        tester,
+        () =>
+            hostField('Label').evaluate().length == 1 &&
+            publicLine().evaluate().isNotEmpty,
+        'the form on top',
+      );
+      await tester.enterText(hostField('Label'), 'renamed');
+      await tapText(tester, 'Save');
+      await until(
+        tester,
+        () =>
+            hostField('Label').evaluate().length == 1 &&
+            find.widgetWithText(TextFormField, host.label).evaluate().isNotEmpty,
+        'the form below',
+      );
+    }
+
+    testWidgets('saves nothing, and its new key goes when it is left', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await renameFromAnotherForm(tester, host);
+      await tapText(tester, 'Generate key');
+      await untilFound(tester, find.text('Replace'));
+      await tapText(tester, 'Replace');
+      await until(tester, () => secrets.values.length == 2, 'the new key');
+      await untilGone(tester, find.text('Replace'));
+      await tapText(tester, 'Save');
+      await untilFound(tester, find.textContaining('changed since'));
+      final saved = (await services.hosts.list()).single;
+      expect(saved.label, 'renamed');
+      expect(saved.keyId, host.keyId);
+
+      await tester.tap(find.byType(BackButton));
+      await untilGone(tester, hostField('Label'));
+      await until(tester, () => secrets.values.length == 1, 'the new key gone');
+      expect(await services.keys.ids(), [host.keyId]);
+    });
+
+    testWidgets('removes nothing', (tester) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await renameFromAnotherForm(tester, host);
+      await tester.tap(find.byTooltip('Remove host'));
+      await untilFound(tester, find.text('Remove'));
+      await tapText(tester, 'Remove');
+      await untilFound(tester, find.textContaining('changed since'));
+      expect((await services.hosts.list()).single.label, 'renamed');
+      expect(await services.keys.ids(), [host.keyId]);
+    });
   });
 
   testWidgets('leaving an edit keeps the old key and drops the new one', (
@@ -1062,15 +1150,35 @@ void main() {
       await remove(tester, host);
       await untilFound(
         tester,
-        find.text(
-          'Removed label-h1, but cannot delete its private key and its '
-          'password.',
-        ),
+        find.text('Removed label-h1, but cannot delete its private key.'),
       );
       expect(await services.hosts.list(), isEmpty);
       expect(await services.knownHosts.lookup(host.address, 22), isNull);
       expect(notify.syncs, [false], reason: 'its watcher stops');
       expect(find.text('No hosts yet. Add your PC.'), findsOneWidget);
+      secrets.failDeletes = false;
+      await nextStart();
+      expect(secrets.values, isEmpty, reason: 'the next start deletes it');
+    });
+
+    testWidgets('puts its key on the list before the host goes', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      final gate = hosts.gate = Completer<void>();
+      await tester.tap(find.byTooltip('Remove host'));
+      await untilFound(tester, find.text('Remove'));
+      await tapText(tester, 'Remove');
+      await until(tester, () => hosts.waiting == 1, 'the remove');
+      // A crash now leaves the key to the next start.
+      expect((await services.keys.leftNames()).keys, ['ssh-key.${host.keyId}']);
+      hosts.gate = null;
+      gate.complete();
+      await untilGone(tester, hostField('Label'));
+      expect(secrets.values, isEmpty);
+      expect(await services.keys.leftNames(), isEmpty);
     });
 
     testWidgets('Cancel removes nothing', (tester) async {
@@ -1099,6 +1207,7 @@ void main() {
       );
       await services.keys.savePassword(host.id, password);
       await services.hosts.save(host);
+      await services.keys.inUse(passwordSlot: host.passwordSlot);
       return host;
     }
 
@@ -1126,7 +1235,7 @@ void main() {
       final saved = (await services.hosts.list()).single;
       expect(saved.auth, SshAuth.password);
       expect(saved.keyId, isNull);
-      expect(await services.keys.password(saved.id), 'hunter 2');
+      expect(await services.keys.password(saved.passwordSlot!), 'hunter 2');
       expect(await services.keys.ids(), isEmpty);
       final file = File('${dir.path}/hosts.json').readAsStringSync();
       expect(file, isNot(contains('hunter')));
@@ -1148,7 +1257,33 @@ void main() {
       await tester.enterText(hostField('Password'), 'new pw');
       await tapText(tester, 'Save');
       await untilGone(tester, hostField('Label'));
-      expect(await services.keys.password(host.id), 'new pw');
+      final saved = (await services.hosts.list()).single;
+      expect(await services.keys.password(saved.passwordSlot!), 'new pw');
+      expect(await services.keys.password(host.id), isNull);
+    });
+
+    testWidgets('while a new password is saved, the host as it was still '
+        'reads its old one', (tester) async {
+      final host = await savedPasswordHost();
+      await pumpApp(tester);
+      await openPasswordEdit(tester, host);
+      await tester.enterText(hostField('Address'), 'new.example');
+      await tester.enterText(hostField('Password'), 'new pw');
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => hosts.waiting == 1, 'the save');
+      // What a watcher of the host as it was logs in to pc.example with.
+      expect(await services.keys.password(host.id), 'old pw');
+      // A crash now leaves the next start to sort out both slots.
+      expect(await services.keys.leftNames(), hasLength(2));
+      hosts.gate = null;
+      gate.complete();
+      await untilGone(tester, hostField('Label'));
+      final saved = (await services.hosts.list()).single;
+      expect(await services.keys.password(saved.passwordSlot!), 'new pw');
+      expect(await services.keys.password(host.id), isNull);
+      expect(secrets.values.keys, ['ssh-password.${saved.passwordSlot}']);
+      expect(await services.keys.leftNames(), isEmpty);
     });
 
     testWidgets('saves the fields as they were when Save was tapped', (
@@ -1160,17 +1295,18 @@ void main() {
       await openPasswordEdit(tester, host);
       await tester.enterText(hostField('Address'), 'new.example');
       await tester.enterText(hostField('Password'), 'new pw');
-      // Save reads the old password first; the fields stay editable.
-      final gate = secrets.readGate = Completer<void>();
+      // Save writes the new password first; the fields stay editable.
+      final gate = secrets.writeGate = Completer<void>();
       await tapText(tester, 'Save');
-      await until(tester, () => secrets.waitingReads == 1, 'the read');
+      await until(tester, () => secrets.waitingWrites == 1, 'the write');
       await tester.enterText(hostField('Address'), host.address);
-      secrets.readGate = null;
+      secrets.writeGate = null;
       gate.complete();
       await untilGone(tester, hostField('Label'));
-      expect((await services.hosts.list()).single.address, 'new.example');
+      final saved = (await services.hosts.list()).single;
+      expect(saved.address, 'new.example');
       expect(await services.knownHosts.lookup(host.address, 22), isNull);
-      expect(await services.keys.password(host.id), 'new pw');
+      expect(await services.keys.password(saved.passwordSlot!), 'new pw');
     });
 
     testWidgets('a failed save keeps the old host and its password', (
@@ -1186,6 +1322,7 @@ void main() {
       await untilFound(tester, find.textContaining('Cannot save the host'));
       expect((await services.hosts.list()).single.address, 'pc.example');
       expect(await services.keys.password(host.id), 'old pw');
+      expect(secrets.values.keys, ['ssh-password.p1'], reason: 'no new slot');
     });
 
     testWidgets('a host file that cannot be read keeps the old password', (
@@ -1243,7 +1380,7 @@ void main() {
       final saved = (await services.hosts.list()).single;
       expect(saved.auth, SshAuth.password);
       expect(await services.keys.ids(), isEmpty);
-      expect(await services.keys.password(host.id), 'pw');
+      expect(await services.keys.password(saved.passwordSlot!), 'pw');
     });
 
     testWidgets('a password host that moves to a key loses its password', (
@@ -1874,10 +2011,12 @@ class _ControlledHosts extends HostStore {
   }
 
   @override
-  Future<void> save(Host host) => _gated(() => super.save(host));
+  Future<void> save(Host host, {Host? expected}) =>
+      _gated(() => super.save(host, expected: expected));
 
   @override
-  Future<void> remove(String id) => _gated(() => super.remove(id));
+  Future<void> remove(String id, {Host? expected}) =>
+      _gated(() => super.remove(id, expected: expected));
 }
 
 /// Makes the next write of hosts.json in [dir] fail: a directory takes the

@@ -20,13 +20,19 @@ import 'ui/tailscale_check_dialog.dart';
 
 /// The stores and the connector that the screens share.
 class AppServices {
-  /// [hosts] replaces the store on hosts.json, for tests.
+  /// [hosts] replaces the store on hosts.json and [processRunning] how
+  /// [KeyStore] tells a running process, for tests.
   AppServices({
     required Directory dataDir,
     required SecretStore secrets,
     HostStore? hosts,
+    bool Function(int pid)? processRunning,
   }) : hosts = hosts ?? HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
-       keys = KeyStore(secrets),
+       keys = KeyStore(
+         secrets,
+         left: JsonFile(File('${dataDir.path}/left-secrets.json')),
+         running: processRunning,
+       ),
        knownHosts = KnownHosts(
          JsonFile(File('${dataDir.path}/known_hosts.json')),
        ),
@@ -141,19 +147,49 @@ class AppServices {
   /// trusted server key unless another host connects to the same server.
   /// Throws only if the host stays. Once it is gone, each of the others is
   /// tried even if one before failed; returns what could not be deleted.
+  /// Throws [HostChangedException] if the saved host is no longer [host].
   Future<List<String>> removeHost(Host host) async {
-    await hosts.remove(host.id);
+    // On the keystore's list first: a crash before the deletes leaves them
+    // to the next start.
+    await keys.mayBeUnused(keyId: host.keyId, passwordSlot: host.passwordSlot);
+    await hosts.remove(host.id, expected: host);
     final left = <String>[];
     if (host.keyId case final keyId?) {
       await cleanUp(left, 'its private key', () => keys.delete(keyId));
     }
-    await cleanUp(left, 'its password', () => keys.deletePassword(host.id));
+    if (host.passwordSlot case final slot?) {
+      await cleanUp(left, 'its password', () => keys.deletePassword(slot));
+    }
     await cleanUp(
       left,
       'the trusted server key',
       () => forgetUnusedServerKey(host.address, host.port),
     );
     return left;
+  }
+
+  /// The keys and passwords that a run before this one may have left
+  /// (see [KeyStore]), with the saved hosts, read now: main reads them
+  /// before the first screen, so that nothing this run stores is among
+  /// them. Null when they cannot be read; that is only logged.
+  Future<LeftSecrets?> leftSecrets() async {
+    try {
+      return (names: await keys.leftNames(), hosts: await hosts.list());
+    } catch (e) {
+      debugPrint('shellherd: cannot read the keys left before: $e');
+      return null;
+    }
+  }
+
+  /// Deletes those of [left] that no saved host uses. A failure is only
+  /// logged.
+  Future<void> deleteLeft(LeftSecrets? left) async {
+    if (left == null) return;
+    try {
+      await keys.deleteLeft(left.names, left.hosts);
+    } catch (e) {
+      debugPrint('shellherd: cannot delete the keys left before: $e');
+    }
   }
 
   /// Forgets the trusted key of [address] and [port] unless a saved host
@@ -166,6 +202,9 @@ class AppServices {
     if (!shared) await knownHosts.forget(address, port);
   }
 }
+
+/// What [AppServices.deleteLeft] works on.
+typedef LeftSecrets = ({Map<String, int> names, List<Host> hosts});
 
 /// Runs one cleanup [step] after a change that is done already. A failure
 /// is logged and adds [what] to [left], and the next step still runs.

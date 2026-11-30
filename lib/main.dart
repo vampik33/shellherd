@@ -18,7 +18,10 @@ Future<void> main() async {
     secrets: SecureSecretStore(),
   );
   unawaited(services.chatDetails.load());
+  // Before the first screen: a form could store a key or password soon after.
+  final left = await services.leftSecrets();
   runApp(ShellherdApp(services));
+  unawaited(services.deleteLeft(left));
   // Notifications set up after the first screen, so they cannot hold it up.
   // The host's own OS: a debug build can emulate another target platform.
   final android = Platform.isAndroid;
