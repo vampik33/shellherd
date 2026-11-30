@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:xterm/xterm.dart';
 
+import '../bounded_open.dart';
 import 'terminal_binding.dart';
 
 /// How a shell session ended. [lost] means the connection dropped.
@@ -83,11 +84,11 @@ class SshShellSession implements ShellSession {
     final height = terminal.viewHeight;
     try {
       // dartssh2 waits for a channel open with no deadline of its own.
-      shell = await client
-          .shell(
-            pty: SSHPtyConfig(width: width, height: height),
-          )
-          .timeout(timeout);
+      shell = await boundedOpen(
+        client.shell(pty: SSHPtyConfig(width: width, height: height)),
+        timeout,
+        (late) => late.channel.destroy(),
+      );
     } catch (_) {
       // Also ends a shell channel that opens late: close() fails the pending
       // open and destroys the channels already open.
