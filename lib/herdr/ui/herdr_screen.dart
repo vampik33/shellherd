@@ -220,7 +220,13 @@ class _HerdrScreenState extends State<HerdrScreen> {
       if (snapshot == null) {
         return switch (state) {
           LinkNoServer() || LinkFailed() => const SizedBox.shrink(),
-          _ => const Center(child: CircularProgressIndicator()),
+          LinkOffline() ||
+          LinkConnecting() ||
+          LinkSyncing() ||
+          LinkLive() ||
+          LinkReconnecting() => const Center(
+            child: CircularProgressIndicator(),
+          ),
         };
       }
       return Opacity(
