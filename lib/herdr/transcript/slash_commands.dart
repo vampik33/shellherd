@@ -208,8 +208,9 @@ String slashCommandsCommand(String? cwd) {
 
 /// A path that a plugin's manifest names, for [claudePluginPathsCommand]:
 /// `c` for a command file or directory, `s` for a skills directory, `f`
-/// for the file of a command of its map.
-typedef PluginPath = (String kind, String path);
+/// for the file of a command of its map; the plugin's directory, and the
+/// path.
+typedef PluginPath = (String kind, String root, String path);
 
 /// The paths that the manifests of the plugins counting in [output] of
 /// [slashCommandsCommand] for [cwd] name: their commands (`commands`, a
@@ -220,16 +221,16 @@ typedef PluginPath = (String kind, String path);
 List<PluginPath> claudePluginPaths(String output, {String? cwd}) {
   final records = _records(output);
   return {
-    for (final (:plugin, :manifest) in _manifests(
+    for (final MapEntry(key: dir, value: (:plugin, :manifest)) in _manifests(
       records,
       _countingPlugins(records, cwd),
-    ).values) ...[
-      for (final c in manifest.commands) ('c', c),
-      for (final s in manifest.skills) ('s', s),
+    ).entries) ...[
+      for (final c in manifest.commands) ('c', dir, c),
+      for (final s in manifest.skills) ('s', dir, s),
       for (final c in manifest.mapped)
         if (c.source case final s?
             when slashCommandName.hasMatch('$plugin:${c.name}'))
-          ('f', s),
+          ('f', dir, s),
     ],
   }.take(100).toList();
 }
@@ -244,43 +245,73 @@ List<PluginPath> claudePluginPaths(String output, {String? cwd}) {
 ///   directory in it, at most 200;
 /// - `plugin-source`: the file of a command of a manifest's map.
 ///
-/// Each with its frontmatter, as [_emitMd] prints it. A path that
-/// [_quotable] does not take, or of another kind, is left out.
+/// Each with its frontmatter, as [_emitMd] prints it, and only where it
+/// lies in its plugin's directory with links resolved, as Claude Code
+/// takes a manifest's paths: the path, each `SKILL.md` of a skills
+/// directory, and in a directory of commands, which links the walk does
+/// not follow. Where `realpath` is missing, a file that is a link is left
+/// out. A path that [_quotable] does not take, or of another kind, is left
+/// out.
 String claudePluginPathsCommand(List<PluginPath> paths) {
   final inner = [
     ..._record,
     ..._emitMd,
     ..._walkPlugin,
+    'unset CDPATH',
+    'dir_real() { (cd -P -- "\$1" 2>/dev/null && pwd); }',
+    // The file or directory $1 with links resolved; fails where it
+    // cannot tell.
+    'real_of() {',
+    '  if [ -d "\$1" ]; then dir_real "\$1"; return; fi',
+    '  if [ -L "\$1" ]; then realpath -- "\$1" 2>/dev/null; return; fi',
+    '  rd=\$(dir_real "\$(dirname -- "\$1")") || return 1',
+    '  printf %s "\$rd/\$(basename -- "\$1")"',
+    '}',
+    // $2 lies in $1, the plugin's directory with links resolved.
+    'inside() {',
+    '  t=\$(real_of "\$2") || return 1',
+    '  case \$t in "\$1" | "\$1"/*) return 0 ;; esac',
+    '  return 1',
+    '}',
     'emit_command_path() {',
-    '  if [ -d "\$1" ]; then',
-    '    c=0; walk_plugin "\$1/." 0 2>/dev/null |',
+    '  inside "\$1" "\$2" || return 0',
+    '  if [ -d "\$2" ]; then',
+    '    c=0; walk_plugin "\$2/." 0 2>/dev/null |',
     '      head -n 200 | while IFS= read -r f; do emit_md plugin-command "\$f"; done',
     '  else',
-    '    case \$1 in *.md) emit_md plugin-command "\${1%/*}/./\${1##*/}" ;; esac',
+    '    case \$2 in *.md) emit_md plugin-command "\${2%/*}/./\${2##*/}" ;; esac',
     '  fi',
     '}',
     'emit_skill_root() {',
-    '  if [ -f "\$1/SKILL.md" ]; then emit_md plugin-skill "\$1/SKILL.md"; return; fi',
+    '  inside "\$1" "\$2" || return 0',
+    '  if [ -f "\$2/SKILL.md" ]; then',
+    '    inside "\$1" "\$2/SKILL.md" && emit_md plugin-skill "\$2/SKILL.md"',
+    '    return',
+    '  fi',
     '  n=0',
-    '  for f in "\$1"/*/SKILL.md; do',
+    '  for f in "\$2"/*/SKILL.md; do',
     '    n=\$((n + 1)); [ "\$n" -le 200 ] || return',
-    '    emit_md plugin-skill "\$f"',
+    '    inside "\$1" "\$f" && emit_md plugin-skill "\$f"',
     '  done',
     '}',
-    'while [ \$# -ge 2 ]; do',
-    '  case \$1 in',
-    '    c) emit_command_path "\$2" ;;',
-    '    s) emit_skill_root "\$2" ;;',
-    '    f) emit_md plugin-source "\$2" ;;',
-    '  esac',
-    '  shift 2',
+    'while [ \$# -ge 3 ]; do',
+    '  if r=\$(dir_real "\$2") && [ -n "\$r" ]; then',
+    '    case \$1 in',
+    '      c) emit_command_path "\$r" "\$3" ;;',
+    '      s) emit_skill_root "\$r" "\$3" ;;',
+    '      f) inside "\$r" "\$3" && emit_md plugin-source "\$3" ;;',
+    '    esac',
+    '  fi',
+    '  shift 3',
     'done',
     'exit 0',
   ].join('\n');
   final args = [
-    for (final (kind, path) in paths)
-      if (const {'c', 's', 'f'}.contains(kind) && _quotable(path))
-        ' ${shQuote(kind)} ${shQuote(path)}',
+    for (final (kind, root, path) in paths)
+      if (const {'c', 's', 'f'}.contains(kind) &&
+          _quotable(root) &&
+          _quotable(path))
+        ' ${shQuote(kind)} ${shQuote(root)} ${shQuote(path)}',
   ];
   return 'sh -c ${shQuote(inner)} sh${args.join()}';
 }

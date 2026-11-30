@@ -700,6 +700,96 @@ void main() {
         }
       });
 
+      test("a manifest's paths count only where they lie in the plugin with "
+          'links resolved, under each shell', () async {
+        final c = config.path;
+        final tool = '${root.path}/plugins/tool';
+        final out = '${root.path}/outside';
+        void link(String path, String target) =>
+            Link(path)..createSync(target, recursive: true);
+        put('$out/cmds/x.md', '');
+        put('$out/file.md', '');
+        put('$out/skills/s/SKILL.md', '---\n---\n');
+        put('$out/SKILL.md', '---\nname: whole\n---\n');
+        put('$out/src.md', '---\ndescription: out\n---\n');
+        put(
+          '$tool/.claude-plugin/plugin.json',
+          _json({
+            'commands': [
+              './linked-dir',
+              './linked.md',
+              './via/x.md',
+              './inner-alias',
+              './real/one.md',
+            ],
+            'skills': ['./linked-skills', './more', './root-link'],
+          }),
+        );
+        link('$tool/linked-dir', '$out/cmds');
+        link('$tool/linked.md', '$out/file.md');
+        link('$tool/via', '$out/cmds');
+        // A link that stays in the plugin counts.
+        put('$tool/real/one.md', '');
+        put('$tool/real/two.md', '');
+        link('$tool/inner-alias', '$tool/real');
+        link('$tool/linked-skills', '$out/skills');
+        put('$tool/more/in/SKILL.md', '---\n---\n');
+        link('$tool/more/away', '$out/skills/s');
+        Directory('$tool/root-link').createSync(recursive: true);
+        link('$tool/root-link/SKILL.md', '$out/SKILL.md');
+        final mapped = '${root.path}/plugins/mapped';
+        put(
+          '$mapped/.claude-plugin/plugin.json',
+          _json({
+            'commands': {
+              'src': {'source': './src.md'},
+            },
+          }),
+        );
+        link('$mapped/src.md', '$out/src.md');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+              'mapped@m': [
+                {'scope': 'user', 'installPath': mapped},
+              ],
+            },
+          }),
+        );
+        put(
+          '$c/settings.json',
+          '{"enabledPlugins": {"tool@m": true, "mapped@m": true}}',
+        );
+        for (final shell in await _shells()) {
+          Future<String> sh(String command) async {
+            final r = await Process.run(
+              shell.first,
+              [...shell.skip(1), '-c', command],
+              environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+            );
+            expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+            return r.stdout as String;
+          }
+
+          final first = await sh(slashCommandsCommand(null));
+          final paths = claudePluginPaths(first);
+          final more = await sh(claudePluginPathsCommand(paths));
+          final commands = parseSlashCommands('$first\n$more');
+          // Nor the map's command whose file lies outside: it does not
+          // load.
+          expect(_names(commands), [
+            'tool:in',
+            'tool:one',
+            'tool:two',
+          ], reason: '$shell');
+        }
+      });
+
       test('a command in a subdirectory is named by its path, as Claude '
           'Code does', () async {
         final c = config.path;
@@ -2065,15 +2155,15 @@ name = "mine"
           ),
         ),
         [
-          ('c', '$dir/cmds'),
-          ('c', '$dir/one.md'),
-          ('s', dir),
-          ('s', '$dir/more'),
+          ('c', dir, '$dir/cmds'),
+          ('c', dir, '$dir/one.md'),
+          ('s', dir, dir),
+          ('s', dir, '$dir/more'),
         ],
       );
       expect(
         claudePluginPaths(out(_json({'commands': './c', 'skills': './s'}))),
-        [('c', '$dir/c'), ('s', '$dir/s')],
+        [('c', dir, '$dir/c'), ('s', dir, '$dir/s')],
       );
       expect(
         claudePluginPaths(
@@ -2086,7 +2176,7 @@ name = "mine"
             }),
           ),
         ),
-        [('f', '$dir/x/go.md')],
+        [('f', dir, '$dir/x/go.md')],
       );
       expect(
         claudePluginPaths(out(_json({'commands': './c'}), on: false)),
@@ -2105,7 +2195,7 @@ name = "mine"
             r'"skills": ["..", "skills", "./a\\b", "./s\ty"]}',
           ),
         ),
-        [('c', '$dir/ok')],
+        [('c', dir, '$dir/ok')],
       );
       expect(
         claudePluginPaths(
@@ -2127,20 +2217,22 @@ name = "mine"
       expect(claudePluginPaths(out('{"commands": [$many]}')), hasLength(100));
     });
 
-    test("claudePluginPathsCommand passes each path after its kind, and none "
-        'the remote shell could misread', () {
+    test("claudePluginPathsCommand passes each path after its kind and its "
+        'plugin, and none the remote shell could misread', () {
       expect(
         claudePluginPathsCommand([
-          ('c', "/it's"),
-          ('s', r'/b\'),
-          ('f', '/c\nd'),
-          ('x', '/y'),
-          ('f', '/f.md'),
+          ('c', "/p's", "/p's/c"),
+          ('s', '/p', r'/p/b\'),
+          ('f', r'/q\', '/q/f.md'),
+          ('f', '/p', '/c\nd'),
+          ('x', '/p', '/y'),
+          ('f', '/p', '/p/f.md'),
         ]),
-        endsWith(" sh 'c' '/it'\\''s' 'f' '/f.md'"),
+        endsWith(" sh 'c' '/p'\\''s' '/p'\\''s/c' 'f' '/p' '/p/f.md'"),
       );
       expect(
-        claudePluginPathsCommand(const [('c', '/x')]).replaceAll(r"'\''", ''),
+        claudePluginPathsCommand(const [('c', '/x', '/x/c')])
+            .replaceAll(r"'\''", ''),
         isNot(contains(r'\')),
       );
     });
@@ -2160,7 +2252,7 @@ name = "mine"
       final r = await Process.run('fish', [
         '--no-config',
         '-c',
-        claudePluginPathsCommand([('c', dir)]),
+        claudePluginPathsCommand([('c', dir, dir)]),
       ]);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(
@@ -2369,7 +2461,7 @@ name = "mine"
       expect(_names(await lookup(AgentKind.claude, null)), ['tool:kept']);
       expect(commands, [
         slashCommandsCommand(null),
-        claudePluginPathsCommand([('c', '$tool/cmds')]),
+        claudePluginPathsCommand([('c', tool, '$tool/cmds')]),
       ]);
     });
 

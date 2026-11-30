@@ -53,7 +53,9 @@ paths:
   (`commands`: paths, or a map of names to a `source` file or inline
   `content`, which replace `commands/`) and more skill folders
   (`skills`, `.` its root, which add to `skills/`); those take a second
-  SSH exec (`claudePluginPathsCommand`). Not read: the components a
+  SSH exec (`claudePluginPathsCommand`), which reads each only where it
+  lies in the plugin with links resolved, as Claude Code requires (Codex
+  checks its manifest's roots by their text only, and so does the app). Not read: the components a
   marketplace entry adds, and a plugin root that is one skill without a
   `skills` key. Claude
   Code's own commands are a fixed list there, without the ones that open
