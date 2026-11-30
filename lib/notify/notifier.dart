@@ -201,13 +201,16 @@ class LocalNotifier implements Notifier {
   }
 
   /// The queue of [id]. Its first call waits until the plugin ids of its
-  /// other slots that an earlier run left are closed.
+  /// other slots that an earlier run left are closed, or the deadline.
   _LinuxQueue _newQueue(int id) {
     final left = [
       for (var slot = 1; slot < _linuxSlots; slot++)
         if (_linuxLeftover.remove(linuxSlotId(id, slot))) linuxSlotId(id, slot),
     ];
-    return _LinuxQueue(Future.wait(left.map(_close)));
+    return _LinuxQueue(
+      Future.wait(left.map(_close))
+          .timeout(_linuxDeadline, onTimeout: () => []),
+    );
   }
 
   /// Closes the notification of the Linux plugin id [pluginId]; a failure is

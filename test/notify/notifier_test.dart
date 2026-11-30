@@ -291,6 +291,15 @@ void main() {
           expect(linux.visible, isEmpty);
         });
 
+        test('a close of what an earlier run left that the desktop never '
+            'answers holds up the pane only until the deadline', () async {
+          await linux.show(id: linuxSlotId(id, 2), title: 'old');
+          final notifier = await init();
+          linux.cancelAnswer = Completer();
+          await notifier.show(host, alert);
+          expect(linux.shown, hasLength(2));
+        });
+
         // The plugin keeps one desktop id per notification.
         test('a show waits for an unanswered one: one alert', () async {
           final notifier = await init();
