@@ -232,6 +232,10 @@ class _HostFormScreenState extends State<HostFormScreen> {
     await _run('Cannot save the host', () async {
       final old = widget.host;
       final moshServer = _moshServer.text.trim();
+      final server = KnownHosts.entryOf(
+        _address.text.trim(),
+        int.parse(_port.text.trim()),
+      );
       final password = byPassword ? _password.text : '';
       // First, so that no saved host lacks its password. A failed save puts
       // the previous one back: the old host must not get the new password.
@@ -274,12 +278,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
         await _services.keys.delete(oldKey);
       }
       if (!byPassword) await _services.keys.deletePassword(_id);
-      if (old != null &&
-          KnownHosts.entryOf(old.address, old.port) !=
-              KnownHosts.entryOf(
-                _address.text.trim(),
-                int.parse(_port.text.trim()),
-              )) {
+      if (old != null && KnownHosts.entryOf(old.address, old.port) != server) {
         // The host is saved already; a key left behind is only stale.
         try {
           await _services.forgetUnusedServerKey(old.address, old.port);
