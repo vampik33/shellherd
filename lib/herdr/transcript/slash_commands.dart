@@ -1468,6 +1468,17 @@ String _unquote(String s) {
   return s;
 }
 
+/// A lookup whose second read, of the paths that plugin manifests name,
+/// failed: [found] is what the first read found, which lacks those.
+class SlashCommandsIncomplete implements Exception {
+  const SlashCommandsIncomplete(this.found, this.cause);
+  final List<SlashCommand> found;
+  final Object cause;
+
+  @override
+  String toString() => 'SlashCommandsIncomplete: $cause';
+}
+
 /// A [SlashCommandLookup] that runs [slashCommandsCommand] and then, where
 /// [claudePluginPaths] names any, [claudePluginPathsCommand], or for Codex
 /// [codexSkillsCommand] and then, where [codexPluginRoots] names any,
@@ -1514,11 +1525,12 @@ SlashCommandLookup slashCommandLookupBy(
       more = paths.isEmpty ? null : claudePluginPathsCommand(paths);
   }
   if (more != null) {
-    // One that fails leaves what the first read found.
     try {
       out = '$out\n${await run(more)}';
     } catch (e) {
-      debugPrint('shellherd: plugin skill lookup failed: $e');
+      // What the first read found, for want of better.
+      final found = await Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
+      throw SlashCommandsIncomplete(found, e);
     }
   }
   return Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
@@ -1632,9 +1644,12 @@ typedef _Want = ({AgentKind agent, String? cwd});
 
 /// The commands that a lookup found, for one screen. Reads again when the
 /// menu wants them for another agent or directory, with another lookup (a
-/// new link), or after [maxAge]; one read at a time. One wanted for another agent or directory while a read
-/// runs is read after it. A failed read keeps what was found before for the
-/// same agent and directory, and is tried again after [maxAge].
+/// new link), or after [maxAge]; one read at a time. One wanted for
+/// another agent or directory while a read runs is read after it. A failed
+/// read keeps what was found before for the same agent and directory, and
+/// is tried again after [maxAge]. So does a [SlashCommandsIncomplete] one
+/// with a whole read of the same lookup before; without one, it shows
+/// what it found.
 class SlashCommands extends ChangeNotifier {
   SlashCommands({
     this.maxAge = const Duration(minutes: 1),
@@ -1646,6 +1661,10 @@ class SlashCommands extends ChangeNotifier {
 
   var _found = const <SlashCommand>[];
   _Want? _foundKey;
+
+  /// The lookup of [_found], and whether its read was whole.
+  SlashCommandLookup? _foundLookup;
+  var _foundWhole = false;
   var _loading = false;
   var _failed = false;
   var _disposed = false;
@@ -1657,7 +1676,8 @@ class SlashCommands extends ChangeNotifier {
   (SlashCommandLookup, _Want)? _next;
 
   /// What the last read that did not fail found, when it was for [agent]
-  /// in [cwd]; empty otherwise. Another agent's commands, or another
+  /// in [cwd], or the part an incomplete read found without a whole one
+  /// before; empty otherwise. Another agent's commands, or another
   /// directory's project ones, are not these.
   List<SlashCommand> foundFor(AgentKind agent, String? cwd) =>
       _foundKey == (agent: agent, cwd: cwd) ? _found : const [];
@@ -1697,7 +1717,21 @@ class SlashCommands extends ChangeNotifier {
       if (_disposed) return;
       _found = List.unmodifiable(found);
       _foundKey = key;
+      _foundLookup = lookup;
+      _foundWhole = true;
       _failed = false;
+    } on SlashCommandsIncomplete catch (e) {
+      if (_disposed) return;
+      debugPrint('shellherd: slash command lookup incomplete: $e');
+      if (!(_foundWhole &&
+          _foundKey == key &&
+          identical(_foundLookup, lookup))) {
+        _found = List.unmodifiable(e.found);
+        _foundKey = key;
+        _foundLookup = lookup;
+        _foundWhole = false;
+      }
+      _failed = true;
     } catch (e) {
       if (_disposed) return;
       debugPrint('shellherd: slash command lookup failed: $e');

@@ -2420,15 +2420,27 @@ name = "mine"
       ),
     ].join('\n');
 
-    test("a failed read of a plugin's own skills roots keeps what the "
-        'first read found', () async {
+    /// What [lookup] throws for a second read that failed: what the first
+    /// found.
+    Future<List<String>> incomplete(Future<List<SlashCommand>> lookup) async {
+      try {
+        await lookup;
+      } on SlashCommandsIncomplete catch (e) {
+        expect(e.cause, isA<TimeoutException>());
+        return _names(e.found);
+      }
+      fail('the lookup did not fail');
+    }
+
+    test("a failed read of a plugin's own skills roots fails the lookup "
+        'with what the first read found', () async {
       final commands = <String>[];
       final lookup = slashCommandLookupBy((command) async {
         commands.add(command);
         if (commands.length == 1) return first;
         throw TimeoutException('second read');
       });
-      expect(_names(await lookup(AgentKind.codex, null)), ['mine']);
+      expect(await incomplete(lookup(AgentKind.codex, null)), ['mine']);
       expect(commands, [
         codexSkillsCommand(null),
         codexPluginRootsCommand(['$dir/w']),
@@ -2436,7 +2448,7 @@ name = "mine"
     });
 
     test("a Claude Code plugin's manifest paths take a second read; a "
-        'failed one keeps what the first read found', () async {
+        'failed one fails the lookup with what the first read found', () async {
       const tool = '/p/tool';
       final claude = [
         _settings('user-settings', {'tool@m': true}),
@@ -2458,7 +2470,7 @@ name = "mine"
         if (commands.length == 1) return claude;
         throw TimeoutException('second read');
       });
-      expect(_names(await lookup(AgentKind.claude, null)), ['tool:kept']);
+      expect(await incomplete(lookup(AgentKind.claude, null)), ['tool:kept']);
       expect(commands, [
         slashCommandsCommand(null),
         claudePluginPathsCommand([('c', tool, '$tool/cmds')]),
@@ -2770,6 +2782,58 @@ name = "mine"
       expect(asked, hasLength(3), reason: 'another link again');
       answer.complete(const []);
       await settle();
+    });
+
+    test('a read without its second part keeps the last whole read of the '
+        'same lookup, says it failed, and is tried again when old', () async {
+      Future<void> read(
+        SlashCommandLookup lookup,
+        List<SlashCommand> found, {
+        bool whole = true,
+      }) async {
+        answer = Completer();
+        commands.want(lookup, AgentKind.claude, '/p');
+        whole
+            ? answer.complete(found)
+            : answer.completeError(
+                SlashCommandsIncomplete(found, StateError('down')),
+              );
+        await settle();
+      }
+
+      // None whole yet: what the first part found shows.
+      await read(lookup, const [SlashCommand('a')], whole: false);
+      expect(commands.failed, isTrue);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
+      now = now.add(const Duration(minutes: 1));
+      await read(lookup, const [SlashCommand('a'), SlashCommand('b')]);
+      expect(commands.failed, isFalse);
+      now = now.add(const Duration(seconds: 59));
+      commands.want(lookup, AgentKind.claude, '/p');
+      expect(asked, hasLength(2), reason: 'still current');
+      now = now.add(const Duration(seconds: 1));
+      await read(lookup, const [SlashCommand('a')], whole: false);
+      expect(asked, hasLength(3));
+      expect(commands.failed, isTrue);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+        SlashCommand('b'),
+      ], reason: 'the last whole read');
+      commands.want(lookup, AgentKind.claude, '/p');
+      expect(asked, hasLength(3), reason: 'tried again only when old');
+
+      // Another link has no whole read yet.
+      Future<List<SlashCommand>> relinked(AgentKind agent, String? cwd) {
+        asked.add('relinked $cwd');
+        return answer.future;
+      }
+
+      await read(relinked, const [SlashCommand('c')], whole: false);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('c'),
+      ]);
     });
 
     test('another agent in the same directory reads again, and starts with '
