@@ -48,6 +48,16 @@ const _answerKeys = [('1', '1'), ('2', '2'), ('3', '3'), ('esc', 'esc')];
 class PaneDraft extends TextEditingController {
   PaneDraft({super.text});
 
+  /// A send of this draft is on its way, from this view of the pane or an
+  /// earlier one: no other starts until it ends.
+  bool get sending => _sending;
+  var _sending = false;
+  set sending(bool value) {
+    if (value == _sending) return;
+    _sending = value;
+    notifyListeners();
+  }
+
   bool get disposed => _disposed;
   var _disposed = false;
 
@@ -135,9 +145,8 @@ class _PaneScreenState extends State<PaneScreen> {
   late final PaneSender _sender;
   late final AppLifecycleListener _lifecycle;
   late final Listenable _changes;
-  late final _composer = widget.draft ?? TextEditingController();
+  late final _composer = widget.draft ?? PaneDraft();
   final _composerFocus = FocusNode();
-  var _sending = false;
 
   /// The agent's slash commands and skills on the host, for the menu.
   final _slash = SlashCommands();
@@ -427,8 +436,8 @@ class _PaneScreenState extends State<PaneScreen> {
   /// agent waiting at a question, which text and Enter would answer.
   Future<void> _submit(Pane? pane) async {
     final text = _composer.text;
-    if (_sending || pane == null || text.trim().isEmpty) return;
-    setState(() => _sending = true);
+    if (_composer.sending || pane == null || text.trim().isEmpty) return;
+    _composer.sending = true;
     try {
       final sent = await _guarded(
         () => _sender.prompt(text, toAgent: pane.agent != null),
@@ -436,11 +445,11 @@ class _PaneScreenState extends State<PaneScreen> {
       // The user may have typed on while it was on its way. The draft of
       // the screen below outlives this one: the text it sent must not wait
       // there for the next visit.
-      final draft = widget.draft;
-      final kept = mounted || (draft != null && !draft.disposed);
-      if (kept && sent && _composer.text == text) _composer.clear();
+      if (!_composer.disposed && sent && _composer.text == text) {
+        _composer.clear();
+      }
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (!_composer.disposed) _composer.sending = false;
     }
   }
 
@@ -760,7 +769,10 @@ class _PaneScreenState extends State<PaneScreen> {
           listenable: _composer,
           builder: (context, _) => IconButton.filled(
             tooltip: 'Send',
-            onPressed: _sending || pane == null || _composer.text.trim().isEmpty
+            onPressed:
+                _composer.sending ||
+                    pane == null ||
+                    _composer.text.trim().isEmpty
                 ? null
                 : () => unawaited(_submit(pane)),
             icon: const Icon(Icons.arrow_upward),

@@ -1207,6 +1207,40 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a pane opened again while its prompt is on its way cannot '
+        'send it twice', (tester) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p2');
+      await untilFound(tester, find.byType(PaneScreen));
+      final hold = herdr.holdInput = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'sent once');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+      await tester.pageBack();
+      await untilGone(tester, find.byType(PaneScreen));
+      await tester.tap(find.text('Codex CLI'));
+      await untilFound(tester, find.byType(PaneScreen));
+      String typed() =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+      IconButton send() => tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Send'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(typed(), 'sent once');
+      expect(send().onPressed, isNull, reason: 'the first is on its way');
+
+      herdr.holdInput = null;
+      hold.complete();
+      await until(tester, () => typed().isEmpty, 'the sent text to go');
+      expect(herdr.inputs, hasLength(1));
+      await tester.enterText(find.byType(TextField), 'next one');
+      await tester.pump();
+      expect(send().onPressed, isNotNull);
+      await close(tester);
+    });
+
     testWidgets('a prompt that lands after the screen went clears nothing', (
       tester,
     ) async {
