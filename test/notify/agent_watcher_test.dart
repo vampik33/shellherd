@@ -64,8 +64,12 @@ class _Links {
   final opened = <FakeLink>[];
   Object? failWith;
 
+  /// The links asked for, opened or not.
+  var attempts = 0;
+
   HerdrConnection connection() => HerdrConnection(
     () async {
+      attempts++;
       if (failWith case final error?) throw error;
       final link = FakeLink(_session(session));
       opened.add(link);
@@ -277,6 +281,20 @@ void main() {
       'the watcher to go live',
     );
 
+    /// Sends [event] and waits for the snapshot it brings, which the
+    /// watcher, listening first, has seen by then.
+    Future<void> nextSnapshot(void Function() event) async {
+      var seen = false;
+      void see() => seen = true;
+      watcher.connection.snapshot.addListener(see);
+      event();
+      await until(() => seen, 'the next snapshot');
+      watcher.connection.snapshot.removeListener(see);
+    }
+
+    void pushEvent() =>
+        links.opened.last.herdr.push('pane_agent_status_changed');
+
     test('the first snapshot does not notify', () async {
       watcher.dispose();
       links = _Links({'w1:p1': 'blocked'});
@@ -294,8 +312,7 @@ void main() {
       links.change({'w1:p1': 'blocked'});
       await until(() => notifier.shown.isNotEmpty, 'a notification');
       // Another event with the same status.
-      links.opened.last.herdr.push('pane_agent_status_changed');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await nextSnapshot(pushEvent);
       expect(_shown(notifier), [('h', 'w1:p1', AgentStatus.blocked)]);
     });
 
@@ -319,7 +336,7 @@ void main() {
       expect(notifier.cancelled, [('h', 'w1:p1')]);
       links.change({'w1:p1': 'blocked', 'w1:p2': 'done'});
       await until(() => notifier.shown.isNotEmpty, 'a notification');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await nextSnapshot(pushEvent);
       expect(_shown(notifier), [('h', 'w1:p2', AgentStatus.done)]);
 
       watcher.shownPane = null;
@@ -339,7 +356,7 @@ void main() {
       await until(() => links.opened.length == 2, 'a new link');
       await live();
       await until(() => notifier.shown.length == 2, 'the missed change');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await nextSnapshot(pushEvent);
       expect(_shown(notifier), [
         ('h', 'w1:p1', AgentStatus.blocked),
         ('h', 'w1:p2', AgentStatus.done),
@@ -354,8 +371,7 @@ void main() {
       links.change({'w1:p1': 'idle'});
       await until(() => notifier.shown.isNotEmpty, 'a notification');
       expect(_shown(notifier), [('h', 'w1:p1', AgentStatus.done)]);
-      links.opened.last.herdr.push('pane_agent_status_changed');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await nextSnapshot(pushEvent);
       expect(notifier.shown, hasLength(1));
       links.change({'w1:p1': 'working'});
       await until(() => notifier.cancelled.isNotEmpty, 'a cancel');
@@ -735,7 +751,17 @@ void main() {
       'no server',
     );
     watcher.dispose();
-    // A retry after dispose would throw on the disposed connection.
-    await Future<void>.delayed(const Duration(milliseconds: 40));
+    // A retry after dispose would throw on the disposed connection. A
+    // watcher with the same retry, started after, retries after it would.
+    final later = _Links({})
+      ..failWith = HerdrConnectException('ping', SSHChannelOpenError(2, 'x'));
+    final witness = AgentWatcher(
+      _host('g'),
+      later.connection(),
+      notifier: RecordingNotifier(),
+      noServerRetry: const Duration(milliseconds: 10),
+    )..start();
+    addTearDown(witness.dispose);
+    await until(() => later.attempts == 2, 'the retry of a later watcher');
   });
 }
