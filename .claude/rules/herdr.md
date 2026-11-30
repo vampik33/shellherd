@@ -47,7 +47,9 @@ paths:
   (`slashCommandsCommand` in lib/herdr/transcript/slash_commands.dart)
   that prints the frontmatter of Claude Code's command and skill files and
   the plugin and settings JSON; Dart decides which plugins count. A
-  plugin's `.claude-plugin/plugin.json` can name its commands
+  plugin's components go under the `name` of its
+  `.claude-plugin/plugin.json`, else of its entry; the manifest can name
+  its commands
   (`commands`: paths, or a map of names to a `source` file or inline
   `content`, which replace `commands/`) and more skill folders
   (`skills`, `.` its root, which add to `skills/`); those take a second

@@ -2168,6 +2168,69 @@ name = "mine"
       ]);
     });
 
+    test("a plugin's components are named after its manifest's name, where "
+        'it is one, else after its entry', () {
+      List<String> names(Object? name) => _names(
+        parseSlashCommands(
+          [
+            out(
+              _json({
+                'name': ?name,
+                'commands': ['./cmds'],
+                'skills': './more',
+              }),
+            ),
+            _rec('plugin', '$dir/skills/kept/SKILL.md'),
+            _rec('plugin-command', '$dir/cmds/./a.md'),
+            _rec('plugin-skill', '$dir/more/extra/SKILL.md'),
+          ].join('\n'),
+        ),
+      );
+      List<String> mapped(Object? name) => _names(
+        parseSlashCommands(
+          [
+            out(
+              _json({
+                'name': ?name,
+                'commands': {
+                  'about': {'content': 'x'},
+                  'go': {'source': './go.md'},
+                },
+              }),
+            ),
+            _rec('plugin', '$dir/commands/./old.md'),
+            _rec('plugin-source', '$dir/go.md'),
+          ].join('\n'),
+        ),
+      );
+      expect(names('deploy-tools'), [
+        'deploy-tools:a',
+        'deploy-tools:extra',
+        'deploy-tools:kept',
+      ]);
+      expect(mapped('deploy-tools'), ['deploy-tools:about', 'deploy-tools:go']);
+      for (final name in [null, 'a:b', 'has space', '', 'x/y', 'a@b', 5]) {
+        expect(names(name), [
+          'tool:a',
+          'tool:extra',
+          'tool:kept',
+        ], reason: '$name');
+        expect(mapped(name), ['tool:about', 'tool:go'], reason: '$name');
+      }
+      // A control character, which the JSON escapes.
+      expect(
+        _names(
+          parseSlashCommands(
+            [
+              out(r'{"name": "a\u0007b", "skills": "./more"}'),
+              _rec('plugin-skill', '$dir/more/extra/SKILL.md'),
+            ].join('\n'),
+          ),
+        ),
+        ['tool:extra'],
+      );
+    });
+
     test("a manifest's command paths: a directory as commands/, a file by "
         'its name', () {
       final output = [

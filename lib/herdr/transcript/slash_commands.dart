@@ -964,7 +964,8 @@ List<_Record> _records(String output) {
 /// A plugin counts when `installed_plugins.json` lists it with an entry
 /// for all projects or for the project of [cwd], and the settings enable
 /// it (`enabledPlugins` true; local settings over project settings over
-/// the user's), as Claude Code writes on install. Its commands are `<plugin>:<name>`. A skill whose
+/// the user's), as Claude Code writes on install. Its commands are
+/// `<plugin>:<name>`, after the name in its manifest where it has one. A skill whose
 /// frontmatter says `user-invocable: false` is left out. The commands that
 /// a plugin's manifest names replace those of its `commands/`, and its
 /// skills directories add to `skills/` (see [claudePluginPaths]).
@@ -1084,8 +1085,14 @@ typedef _Manifest = ({
   List<_MapCommand> mapped,
 });
 
+/// A plugin's name as Claude Code takes one from its manifest: no space,
+/// `@`, `:`, slash or control character, and one that
+/// [slashCommandName] takes.
+final _pluginName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$');
+
 /// The manifest of each plugin of [plugins] (by install path), by its
-/// install path normalized, with the plugin's name.
+/// install path normalized, with the name its components go under: the
+/// manifest's where [_pluginName] takes it, else the plugin's own.
 Map<String, ({String plugin, _Manifest manifest})> _manifests(
   List<_Record> records,
   Map<String, String> plugins,
@@ -1097,13 +1104,16 @@ Map<String, ({String plugin, _Manifest manifest})> _manifests(
   return {
     for (final MapEntry(key: path, value: plugin) in plugins.entries)
       if (p.posix.normalize(path) case final dir)
-        dir: (
-          plugin: plugin,
-          manifest: _manifest(
-            dir,
-            _json(found['$dir/.claude-plugin/plugin.json'] ?? ''),
+        if (_json(found['$dir/.claude-plugin/plugin.json'] ?? '')
+            case final json)
+          dir: (
+            plugin: switch (json) {
+              {'name': final String name} when _pluginName.hasMatch(name) =>
+                name,
+              _ => plugin,
+            },
+            manifest: _manifest(dir, json),
           ),
-        ),
   };
 }
 
@@ -1293,12 +1303,10 @@ SlashCommand? _pluginCommand(
     final rel = r.path.substring(root.length + 1);
     final skill = rel.startsWith('skills/');
     if (!skill && !rel.startsWith('commands/')) continue;
+    final manifest = manifests[p.posix.normalize(root)];
     // A manifest's commands replace commands/.
-    if (!skill &&
-        manifests[p.posix.normalize(root)]?.manifest.replacesCommands == true) {
-      return null;
-    }
-    return _command(r, skill: skill, plugin: plugin);
+    if (!skill && manifest?.manifest.replacesCommands == true) return null;
+    return _command(r, skill: skill, plugin: manifest?.plugin ?? plugin);
   }
   return null;
 }
