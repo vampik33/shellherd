@@ -78,6 +78,7 @@ class LocalNotifier implements Notifier {
     this._linux,
     this._linuxDeadline,
     this._linuxLostAfter,
+    this._linuxLeftover,
   );
 
   final FlutterLocalNotificationsPlugin _plugin;
@@ -95,13 +96,17 @@ class LocalNotifier implements Notifier {
   /// id before that one counts as lost.
   final Duration _linuxLostAfter;
 
-  /// The Linux calls of each notification id still asked, running or past
-  /// their deadline.
+  /// The Linux plugin ids that the plugin tracked when this notifier was
+  /// set up, left by an earlier run, that no call has looked at yet.
+  final Set<int> _linuxLeftover;
+
+  /// The Linux calls of each notification id, kept for good: a show that
+  /// counted as lost can end at any time.
   final _linuxQueues = <int, _LinuxQueue>{};
 
-  /// Runs [call], a show if [show], once the earlier Linux calls of [id]
-  /// have ended or passed their deadline; a failure still reaches the
-  /// caller of its own call.
+  /// Runs [call] with the plugin id to use, a show if [show], once the
+  /// earlier Linux calls of [id] have ended or passed their deadline; a
+  /// failure still reaches the caller of its own call.
   ///
   /// The Linux plugin learns a notification's id only when the desktop has
   /// answered its show, so a cancel that overtook the show would find
@@ -111,31 +116,30 @@ class LocalNotifier implements Notifier {
   /// after it is closed again if the last thing asked of its id was a
   /// cancel, which may have run first.
   ///
-  /// A show never starts while an earlier show waits for its answer: the
-  /// plugin keeps one desktop id per notification, so with two in flight
-  /// one alert could not be closed. Only the last call asked of an id runs,
-  /// so a show held that way gives way to any later call. An earlier show
-  /// still unanswered after [_linuxLostAfter] counts as lost and the held
-  /// show goes ahead: should the lost one be answered after all, one of the
-  /// two alerts stays up, which is better than none.
+  /// A show never starts while an earlier show of its plugin id waits for
+  /// its answer: the plugin keeps one desktop id per plugin id, so with two
+  /// in flight one alert could not be closed. Only the last call asked of
+  /// an id runs, so a show held that way gives way to any later call. An
+  /// earlier show still unanswered after [_linuxLostAfter] counts as lost:
+  /// the pane moves to another of its [linuxSlotId]s, whose own desktop id
+  /// the held show then gets, and the old one is closed now and again once
+  /// the lost show ends, so its answer never stays up or touches the newer
+  /// alert. With every other slot still waiting for a lost show, the held
+  /// show waits as before.
   Future<void> _inOrder(
     int id,
-    Future<void> Function() call, {
+    Future<void> Function(int pluginId) call, {
     required bool show,
   }) async {
-    final queue = _linuxQueues.putIfAbsent(id, _LinuxQueue.new);
+    final queue = _linuxQueues.putIfAbsent(id, () => _newQueue(id));
     queue.lastAsked?.complete();
     final overtaken = queue.lastAsked = Completer<void>();
-    queue
-      ..wantShown = show
-      ..asked += 1;
+    queue.wantShown = show;
     final before = queue.last;
     final released = Completer<void>();
     queue.last = released.future;
     void release() {
-      if (released.isCompleted) return;
-      released.complete();
-      queue.asked--;
+      if (!released.isCompleted) released.complete();
     }
 
     var late = false;
@@ -146,40 +150,73 @@ class LocalNotifier implements Notifier {
         final ceiling = Timer(_linuxLostAfter, lost.complete);
         await Future.any([earlier.future, overtaken.future, lost.future]);
         ceiling.cancel();
+        if (!overtaken.isCompleted && !earlier.isCompleted) {
+          if (queue.freeSlot case final free?) {
+            final old = queue.slot;
+            queue
+              ..retired[old] = earlier
+              ..slot = free;
+            unawaited(_close(linuxSlotId(id, old)));
+          } else {
+            await Future.any([earlier.future, overtaken.future]);
+          }
+        }
         if (overtaken.isCompleted) return;
       }
+      final slot = queue.slot;
       final answered = show ? queue.inFlight = Completer<void>() : null;
       final deadline = Timer(_linuxDeadline, () {
         late = true;
         release();
       });
       try {
-        await call();
+        await call(linuxSlotId(id, slot));
       } finally {
         deadline.cancel();
         if (answered != null) {
-          // A show that counted as lost may end after a newer one started.
           if (identical(queue.inFlight, answered)) queue.inFlight = null;
           answered.complete();
+          // A lost show: whatever it put up goes, then its slot is free.
+          if (identical(queue.retired[slot], answered)) {
+            await _close(linuxSlotId(id, slot));
+            queue.retired.remove(slot);
+          }
         }
       }
     } finally {
       release();
-      // A call that ended late may find its queue removed and the id given
-      // a newer queue, which is not its to remove.
-      if (queue.asked == 0 &&
-          queue.inFlight == null &&
-          identical(_linuxQueues[id], queue)) {
-        _linuxQueues.remove(id);
-      }
     }
     if (late && show && !queue.wantShown) {
       // The show went through: a failed close does not fail it.
       try {
-        await _inOrder(id, show: false, () => _linux!.cancel(id: id));
+        await _inOrder(
+          id,
+          show: false,
+          (pluginId) => _linux!.cancel(id: pluginId),
+        );
       } catch (e) {
         debugPrint('shellherd: cannot close a late notification: $e');
       }
+    }
+  }
+
+  /// The queue of [id]. Its first call waits until the plugin ids of its
+  /// other slots that an earlier run left are closed.
+  _LinuxQueue _newQueue(int id) {
+    final left = [
+      for (var slot = 1; slot < _linuxSlots; slot++)
+        if (_linuxLeftover.remove(linuxSlotId(id, slot))) linuxSlotId(id, slot),
+    ];
+    return _LinuxQueue(Future.wait(left.map(_close)));
+  }
+
+  /// Closes the notification of the Linux plugin id [pluginId]; a failure is
+  /// only logged.
+  Future<void> _close(int pluginId) async {
+    try {
+      await _linux!.cancel(id: pluginId);
+    } catch (e) {
+      debugPrint('shellherd: cannot close a notification: $e');
     }
   }
 
@@ -217,7 +254,13 @@ class LocalNotifier implements Notifier {
       // The plugin connects to the desktop only on its first call, so ask
       // the notification server something now.
       await linux.getCapabilities().timeout(linuxDeadline);
-      return LocalNotifier._(plugin, linux, linuxDeadline, linuxLostAfter);
+      return LocalNotifier._(
+        plugin,
+        linux,
+        linuxDeadline,
+        linuxLostAfter,
+        (await linux.getSystemIdMap()).keys.toSet(),
+      );
     }
     await plugin.initialize(
       settings: const InitializationSettings(
@@ -227,7 +270,7 @@ class LocalNotifier implements Notifier {
       ),
       onDidReceiveNotificationResponse: onResponse,
     );
-    return LocalNotifier._(plugin, null, linuxDeadline, linuxLostAfter);
+    return LocalNotifier._(plugin, null, linuxDeadline, linuxLostAfter, {});
   }
 
   /// The pane of the notification that started the app, if one did. Only
@@ -249,8 +292,8 @@ class LocalNotifier implements Notifier {
       return _inOrder(
         id,
         show: true,
-        () => linux.show(
-          id: id,
+        (pluginId) => linux.show(
+          id: pluginId,
           title: text.title,
           body: text.body,
           payload: payload,
@@ -271,16 +314,50 @@ class LocalNotifier implements Notifier {
   Future<void> cancel(String hostId, String paneId) {
     final id = notificationId(hostId, paneId);
     if (_linux case final linux?) {
-      return _inOrder(id, show: false, () => linux.cancel(id: id));
+      return _inOrder(
+        id,
+        show: false,
+        (pluginId) => linux.cancel(id: pluginId),
+      );
     }
     return _plugin.cancel(id: id);
   }
 }
 
+/// How many Linux plugin ids (slots) one notification has: one in use,
+/// the others for when a show counts as lost (see [LocalNotifier]).
+const _linuxSlots = 4;
+
+/// The Linux plugin id of [slot] of the notification [id], which is [id]
+/// itself for slot 0. The same in every run, so that a run can close what
+/// an earlier one left.
+int linuxSlotId(int id, int slot) {
+  if (slot == 0) return id;
+  final pluginId = id ^ (slot << 28);
+  return pluginId == reservedNotificationId ? pluginId ^ 2 : pluginId;
+}
+
 /// The Linux calls of one notification id.
 class _LinuxQueue {
+  _LinuxQueue(this.last);
+
   /// Ends when the last call asked has ended or passed its deadline.
-  Future<void> last = Future.value();
+  Future<void> last;
+
+  /// The slot in use, see [linuxSlotId].
+  int slot = 0;
+
+  /// The slots left with a show that counted as lost, each with the
+  /// completer of its show, which completes when it ends.
+  final retired = <int, Completer<void>>{};
+
+  /// A slot neither in use nor retired, or null.
+  int? get freeSlot {
+    for (var s = 0; s < _linuxSlots; s++) {
+      if (s != slot && !retired.containsKey(s)) return s;
+    }
+    return null;
+  }
 
   /// Completes when the show sent to the desktop has its answer; null when
   /// none waits for one.
@@ -291,10 +368,6 @@ class _LinuxQueue {
 
   /// Whether the last call asked was a show.
   bool wantShown = false;
-
-  /// The calls asked that have neither ended, given way nor passed their
-  /// deadline.
-  int asked = 0;
 }
 
 /// How an agent alert shows.

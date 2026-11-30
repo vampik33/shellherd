@@ -110,6 +110,9 @@ class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
   }
 
   @override
+  Future<Map<int, int>> getSystemIdMap() async => Map.of(_desktopIds);
+
+  @override
   Future<void> show({
     required int id,
     String? title,

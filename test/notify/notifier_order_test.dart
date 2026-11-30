@@ -9,8 +9,8 @@
 /// (#39), which must not take the newer one down.
 ///
 /// A show that waits for an earlier one past the time it counts as lost
-/// goes ahead, so two alerts can stay up: then only a last answered show
-/// being up, and every call ending, still hold.
+/// goes ahead under another plugin id of its pane, so the same must hold
+/// whichever of the two the desktop answers first.
 library;
 
 import 'dart:async';
@@ -96,13 +96,11 @@ void main() {
             }
             // Past the deadline a newer show can go up before the desktop
             // has answered the close of the old one.
-            if (!lost) {
-              expect(
-                (late ? desktop.tracked : desktop.visible).length,
-                lessThanOrEqualTo(1),
-                reason: why(),
-              );
-            }
+            expect(
+              (late ? desktop.tracked : desktop.visible).length,
+              lessThanOrEqualTo(1),
+              reason: why(),
+            );
           }
           // The desktop answers everything it ever will.
           for (var i = 0; i < 100; i++) {
@@ -111,17 +109,13 @@ void main() {
           }
           await pumpEventQueue();
 
-          if (!lost) {
-            expect(desktop.visible.length, lessThanOrEqualTo(1), reason: why());
-            if (last == 'cancel') {
-              expect(desktop.visible, isEmpty, reason: why());
-            }
-          }
+          expect(desktop.visible.length, lessThanOrEqualTo(1), reason: why());
+          if (last == 'cancel') expect(desktop.visible, isEmpty, reason: why());
           if (reliable) {
             if (last == 'show') {
               expect(
                 desktop.visible,
-                lost ? contains(id) : [id],
+                lost ? hasLength(1) : [id],
                 reason: why(),
               );
             }

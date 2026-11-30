@@ -150,7 +150,7 @@ void main() {
           final again = notifier.show(host, alert);
           await until(() => linux.shown.length == 2, 'the newer show');
           await again;
-          expect(linux.visible, [id]);
+          expect(linux.visible, hasLength(1));
           await notifier.cancel('h1', 'p2');
           expect(linux.visible, isEmpty);
         });
@@ -176,6 +176,120 @@ void main() {
             await until(() => linux.shown.length == 3, 'the third show');
           },
         );
+
+        /// A show the desktop does not answer and a newer one that went
+        /// ahead of it once it counted as lost, with their answers.
+        Future<
+          ({
+            LocalNotifier notifier,
+            Completer<void> lost,
+            Future<void> lostShow,
+            Completer<void> newer,
+            Future<void> newerShow,
+          })
+        >
+        overtaken() async {
+          final notifier = await LocalNotifier.init(
+            linuxDeadline: Duration.zero,
+            linuxLostAfter: Duration.zero,
+          );
+          final lost = linux.showAnswer = Completer();
+          final lostShow = notifier.show(host, alert);
+          await pumpEventQueue();
+          final newer = linux.showAnswer = Completer();
+          final newerShow = notifier.show(host, alert);
+          await until(() => linux.shown.length == 2, 'the newer show');
+          return (
+            notifier: notifier,
+            lost: lost,
+            lostShow: lostShow,
+            newer: newer,
+            newerShow: newerShow,
+          );
+        }
+
+        test(
+          'a lost show answered after a cancel does not come back',
+          () async {
+            final s = await overtaken();
+            s.newer.complete();
+            await s.newerShow;
+            await s.notifier.cancel('h1', 'p2');
+            expect(linux.visible, isEmpty);
+            s.lost.complete();
+            await s.lostShow;
+            await pumpEventQueue();
+            expect(linux.visible, isEmpty);
+          },
+        );
+
+        test('a lost show answered after the newer one leaves one alert, '
+            'which a cancel takes down', () async {
+          final s = await overtaken();
+          s.newer.complete();
+          await s.newerShow;
+          s.lost.complete();
+          await s.lostShow;
+          await pumpEventQueue();
+          expect(linux.visible, hasLength(1));
+          await s.notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
+        });
+
+        test('a lost show answered before the newer one leaves one alert, '
+            'which a cancel takes down', () async {
+          final s = await overtaken();
+          s.lost.complete();
+          await s.lostShow;
+          s.newer.complete();
+          await s.newerShow;
+          await pumpEventQueue();
+          expect(linux.visible, hasLength(1));
+          await s.notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
+        });
+
+        test('a lost show answered after a cancel and a newer show leaves '
+            'the newest up', () async {
+          final s = await overtaken();
+          s.newer.complete();
+          await s.newerShow;
+          await s.notifier.cancel('h1', 'p2');
+          await s.notifier.show(host, alert);
+          expect(linux.visible, hasLength(1));
+          s.lost.complete();
+          await s.lostShow;
+          await pumpEventQueue();
+          expect(linux.visible, hasLength(1));
+          expect(linux.tracked, hasLength(1));
+          await s.notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
+        });
+
+        test('the alert a lost show was to replace goes when a newer show '
+            'goes ahead', () async {
+          final notifier = await LocalNotifier.init(
+            linuxDeadline: Duration.zero,
+            linuxLostAfter: Duration.zero,
+          );
+          await notifier.show(host, alert);
+          linux.showAnswer = Completer();
+          unawaited(notifier.show(host, alert));
+          await pumpEventQueue();
+          await notifier.show(host, alert);
+          await pumpEventQueue();
+          expect(linux.visible, hasLength(1));
+          await notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
+        });
+
+        // A run can end while a slot other than the first is in use.
+        test('closes what an earlier run left in another slot', () async {
+          await linux.show(id: linuxSlotId(id, 2), title: 'old');
+          final notifier = await init();
+          await notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
+        });
 
         // The plugin keeps one desktop id per notification.
         test('a show waits for an unanswered one: one alert', () async {
