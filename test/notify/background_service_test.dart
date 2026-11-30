@@ -1,0 +1,262 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task_platform_interface.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/notify/background_service.dart';
+import 'package:shellherd/notify/notifier.dart';
+import 'package:shellherd/ssh/host.dart';
+import 'package:shellherd/ssh/json_file.dart';
+
+import '../support/fake_linux_notifications.dart';
+import '../support/poll.dart';
+
+/// The foreground service plugin, with no Android under it: the service
+/// runs when started, and the task handler is the test's to call.
+class _FakeService extends FlutterForegroundTaskPlatform {
+  var running = false;
+  var permission = NotificationPermission.granted;
+
+  /// What the user answers when asked for the permission.
+  var answer = NotificationPermission.granted;
+  var permissionAsks = 0;
+  var batteryAsks = 0;
+  var stops = 0;
+  final starts =
+      <({int? id, List<NotificationButton>? buttons, Function? callback})>[];
+  final sent = <Object>[];
+  TaskHandler? handler;
+
+  @override
+  Future<void> startService({
+    required AndroidNotificationOptions androidNotificationOptions,
+    required IOSNotificationOptions iosNotificationOptions,
+    required ForegroundTaskOptions foregroundTaskOptions,
+    int? serviceId,
+    List<ForegroundServiceTypes>? serviceTypes,
+    required String notificationTitle,
+    required String notificationText,
+    NotificationIcon? notificationIcon,
+    List<NotificationButton>? notificationButtons,
+    String? notificationInitialRoute,
+    Function? callback,
+  }) async {
+    starts.add((
+      id: serviceId,
+      buttons: notificationButtons,
+      callback: callback,
+    ));
+    running = true;
+  }
+
+  @override
+  Future<void> updateService({
+    ForegroundTaskOptions? foregroundTaskOptions,
+    String? notificationTitle,
+    String? notificationText,
+    NotificationIcon? notificationIcon,
+    List<NotificationButton>? notificationButtons,
+    String? notificationInitialRoute,
+    Function? callback,
+  }) async {}
+
+  @override
+  Future<void> stopService() async {
+    stops++;
+    running = false;
+  }
+
+  @override
+  Future<bool> get isRunningService async => running;
+
+  @override
+  void setTaskHandler(TaskHandler handler) => this.handler = handler;
+
+  @override
+  void sendDataToTask(Object data) => sent.add(data);
+
+  @override
+  Future<NotificationPermission> checkNotificationPermission() async =>
+      permission;
+
+  @override
+  Future<NotificationPermission> requestNotificationPermission() async {
+    permissionAsks++;
+    return permission = answer;
+  }
+
+  @override
+  Future<bool> get isIgnoringBatteryOptimizations async => false;
+
+  @override
+  Future<bool> requestIgnoreBatteryOptimization() async {
+    batteryAsks++;
+    return true;
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  const prefsChannel = MethodChannel('plugins.flutter.io/shared_preferences');
+  const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+
+  late Directory dir;
+  late HostStore hosts;
+  late _FakeService service;
+  late Map<String, Object> prefs;
+  late List<String?> logs;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('shellherd-service-');
+    hosts = HostStore(JsonFile(File('${dir.path}/hosts.json')));
+    FlutterForegroundTaskPlatform.instance = service = _FakeService();
+    FlutterLocalNotificationsPlatform.instance = FakeLinuxNotifications();
+    prefs = {};
+    messenger.setMockMethodCallHandler(prefsChannel, (call) async {
+      final args = (call.arguments as Map?)?.cast<String, Object?>();
+      switch (call.method) {
+        case 'getAll':
+          return prefs;
+        case 'setString':
+          prefs[args!['key']! as String] = args['value']!;
+          return true;
+      }
+      throw MissingPluginException(call.method);
+    });
+    messenger.setMockMethodCallHandler(pathChannel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') return dir.path;
+      throw MissingPluginException(call.method);
+    });
+    logs = [];
+    final print = debugPrint;
+    debugPrint = (message, {wrapWidth}) => logs.add(message);
+    addTearDown(() => debugPrint = print);
+  });
+  tearDown(() async {
+    messenger.setMockMethodCallHandler(prefsChannel, null);
+    messenger.setMockMethodCallHandler(pathChannel, null);
+    FlutterForegroundTask.resetStatic();
+    await dir.delete(recursive: true);
+  });
+
+  Future<void> watch(String id) => hosts.save(
+    Host(
+      id: id,
+      label: 'box-$id',
+      address: 'box',
+      user: 'me',
+      keyId: 'k',
+      notify: true,
+    ),
+  );
+
+  group('ServiceNotify.sync', () {
+    test('starts the service for a watched host, with a Stop button', () async {
+      await watch('a');
+      expect(await ServiceNotify(hosts).sync(), isTrue);
+      final start = service.starts.single;
+      expect(start.id, reservedNotificationId);
+      expect(start.callback, startWatchService);
+      final stop = start.buttons!.single;
+      expect(stop.text, 'Stop');
+      expect(prefs.values, [stop.id], reason: 'the Stop button id is saved');
+      expect(service.permissionAsks, 0);
+      expect(service.batteryAsks, 0);
+    });
+
+    test('starts nothing with no watched host', () async {
+      expect(await ServiceNotify(hosts).sync(), isTrue);
+      expect(service.starts, isEmpty);
+      expect(service.stops, 0);
+    });
+
+    test('a running service reads the hosts again', () async {
+      await watch('a');
+      service.running = true;
+      await ServiceNotify(hosts).sync();
+      expect(service.starts, isEmpty);
+      expect(service.sent, ['reload']);
+    });
+
+    test('stops a running service when no host is watched', () async {
+      service.running = true;
+      expect(await ServiceNotify(hosts).sync(), isTrue);
+      expect(service.stops, 1);
+      expect(service.running, isFalse);
+    });
+
+    test(
+      'without the permission it says so, and asks only when told to',
+      () async {
+        await watch('a');
+        service
+          ..permission = NotificationPermission.denied
+          ..answer = NotificationPermission.denied;
+        final notify = ServiceNotify(hosts);
+        expect(await notify.sync(), isFalse);
+        expect(service.permissionAsks, 0);
+        expect(service.starts, hasLength(1), reason: 'it still watches');
+
+        expect(await notify.sync(ask: true), isFalse);
+        expect(service.permissionAsks, 1);
+        expect(service.batteryAsks, 1);
+
+        service.answer = NotificationPermission.granted;
+        expect(await notify.sync(ask: true), isTrue);
+        expect(service.permissionAsks, 2);
+      },
+    );
+
+    test('the Stop button keeps its id over restarts of the app', () async {
+      await watch('a');
+      await ServiceNotify(hosts).sync();
+      service.running = false;
+      await ServiceNotify(hosts).sync();
+      final [first, second] = [
+        for (final s in service.starts) s.buttons!.single.id,
+      ];
+      expect(second, first);
+    });
+  });
+
+  group('the service', () {
+    Future<TaskHandler> started() async {
+      await watch('a');
+      await ServiceNotify(hosts).sync();
+      (service.starts.single.callback! as void Function())();
+      return service.handler!;
+    }
+
+    test('only its own Stop button stops it', () async {
+      final handler = await started();
+      handler.onNotificationButtonPressed('another');
+      await until(
+        () => logs.contains('shellherd service: button pressed: another id'),
+        'the press of another id',
+      );
+      expect(service.stops, 0);
+      handler.onNotificationButtonPressed(
+        service.starts.single.buttons!.single.id,
+      );
+      await until(() => service.stops == 1, 'the stop');
+    });
+
+    test('stops itself when it starts with no host to watch, and asks the '
+        'app for the pane on the screen', () async {
+      final handler = await started();
+      await hosts.remove('a');
+      await handler.onStart(DateTime.now(), TaskStarter.system);
+      await until(() => service.stops == 1, 'the stop');
+      await until(() => service.sent.isNotEmpty, 'the pane on the screen');
+      expect(service.sent, [
+        ['shown', null],
+      ]);
+      await handler.onDestroy(DateTime.now(), false);
+    });
+  });
+}
