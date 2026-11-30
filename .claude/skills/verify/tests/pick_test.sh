@@ -93,17 +93,26 @@ if [ -n "$global" ]; then
   check "hygiene: the global git email" 1 "$?"
 fi
 
-applog() { # $1 = expected exit code, $2 = the app log's text ("-" for no log)
+applog() { # $1 = expected exit code, $2 = the app log's text ("-" no log, "-dir" a directory,
+  # "-unreadable" a file it may not read)
   local log rc
   log=$(mktemp -d)/app.log
-  [ "$2" = - ] || printf '%s' "$2" >"$log"
-  "$v" --app-log "$log" >/dev/null
+  case "$2" in
+    -) ;;
+    -dir) mkdir "$log" ;;
+    -unreadable) printf 'shellherd: x\n' >"$log" && chmod 000 "$log" ;;
+    *) printf '%s' "$2" >"$log" ;;
+  esac
+  "$v" --app-log "$log" >/dev/null 2>&1
   rc=$?
   rm -rf "$(dirname "$log")"
   check "app log: ${2//$'\n'/\\n}" "$1" "$rc"
 }
 
-applog 0 -
+# run_test.dart makes the log before main(): none means the app's lines went nowhere.
+applog 1 -
+applog 1 -dir
+[ "$(id -u)" -eq 0 ] || applog 1 -unreadable
 applog 0 ""
 # The app's own failure lines, as lib/ logs them with debugPrint.
 applog 1 "shellherd: cannot update the watchers: StateError"

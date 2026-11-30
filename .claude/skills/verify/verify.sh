@@ -290,11 +290,13 @@ bump_check() {
 app_log_allowed=()
 
 # Prints each line of the app log $1 that app_log_allowed does not allow; exit 1 when there
-# is one. No log: the app logged nothing.
+# is one, or when the log is missing or cannot be read (run_test.dart makes it before main()).
 app_log_failures() {
-  local line rule ok bad=0
-  [ -e "$1" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
+  local text line rule ok bad=0
+  [ -f "$1" ] || { echo "no app log at $1"; return 1; }
+  text=$(cat -- "$1") || { echo "cannot read $1"; return 1; }
+  [ -n "$text" ] || return 0
+  while IFS= read -r line; do
     ok=""
     for rule in ${app_log_allowed[@]+"${app_log_allowed[@]}"}; do
       if [[ "$line" =~ ^($rule)$ ]]; then
@@ -303,7 +305,7 @@ app_log_failures() {
       fi
     done
     [ -n "$ok" ] || { printf '%s\n' "$line"; bad=1; }
-  done <"$1"
+  done <<<"$text"
   return "$bad"
 }
 
@@ -531,12 +533,14 @@ if want run; then
 
   t0=$SECONDS
   data="$out/run/data/$app_id"
-  # sshbox was removed in the run.
+  # sshbox was removed in the run; hosts-after-form.json is hosts.json as the form left it.
   [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$data/hosts.json" 2>/dev/null)" = "hcbox" ] ||
     fail run-inspect /dev/null "hosts.json does not hold exactly hcbox: $(head -c 300 "$data/hosts.json" 2>/dev/null)"
+  [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$out/run/hosts-after-form.json" 2>/dev/null)" = "hcbox sshbox" ] ||
+    fail run-inspect /dev/null "hosts-after-form.json does not hold exactly hcbox and sshbox: $(head -c 300 "$out/run/hosts-after-form.json" 2>/dev/null)"
   secret='PRIVATE KEY|BEGIN OPENSSH|"(password|pem|privateKey)"'
-  if grep -qiE "$secret" "$data"/*.json; then
-    fail run-inspect /dev/null "key material in $(grep -liE "$secret" "$data"/*.json | tr '\n' ' ')"
+  if grep -qiE "$secret" "$data"/*.json "$out/run/hosts-after-form.json"; then
+    fail run-inspect /dev/null "key material in $(grep -liE "$secret" "$data"/*.json "$out/run/hosts-after-form.json" | tr '\n' ' ')"
   fi
   port=$(jq -r '.hosts[0].port' "$data/hosts.json")
   jq -e --arg k "127.0.0.1:$port" '.[$k].type == "ssh-ed25519"' "$data/known_hosts.json" >/dev/null 2>&1 ||
@@ -545,7 +549,7 @@ if want run; then
     fail run-inspect "$out/run-inspect.log" "the app logged an exception"
   fi
   app_log_failures "$out/run/app.log" >"$out/run-inspect.log" ||
-    fail run-inspect "$out/run-inspect.log" "the app logged a failure (app.log; verify.sh's app_log_allowed lists the lines a run may write)"
+    fail run-inspect "$out/run-inspect.log" "app.log is missing or unreadable, or the app logged a failure (verify.sh's app_log_allowed lists the lines a run may write)"
   shots=0
   for f in "$out"/run/shots/*.png; do
     [ -f "$f" ] || continue

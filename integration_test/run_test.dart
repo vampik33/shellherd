@@ -85,7 +85,9 @@ void main() {
     return;
   }
   final out = env['SHELLHERD_VERIFY_OUT']!;
-  final appLog = File('$out/app.log');
+  // Made before main(), so that run-inspect can tell a log with nothing to
+  // say from one that was never written.
+  final appLog = File('$out/app.log')..writeAsStringSync('');
   final notifyLog = File('$out/notify.log');
   // The app's own messages, for run-inspect.
   final print = debugPrint;
@@ -222,6 +224,9 @@ void main() {
       await tester.tap(find.text('Save'));
       await untilGone(tester, hostField('Label'));
       await untilFound(tester, find.byTooltip('Terminal on sshbox'));
+      // For run-inspect: sshbox is removed at the end, and with it what the
+      // form saved.
+      File('${dataDir.path}/hosts.json').copySync('$out/hosts-after-form.json');
 
       await tester.tap(find.byTooltip('Terminal on sshbox'));
       await untilFound(tester, find.text('Trust'));
