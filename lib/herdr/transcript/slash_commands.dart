@@ -371,7 +371,7 @@ String codexSkillsCommand(String? cwd) {
     '  [ -d "\$v" ] || continue',
     // Only a plugin that a config.toml names can count.
     '  k=\${v%/*}; pl=\${k##*/}; k=\${k%/*}; k="\$pl@\${k##*/}"',
-    '  cat "\$d/config.toml" "\$@" 2>/dev/null | grep -qF -- "\$k" || continue',
+    '  grep -qF -- "\$k" "\$d/config.toml" "\$@" 2>/dev/null || continue',
     '  n=\$((n + 1))',
     '  [ "\$n" -le 100 ] || break',
     '  echo "${slashMarker}codex-plugin \$v"',
@@ -413,7 +413,7 @@ List<String> codexPluginRoots(String output) {
       for (final root in value.roots)
         if (root != p.posix.normalize('$dir/skills') &&
             root != p.posix.normalize('$dir/$_migratedCommands') &&
-            !root.codeUnits.any((c) => c < 0x20 || c == 0x7f))
+            !_hasControl(root))
           root,
   }.take(50).toList();
 }
@@ -502,7 +502,7 @@ class _CodexConfig {
   factory _CodexConfig.of(List<_Record> records) {
     final record = records.where((r) => r.kind == 'codex-config').firstOrNull;
     final user = record == null ? null : _toml(record.content);
-    if (user == null) return const _CodexConfig();
+    if (record == null || user == null) return const _CodexConfig();
     final doc = {...user};
     for (final layer in _projectLayers(records, user).reversed) {
       _mergeToml(doc, layer);
@@ -512,7 +512,7 @@ class _CodexConfig {
         for (final MapEntry(:key, :value) in m.entries)
           if (value case {'enabled': true}) key,
     };
-    final dir = _dirname(record!.path);
+    final dir = _dirname(record.path);
     return _CodexConfig(
       bundled: _skillsConfig(doc['skills'], dir)?.bundled ?? true,
       rules: _skillsConfig(user['skills'], dir)?.rules ?? const [],
@@ -593,15 +593,17 @@ List<Map<String, dynamic>> _projectLayers(
     for (final r in records)
       if (r.kind == 'codex-repo-root') r.path,
   ];
+  String? trustOf(List<String> keys) {
+    for (final key in keys) {
+      if (projects[key] case {'trust_level': final String level}) return level;
+    }
+    return null;
+  }
+
   return [
     for (final (i, r) in records.indexed)
       if (r.kind == 'codex-project-config' &&
-          [?realOf(i), _dirname(_dirname(r.path)), ...rootKeys]
-                  .map((k) => projects[k])
-                  .whereType<Map<String, dynamic>>()
-                  .map((e) => e['trust_level'])
-                  .whereType<String>()
-                  .firstOrNull ==
+          trustOf([?realOf(i), _dirname(_dirname(r.path)), ...rootKeys]) ==
               'trusted')
         ?_toml(r.content),
   ];
@@ -803,11 +805,12 @@ String _shWithCwd(String script, String? cwd) {
 /// [cwd] when [slashCommandsCommand] can take it, else null.
 String? usableSlashCwd(String? cwd) {
   if (cwd == null || !cwd.startsWith('/')) return null;
-  if (cwd.contains(r'\') || cwd.codeUnits.any((c) => c < 0x20 || c == 0x7f)) {
-    return null;
-  }
+  if (cwd.contains(r'\') || _hasControl(cwd)) return null;
   return cwd;
 }
+
+/// [s] has a control character.
+bool _hasControl(String s) => s.codeUnits.any((c) => c < 0x20 || c == 0x7f);
 
 /// One record of [slashCommandsCommand]'s output.
 class _Record {
@@ -1147,8 +1150,11 @@ SlashCommandLookup slashCommandLookupBy(
     AgentKind.codex => codexSkillsCommand(cwd),
   });
   if (agent == AgentKind.codex) {
-    // A plugin's own skill directories take a second read.
-    final roots = await Isolate.run(_pluginRoots(out));
+    // A plugin's own skill directories, named in its manifest, take a
+    // second read.
+    final roots = out.contains('${slashMarker}codex-plugin-manifest ')
+        ? await Isolate.run(_pluginRoots(out))
+        : const <String>[];
     if (roots.isNotEmpty) {
       // One that fails leaves what the first read found.
       try {
