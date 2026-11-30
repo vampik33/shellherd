@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../herdr/api/herdr_client.dart';
@@ -157,7 +158,12 @@ class LocalNotifier implements Notifier {
       }
     }
     if (late && show && !queue.wantShown) {
-      await _inOrder(id, show: false, () => _linux!.cancel(id: id));
+      // The show went through: a failed close does not fail it.
+      try {
+        await _inOrder(id, show: false, () => _linux!.cancel(id: id));
+      } catch (e) {
+        debugPrint('shellherd: cannot close a late notification: $e');
+      }
     }
   }
 

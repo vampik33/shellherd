@@ -1,5 +1,8 @@
 
+import 'dart:async';
+
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
@@ -79,6 +82,25 @@ class _Links {
     final herdr = opened.last.herdr;
     herdr.snapshotJson = _session(statuses);
     herdr.push('pane_agent_status_changed');
+  }
+}
+
+/// A [Notifier] whose every call fails, as on a desktop with no
+/// notification server.
+class _FailingNotifier implements Notifier {
+  var shows = 0;
+  var cancels = 0;
+
+  @override
+  Future<void> show(Host host, AgentAlert alert) async {
+    shows++;
+    throw StateError('no notification server');
+  }
+
+  @override
+  Future<void> cancel(String hostId, String paneId) async {
+    cancels++;
+    throw StateError('no notification server');
   }
 }
 
@@ -357,6 +379,43 @@ void main() {
       expect(notifier.shown, hasLength(1));
       expect(notifier.cancelled, isEmpty);
     });
+
+    test(
+      'a notification that fails is logged, not an uncaught error',
+      () async {
+        final logs = <String?>[];
+        final print = debugPrint;
+        debugPrint = (message, {wrapWidth}) => logs.add(message);
+        addTearDown(() => debugPrint = print);
+        final errors = <Object>[];
+        final done = Completer<void>();
+        final failing = _FailingNotifier();
+        runZonedGuarded(() async {
+          watcher.dispose();
+          links = _Links({'w1:p1': 'working'});
+          watcher = AgentWatcher(
+            _host('h'),
+            links.connection(),
+            notifier: failing,
+          )..start();
+          await live();
+          links.change({'w1:p1': 'blocked'});
+          await until(() => failing.shows == 1, 'the show');
+          final cancels = failing.cancels;
+          links.change({'w1:p1': 'working'});
+          await until(() => failing.cancels > cancels, 'the cancel');
+          watcher.shownPane = 'w1:p1';
+          await pumpEventQueue();
+          done.complete();
+        }, (error, _) => errors.add(error));
+        await until(() => done.isCompleted || errors.isNotEmpty, 'the end');
+        expect(errors, isEmpty);
+        expect(
+          logs.where((m) => m!.contains('no notification server')),
+          hasLength(failing.shows + failing.cancels),
+        );
+      },
+    );
 
     test('looks again for a herdr server that was not running', () async {
       await live();

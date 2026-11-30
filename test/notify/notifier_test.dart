@@ -66,13 +66,16 @@ void main() {
         await expectLater(LocalNotifier.init(), throwsStateError);
       });
 
-      test('a notification server that does not answer fails the set-up', () async {
-        linux.answerCapabilities = () => Completer<void>().future;
-        await expectLater(
-          LocalNotifier.init(linuxDeadline: const Duration(milliseconds: 10)),
-          throwsA(isA<TimeoutException>()),
-        );
-      });
+      test(
+        'a notification server that does not answer fails the set-up',
+        () async {
+          linux.answerCapabilities = () => Completer<void>().future;
+          await expectLater(
+            LocalNotifier.init(linuxDeadline: const Duration(milliseconds: 10)),
+            throwsA(isA<TimeoutException>()),
+          );
+        },
+      );
 
       test('shows and cancels alerts on the Linux plugin', () async {
         final notifier = await LocalNotifier.init();
@@ -171,6 +174,20 @@ void main() {
           await Future.wait([showing, again]);
           expect(linux.cancelAsked, [id]);
           expect(linux.visible, [id]);
+        });
+
+        test('a failed close of a show it answered late does not fail the '
+            'show', () async {
+          final notifier = await init();
+          final answer = linux.showAnswer = Completer();
+          final showing = notifier.show(host, alert);
+          await notifier.cancel('h1', 'p2');
+          final close = linux.cancelAnswer = Completer();
+          answer.complete();
+          await pumpEventQueue();
+          expect(linux.cancelAsked, [id, id]);
+          close.completeError(StateError('no notification server'));
+          await showing;
         });
 
         test('a show that fails late is not closed again', () async {

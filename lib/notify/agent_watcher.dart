@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../herdr/api/herdr_client.dart';
 import '../herdr/herdr_connection.dart';
 import '../ssh/host.dart';
@@ -131,7 +133,20 @@ class AgentWatcher {
   /// and its notification goes.
   set shownPane(String? paneId) {
     _shown = paneId;
-    if (paneId != null) unawaited(notifier.cancel(host.id, paneId));
+    if (paneId != null) _cancel(paneId);
+  }
+
+  void _cancel(String paneId) =>
+      unawaited(_logged('cancel', notifier.cancel(host.id, paneId)));
+
+  /// Waits for [call]; a failure, as on a desktop with no notification
+  /// server, is only logged.
+  static Future<void> _logged(String what, Future<void> call) async {
+    try {
+      await call;
+    } catch (e) {
+      debugPrint('shellherd watch: cannot $what a notification: $e');
+    }
   }
 
   void _onSnapshot() {
@@ -142,11 +157,11 @@ class AgentWatcher {
     if (before == null) return;
     final changes = agentChanges(before, snapshot, idleAlerts: _idleAlerts);
     _idleAlerts = changes.idleAlerts;
-    for (final paneId in changes.cancel) {
-      unawaited(notifier.cancel(host.id, paneId));
-    }
+    changes.cancel.forEach(_cancel);
     for (final alert in changes.show) {
-      if (alert.paneId != _shown) unawaited(notifier.show(host, alert));
+      if (alert.paneId != _shown) {
+        unawaited(_logged('show', notifier.show(host, alert)));
+      }
     }
   }
 
