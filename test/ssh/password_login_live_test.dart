@@ -122,8 +122,12 @@ Future<void> main() async {
       expect(await sshd!.settled(), isEmpty);
     });
 
-    test('no saved password: refused without asking the server', () async {
-      await refused(await serve(PasswordMode.password, saved: null));
+    test('no saved password: missing, without asking the server', () async {
+      final host = await serve(PasswordMode.password, saved: null);
+      await expectLater(
+        connector.open(host),
+        throwsA(isA<SshSecretsMissing>()),
+      );
       expect(await sshd!.settled(), isEmpty);
     });
   });
