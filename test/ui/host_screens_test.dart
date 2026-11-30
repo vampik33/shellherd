@@ -4,7 +4,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart' show OpenSSHKeyPair, SSHKeyPair;
@@ -17,6 +16,7 @@ import 'package:shellherd/herdr/ui/pane_screen.dart';
 import 'package:shellherd/notify/notifier.dart';
 import 'package:shellherd/notify/notify_control.dart';
 import 'package:shellherd/ssh/host.dart';
+import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
 import 'package:shellherd/ssh/secret_store.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
@@ -47,6 +47,7 @@ void main() {
 
   late Directory dir;
   late _ControlledSecrets secrets;
+  late _ControlledHosts hosts;
   late AppServices services;
   late _FakeNotify notify;
 
@@ -57,7 +58,8 @@ void main() {
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('shellherd-ui-');
     secrets = _ControlledSecrets();
-    services = AppServices(dataDir: dir, secrets: secrets);
+    hosts = _ControlledHosts(JsonFile(File('${dir.path}/hosts.json')));
+    services = AppServices(dataDir: dir, secrets: secrets, hosts: hosts);
     notify = _FakeNotify();
     services.notify = notify;
     probeAnswers = {};
@@ -603,44 +605,38 @@ void main() {
       await until(tester, () => secrets.values.isEmpty, 'the key deleted');
     });
 
-    testWidgets(
-      'keeps the new key of a host that Save was saving',
-      skip: Process.runSync('sh', ['-c', 'command -v python3']).exitCode != 0,
-      (tester) async {
-        final host = await savedHost();
-        await pumpApp(tester);
-        await openEdit(tester, host);
-        await tapText(tester, 'Generate key');
-        await untilFound(tester, find.text('Replace'));
-        await tapText(tester, 'Replace');
-        await until(tester, () => secrets.values.length == 2, 'the new key');
-        await untilGone(tester, find.text('Replace'));
-        final newKey = (await services.keys.ids()).singleWhere(
-          (id) => id != host.keyId,
-        );
+    testWidgets('keeps the new key of a host that Save was saving', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tapText(tester, 'Generate key');
+      await untilFound(tester, find.text('Replace'));
+      await tapText(tester, 'Replace');
+      await until(tester, () => secrets.values.length == 2, 'the new key');
+      await untilGone(tester, find.text('Replace'));
+      final newKey = (await services.keys.ids()).singleWhere(
+        (id) => id != host.keyId,
+      );
 
-        final holder = await _holdHostsFile(dir);
-        addTearDown(holder.kill);
-        await tapText(tester, 'Save');
-        await until(
-          tester,
-          () => tester.widget<TextButton>(saveButton()).onPressed == null,
-          'the save to start',
-        );
-        popToList();
-        await untilGone(tester, hostField('Label'));
-        holder.kill();
-        await holder.exitCode;
-        await until(
-          tester,
-          () =>
-              secrets.values.keys.toSet().containsAll({'ssh-key.$newKey'}) &&
-              secrets.values.length == 1,
-          'only the new key left',
-        );
-        expect((await services.hosts.list()).single.keyId, newKey);
-      },
-    );
+      final gate = hosts.saveGate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => hosts.waitingSaves == 1, 'the save to start');
+      popToList();
+      await untilGone(tester, hostField('Label'));
+      hosts.saveGate = null;
+      gate.complete();
+      await until(tester, () => hosts.waitingSaves == 0, 'the save');
+      await until(
+        tester,
+        () =>
+            secrets.values.length == 1 &&
+            secrets.values.containsKey('ssh-key.$newKey'),
+        'only the new key left',
+      );
+      expect((await services.hosts.list()).single.keyId, newKey);
+    });
   });
 
   group('import', () {
@@ -1640,22 +1636,22 @@ class _ControlledSecrets extends MemorySecretStore {
   }
 }
 
-/// Holds the lock of hosts.json in [dir] from another process, as a second
-/// instance of the desktop app can: a save waits until the process ends.
-Future<Process> _holdHostsFile(Directory dir) async {
-  final holder = await Process.start('python3', [
-    '-c',
-    'import fcntl, sys\n'
-        'f = open(sys.argv[1], "a")\n'
-        'fcntl.lockf(f, fcntl.LOCK_EX)\n'
-        'print("locked", flush=True)\n'
-        'sys.stdin.read()\n',
-    '${dir.path}/hosts.json.lock',
-  ]);
-  await holder.stdout
-      .transform(utf8.decoder)
-      .firstWhere((s) => s.contains('locked'));
-  return holder;
+/// A host store whose saves can wait.
+class _ControlledHosts extends HostStore {
+  _ControlledHosts(super.file);
+
+  Completer<void>? saveGate;
+
+  /// Saves that have not reached the file yet.
+  int waitingSaves = 0;
+
+  @override
+  Future<void> save(Host host) async {
+    waitingSaves++;
+    await saveGate?.future;
+    await super.save(host);
+    waitingSaves--;
+  }
 }
 
 /// Makes the next write of hosts.json in [dir] fail: a directory takes the

@@ -20,15 +20,19 @@ import 'ui/tailscale_check_dialog.dart';
 
 /// The stores and the connector that the screens share.
 class AppServices {
-  AppServices({required Directory dataDir, required SecretStore secrets})
-    : hosts = HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
-      keys = KeyStore(secrets),
-      knownHosts = KnownHosts(
-        JsonFile(File('${dataDir.path}/known_hosts.json')),
-      ),
-      chatDetails = ChatDetails(
-        JsonFile(File('${dataDir.path}/settings.json')),
-      );
+  /// [hosts] replaces the store on hosts.json, for tests.
+  AppServices({
+    required Directory dataDir,
+    required SecretStore secrets,
+    HostStore? hosts,
+  }) : hosts = hosts ?? HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
+       keys = KeyStore(secrets),
+       knownHosts = KnownHosts(
+         JsonFile(File('${dataDir.path}/known_hosts.json')),
+       ),
+       chatDetails = ChatDetails(
+         JsonFile(File('${dataDir.path}/settings.json')),
+       );
 
   final HostStore hosts;
   final KeyStore keys;
