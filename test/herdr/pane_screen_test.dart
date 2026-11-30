@@ -875,28 +875,41 @@ void main() {
     await close(tester);
   });
 
-  for (final (label, error) in <(String, Object)>[
-    ('no herdr', HerdrConnectException('ping', SSHChannelOpenError(2, 'x'))),
-    ('failed', const HerdrProtocolException('bad')),
+  for (final (label, error, message) in <(String, Object, String)>[
+    (
+      'no herdr',
+      HerdrConnectException('ping', SSHChannelOpenError(2, 'x')),
+      'herdr is not running on box.',
+    ),
+    (
+      'failed',
+      const HerdrProtocolException('bad'),
+      'herdr on box sent something this app cannot read.',
+    ),
   ]) {
-    testWidgets('a first connect that ends $label shows no loading', (
-      tester,
-    ) async {
+    testWidgets('a first connect that ends $label says why, offers a retry '
+        'and shows no loading', (tester) async {
+      var opens = 0;
       connection = HerdrConnection(
-        () async => throw error,
+        () async {
+          opens++;
+          throw error;
+        },
         backoff: (_) => const Duration(minutes: 1),
         debounce: const Duration(milliseconds: 1),
       )..connect();
       await tester.pumpWidget(
         MaterialApp(
-          home: PaneScreen(connection: connection, paneId: 'w1:p1'),
+          home: PaneScreen(connection: connection, paneId: 'w1:p1', pc: 'box'),
         ),
       );
       await untilFound(tester, chip(label));
-      expect(
-        find.text('No link to herdr. This text may be old.'),
-        findsOneWidget,
-      );
+      expect(find.text(message), findsOneWidget);
+      expect(find.textContaining('$error'), findsOneWidget);
+      expect(find.textContaining('No link'), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await until(tester, () => opens == 2, 'another attempt');
+      await untilFound(tester, chip(label));
       expect(find.text('Loading the pane…'), findsNothing);
       expect(find.text('Connecting to herdr…'), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsNothing);

@@ -4,7 +4,6 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../../ssh/host.dart';
-import '../../ssh/ssh_connector.dart';
 import '../../ui/confirm_dialog.dart';
 import '../../ui/link_status.dart';
 import '../../ui/palette.dart';
@@ -387,6 +386,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
     showLink: !wide,
     onDisconnect: widget.onDisconnect,
     server: widget.host.herdrKind.label,
+    pc: widget.host.label,
     exactFirst: widget.host.herdrKind == HerdrKind.herdr,
     chatDetails: widget.chatDetails,
     onCloseAgent: _closeAgent,
@@ -404,7 +404,6 @@ class _HerdrScreenState extends State<HerdrScreen> {
   void _closePane() => setState(() => _pane = null);
 
   Widget? _banner(LinkState state) {
-    final retry = ('Retry', _link.connect);
     return switch (state) {
       LinkOffline() || LinkConnecting() || LinkSyncing() || LinkLive() => null,
       LinkReconnecting(:final cause, retryAt: null) => StatusBanner(
@@ -417,25 +416,11 @@ class _HerdrScreenState extends State<HerdrScreen> {
         retryAt: retryAt,
         onNow: _link.connect,
       ),
-      LinkNoServer(:final cause) => StatusBanner(
-        '${widget.host.herdrKind.label} is not running on ${widget.host.label}.',
-        detail: '$cause',
-        action: retry,
-      ),
-      LinkFailed(cause: final SshConnectException error) => sshFailureBanner(
-        error,
-        retry,
-      ),
-      LinkFailed(cause: final ArgumentError cause) => StatusBanner(
-        'The session set for ${widget.host.label} is not a valid '
-        '${widget.host.herdrKind.label} session name.',
-        detail: '$cause',
-      ),
-      LinkFailed(:final cause) => StatusBanner(
-        '${widget.host.herdrKind.label} on ${widget.host.label} sent something '
-        'this app cannot read.',
-        detail: '$cause',
-        action: retry,
+      LinkNoServer() || LinkFailed() => linkStoppedBanner(
+        state,
+        server: widget.host.herdrKind.label,
+        pc: widget.host.label,
+        retry: _link.connect,
       ),
     };
   }

@@ -1213,6 +1213,21 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a phone pane says why the link stopped and offers a retry', (
+      tester,
+    ) async {
+      script.add(
+        failing(HerdrConnectException('ping', SSHChannelOpenError(2, 'x'))),
+      );
+      await pumpScreen(tester, openPane: 'w1:p1');
+      await untilFound(tester, find.text('herdr is not running on box.'));
+      expect(find.byType(PaneScreen), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await live(tester);
+      expect(find.byType(PaneScreen), findsOneWidget);
+      await close(tester);
+    });
+
     testWidgets('a pane without an agent has no close button', (tester) async {
       await livePhone(tester, openPane: 'w2:p1');
       await untilFound(tester, find.byType(PaneScreen));

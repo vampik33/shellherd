@@ -70,6 +70,7 @@ class PaneScreen extends StatefulWidget {
     this.onDisconnect,
     this.draft,
     this.server = 'herdr',
+    this.pc = 'the PC',
     this.exactFirst = false,
     this.chatDetails,
     this.onCloseAgent,
@@ -88,8 +89,8 @@ class PaneScreen extends StatefulWidget {
   /// herdr screen.
   final VoidCallback? onClose;
 
-  /// The chip of the link and the Disconnect button; off where the herdr
-  /// screen shows them already.
+  /// The chip of the link, the Disconnect button and why a link stopped;
+  /// off where the herdr screen shows them already.
   final bool showLink;
 
   /// The user pressed Disconnect; the screen goes back to the host list.
@@ -102,6 +103,9 @@ class PaneScreen extends StatefulWidget {
 
   /// The server's name in messages: herdr, or the Herdr app.
   final String server;
+
+  /// The PC's name in messages.
+  final String pc;
 
   /// Opens a pane without an agent session on the exact screen
   /// instead of the text view: where the server streams it, that view is
@@ -569,7 +573,18 @@ class _PaneScreenState extends State<PaneScreen> {
       LinkOffline() || LinkConnecting() || LinkSyncing() || LinkLive() => false,
     };
     if (lost) {
-      return StatusBanner('No link to ${widget.server}. This text may be old.');
+      // On a phone no herdr screen says why the link stopped: the pane
+      // does, with its Retry.
+      final stopped = widget.showLink
+          ? linkStoppedBanner(
+              state,
+              server: widget.server,
+              pc: widget.pc,
+              retry: widget.connection.connect,
+            )
+          : null;
+      return stopped ??
+          StatusBanner('No link to ${widget.server}. This text may be old.');
     }
     if (view.error case final error?) {
       return StatusBanner('Cannot read this pane.', detail: '$error');
