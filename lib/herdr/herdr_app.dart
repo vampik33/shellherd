@@ -106,9 +106,16 @@ void checkHerdrAppReply(String out, int? code) {
     reply = null;
   }
   if (reply case {'error': final String error}) throw HerdrAppException(error);
+  // No exit status: the link can have dropped after the command started.
+  if (code == null) {
+    throw HerdrAppException(
+      'herdr-app gave no exit status${text.isEmpty ? '' : ': $text'}. It '
+      'may have happened anyway.',
+    );
+  }
   throw HerdrAppException(
     text.isEmpty
-        ? 'herdr-app ended with exit code ${code ?? 'unknown'}.'
+        ? 'herdr-app ended with exit code $code.'
         : text,
   );
 }

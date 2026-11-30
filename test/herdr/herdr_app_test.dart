@@ -205,9 +205,25 @@ void main() {
       expect(() => checkHerdrAppReply('herdr-app: bad flag\n', 2), says('herdr-app: bad flag'));
       expect(() => checkHerdrAppReply('{"error":3}', 1), says('{"error":3}'));
       expect(() => checkHerdrAppReply('', 1), says('herdr-app ended with exit code 1.'));
+    });
+
+    // sshExec gives no exit status when the link drops after the command
+    // started, which may have made the change.
+    test('no exit status may have done it', () {
       expect(
         () => checkHerdrAppReply('', null),
-        says('herdr-app ended with exit code unknown.'),
+        says('herdr-app gave no exit status. It may have happened anyway.'),
+      );
+      expect(
+        () => checkHerdrAppReply('{"space":"sp1"', null),
+        says(
+          'herdr-app gave no exit status: {"space":"sp1". It may have '
+          'happened anyway.',
+        ),
+      );
+      expect(
+        () => checkHerdrAppReply('{"error":"no space sp9"}\n', null),
+        says('no space sp9'),
       );
     });
   });
