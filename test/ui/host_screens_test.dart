@@ -25,6 +25,7 @@ import 'package:shellherd/ui/host_list_screen.dart';
 
 import '../support/live_widgets.dart';
 import '../support/memory_secret_store.dart';
+import '../support/poll.dart' as poll;
 
 /// Records the calls; [allowed] is what sync answers.
 class _FakeNotify implements NotifyControl {
@@ -620,14 +621,14 @@ void main() {
         (id) => id != host.keyId,
       );
 
-      final gate = hosts.saveGate = Completer<void>();
+      final gate = hosts.gate = Completer<void>();
       await tapText(tester, 'Save');
-      await until(tester, () => hosts.waitingSaves == 1, 'the save to start');
+      await until(tester, () => hosts.waiting == 1, 'the save to start');
       popToList();
       await untilGone(tester, hostField('Label'));
-      hosts.saveGate = null;
+      hosts.gate = null;
       gate.complete();
-      await until(tester, () => hosts.waitingSaves == 0, 'the save');
+      await until(tester, () => hosts.waiting == 0, 'the save');
       await until(
         tester,
         () =>
@@ -636,6 +637,105 @@ void main() {
         'only the new key left',
       );
       expect((await services.hosts.list()).single.keyId, newKey);
+    });
+  });
+
+  group('a tapped notification while the form slides out', () {
+    // openPane pops the form and a dialog over it and pushes the pane at
+    // once; the popped routes stay mounted while they slide out.
+    Future<Host> unreachable() => savedHost(address: '127.0.0.1', port: 1);
+
+    Future<void> tapNotification(WidgetTester tester, Host host) async {
+      unawaited(services.openPane(PaneTarget(host.id, 'w1:p1')));
+      await until(
+        tester,
+        () => find.byType(PaneScreen).evaluate().isNotEmpty,
+        'the pane',
+      );
+    }
+
+    /// Lets the action that was held end, with no frame drawn meanwhile:
+    /// the old routes are still sliding out.
+    Future<void> endsNow(bool Function() done, String what) async {
+      await poll.until(done, what);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    Future<void> paneStays(WidgetTester tester) async {
+      await untilGone(tester, hostField('Label'));
+      await untilFound(tester, find.byType(PaneScreen));
+      expect(find.byType(HerdrScreen, skipOffstage: false), findsOneWidget);
+    }
+
+    testWidgets('an import that ends then deletes its key and pops nothing', (
+      tester,
+    ) async {
+      final host = await unreachable();
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      await services.keys.delete(id);
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await tapText(tester, 'Import key');
+      await untilFound(tester, find.text('Private key (PEM text)'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Private key (PEM text)'),
+        pem,
+      );
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Import');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      await tapNotification(tester, host);
+      expect(find.text('Private key (PEM text)'), findsOneWidget);
+      secrets.writeGate = null;
+      gate.complete();
+      await endsNow(() => secrets.waitingWrites == 0, 'the key write');
+      await paneStays(tester);
+      await until(
+        tester,
+        () => secrets.values.keys.toSet().difference({
+          'ssh-key.${host.keyId}',
+        }).isEmpty,
+        'only the key of the saved host',
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a save that ends then pops nothing', (tester) async {
+      final host = await unreachable();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.enterText(hostField('Label'), 'renamed');
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => hosts.waiting == 1, 'the save');
+      await tapNotification(tester, host);
+      expect(hostField('Label'), findsOneWidget, reason: 'it slides out');
+      hosts.gate = null;
+      gate.complete();
+      await endsNow(() => notify.syncs.isNotEmpty, 'the end of the save');
+      await paneStays(tester);
+      expect((await services.hosts.list()).single.label, 'renamed');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a remove that ends then pops nothing', (tester) async {
+      final host = await unreachable();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.tap(find.byTooltip('Remove host'));
+      await untilFound(tester, find.text('Remove'));
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Remove');
+      await until(tester, () => hosts.waiting == 1, 'the remove');
+      await tapNotification(tester, host);
+      expect(hostField('Label'), findsOneWidget, reason: 'it slides out');
+      hosts.gate = null;
+      gate.complete();
+      await endsNow(() => notify.syncs.isNotEmpty, 'the end of the remove');
+      await paneStays(tester);
+      expect(await services.hosts.list(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
     });
   });
 
@@ -1663,22 +1763,27 @@ class _ControlledSecrets extends MemorySecretStore {
   }
 }
 
-/// A host store whose saves can wait.
+/// A host store whose saves and removes can wait for [gate].
 class _ControlledHosts extends HostStore {
   _ControlledHosts(super.file);
 
-  Completer<void>? saveGate;
+  Completer<void>? gate;
 
-  /// Saves that have not reached the file yet.
-  int waitingSaves = 0;
+  /// Saves and removes that have not reached the file yet.
+  int waiting = 0;
+
+  Future<void> _gated(Future<void> Function() write) async {
+    waiting++;
+    await gate?.future;
+    await write();
+    waiting--;
+  }
 
   @override
-  Future<void> save(Host host) async {
-    waitingSaves++;
-    await saveGate?.future;
-    await super.save(host);
-    waitingSaves--;
-  }
+  Future<void> save(Host host) => _gated(() => super.save(host));
+
+  @override
+  Future<void> remove(String id) => _gated(() => super.remove(id));
 }
 
 /// Makes the next write of hosts.json in [dir] fail: a directory takes the

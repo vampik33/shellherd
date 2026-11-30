@@ -209,7 +209,9 @@ class _HostFormScreenState extends State<HostFormScreen> {
       builder: (_) => _ImportKeyDialog(_services.keys),
     );
     if (id == null) return;
-    if (!mounted) return _services.keys.delete(id).ignore();
+    if (!mounted || !_isCurrent(context)) {
+      return _services.keys.delete(id).ignore();
+    }
     await _run('Cannot read the key', () => _useKey(id));
   }
 
@@ -299,7 +301,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
       if (left.isNotEmpty) {
         _snack('Saved ${host.label}, but cannot delete ${_listed(left)}.');
       }
-      Navigator.of(context).pop();
+      if (_isCurrent(context)) Navigator.of(context).pop();
     });
   }
 
@@ -319,7 +321,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
       if (left.isNotEmpty) {
         _snack('Removed ${host.label}, but cannot delete ${_listed(left)}.');
       }
-      Navigator.of(context).pop();
+      if (_isCurrent(context)) Navigator.of(context).pop();
     });
   }
 
@@ -589,6 +591,12 @@ class _HostFormScreenState extends State<HostFormScreen> {
   }
 }
 
+/// Whether the route of the mounted [context] is still on top. A route
+/// that a tapped notification popped stays mounted while it slides out,
+/// and the pane is on top then: popping would close the pane.
+bool _isCurrent(BuildContext context) =>
+    ModalRoute.of(context)?.isCurrent ?? false;
+
 /// Reads a pasted private key and stores it. Pops with the new key id.
 class _ImportKeyDialog extends StatefulWidget {
   const _ImportKeyDialog(this.keys);
@@ -622,8 +630,11 @@ class _ImportKeyDialogState extends State<_ImportKeyDialog> {
         _pem.text.trim(),
         passphrase: passphrase.isEmpty ? null : passphrase,
       );
-      // A tapped notification closes the dialog also while it stores.
-      if (!mounted) return widget.keys.delete(id).ignore();
+      // A tapped notification closes the dialog also while it stores, and
+      // then pushes its pane while the dialog still slides out.
+      if (!mounted || !_isCurrent(context)) {
+        return widget.keys.delete(id).ignore();
+      }
       Navigator.pop(context, id);
     } on KeyImportException catch (e) {
       // Not the parser's message: it can quote the pasted key.
