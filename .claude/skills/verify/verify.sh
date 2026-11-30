@@ -30,14 +30,18 @@ uid="$(id -u)"
 app_id=io.github.vampik33.shellherd
 live_tags='herdr|hc|sshd|docker'
 
-# The user's own herdr and herdr-core sessions, keyring and app data: hidden in the sandbox.
+# The user's own herdr and herdr-core sessions, keyring and app data, and Claude Code's and
+# Codex's files (sessions, transcripts, commands, skills): hidden in the sandbox. The box has
+# its own pid namespace, so a test agent's pid can be that of one of the user's sessions.
 masks=()
 for d in "$HOME/.config/herdr" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr" \
   "$HOME/.config/herdr-core" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core" \
   "$HOME/.local/state/herdr" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr" \
   "$HOME/.local/state/herdr-core" "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-core" \
   "$HOME/.local/share/keyrings" "${XDG_DATA_HOME:-$HOME/.local/share}/keyrings" \
-  "${XDG_DATA_HOME:-$HOME/.local/share}/$app_id"; do
+  "${XDG_DATA_HOME:-$HOME/.local/share}/$app_id" \
+  "$HOME/.claude" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
+  "$HOME/.codex" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.agents"; do
   [[ " ${masks[*]} " == *" $d "* ]] || masks+=("$d")
 done
 
@@ -279,6 +283,32 @@ bump_check() {
   [ -z "$tagged" ] || { echo "tag v${new%+*} already exists"; return 1; }
 }
 
+# The lines of the app's own log (debugPrint; run_test.dart writes it to app.log) that a run
+# may write: extended regexes, each matched against a whole line. Every other line of app.log
+# fails run-inspect, since the app logs only what went wrong. Add one only for a line the run
+# causes on purpose, with why.
+app_log_allowed=()
+
+# Prints each line of the app log $1 that app_log_allowed does not allow; exit 1 when there
+# is one, or when the log is missing or cannot be read (run_test.dart makes it before main()).
+app_log_failures() {
+  local text line rule ok bad=0
+  [ -f "$1" ] || { echo "no app log at $1"; return 1; }
+  text=$(cat -- "$1") || { echo "cannot read $1"; return 1; }
+  [ -n "$text" ] || return 0
+  while IFS= read -r line; do
+    ok=""
+    for rule in ${app_log_allowed[@]+"${app_log_allowed[@]}"}; do
+      if [[ "$line" =~ ^($rule)$ ]]; then
+        ok=1
+        break
+      fi
+    done
+    [ -n "$ok" ] || { printf '%s\n' "$line"; bad=1; }
+  done <<<"$text"
+  return "$bad"
+}
+
 case "${1:-}" in
   --pick)
     shift
@@ -286,6 +316,7 @@ case "${1:-}" in
     exit 0 ;;
   --hygiene-lines) hygiene_lines; exit $? ;;
   --bump-check) shift; bump_check "$@"; exit $? ;;
+  --app-log) app_log_failures "$2"; exit $? ;;
 esac
 
 # ---------------------------------------------------------------- tiers and setup
@@ -502,11 +533,14 @@ if want run; then
 
   t0=$SECONDS
   data="$out/run/data/$app_id"
-  [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$data/hosts.json" 2>/dev/null)" = "hcbox sshbox" ] ||
-    fail run-inspect /dev/null "hosts.json does not hold exactly hcbox and sshbox: $(head -c 300 "$data/hosts.json" 2>/dev/null)"
+  # sshbox was removed in the run; hosts-after-form.json is hosts.json as the form left it.
+  [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$data/hosts.json" 2>/dev/null)" = "hcbox" ] ||
+    fail run-inspect /dev/null "hosts.json does not hold exactly hcbox: $(head -c 300 "$data/hosts.json" 2>/dev/null)"
+  [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$out/run/hosts-after-form.json" 2>/dev/null)" = "hcbox sshbox" ] ||
+    fail run-inspect /dev/null "hosts-after-form.json does not hold exactly hcbox and sshbox: $(head -c 300 "$out/run/hosts-after-form.json" 2>/dev/null)"
   secret='PRIVATE KEY|BEGIN OPENSSH|"(password|pem|privateKey)"'
-  if grep -qiE "$secret" "$data"/*.json; then
-    fail run-inspect /dev/null "key material in $(grep -liE "$secret" "$data"/*.json | tr '\n' ' ')"
+  if grep -qiE "$secret" "$data"/*.json "$out/run/hosts-after-form.json"; then
+    fail run-inspect /dev/null "key material in $(grep -liE "$secret" "$data"/*.json "$out/run/hosts-after-form.json" | tr '\n' ' ')"
   fi
   port=$(jq -r '.hosts[0].port' "$data/hosts.json")
   jq -e --arg k "127.0.0.1:$port" '.[$k].type == "ssh-ed25519"' "$data/known_hosts.json" >/dev/null 2>&1 ||
@@ -514,6 +548,8 @@ if want run; then
   if grep -hE 'EXCEPTION CAUGHT|Unhandled|SecretStoreException' "$out/run.log" "$out/run/app.log" >"$out/run-inspect.log" 2>/dev/null; then
     fail run-inspect "$out/run-inspect.log" "the app logged an exception"
   fi
+  app_log_failures "$out/run/app.log" >"$out/run-inspect.log" ||
+    fail run-inspect "$out/run-inspect.log" "app.log is missing or unreadable, or the app logged a failure (verify.sh's app_log_allowed lists the lines a run may write)"
   shots=0
   for f in "$out"/run/shots/*.png; do
     [ -f "$f" ] || continue
@@ -521,10 +557,10 @@ if want run; then
     colours=$(identify -format '%k' "$f" 2>/dev/null || echo 0)
     [ "$colours" -ge 100 ] || fail run-inspect /dev/null "$f has $colours colours: the app drew nothing"
   done
-  [ "$shots" -eq 5 ] || fail run-inspect /dev/null "$shots screenshots in $out/run/shots, expected 5"
+  [ "$shots" -eq 7 ] || fail run-inspect /dev/null "$shots screenshots in $out/run/shots, expected 7"
   passed run-inspect "$t0"
   isolation_step
-  echo "run: evidence in $out/run/ (shots/, notify.log, app.log, data/)"
+  echo "run: evidence in $out/run/ (shots/, notify.log, app.log, data/, claude/, codex/)"
 fi
 
 if want apk; then

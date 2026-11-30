@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Table tests of verify.sh's pure parts: what auto picks, the bump rule and the hygiene
-# rules, plus the whole tracked tree as one added diff (it must pass hygiene).
+# Table tests of verify.sh's pure parts: what auto picks, the bump rule, the hygiene rules
+# and run-inspect's app log rule, plus the whole tracked tree as one added diff (it must pass
+# hygiene).
 #   bash .claude/skills/verify/tests/pick_test.sh
 set -uo pipefail
 v="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/verify.sh"
@@ -91,6 +92,38 @@ if [ -n "$global" ]; then
   "$v" --hygiene-lines <<<"author $global" >/dev/null
   check "hygiene: the global git email" 1 "$?"
 fi
+
+applog() { # $1 = expected exit code, $2 = the app log's text ("-" no log, "-dir" a directory,
+  # "-unreadable" a file it may not read)
+  local log rc
+  log=$(mktemp -d)/app.log
+  case "$2" in
+    -) ;;
+    -dir) mkdir "$log" ;;
+    -unreadable) printf 'shellherd: x\n' >"$log" && chmod 000 "$log" ;;
+    *) printf '%s' "$2" >"$log" ;;
+  esac
+  "$v" --app-log "$log" >/dev/null 2>&1
+  rc=$?
+  rm -rf "$(dirname "$log")"
+  check "app log: ${2//$'\n'/\\n}" "$1" "$rc"
+}
+
+# run_test.dart makes the log before main(): none means the app's lines went nowhere.
+applog 1 -
+applog 1 -dir
+[ "$(id -u)" -eq 0 ] || applog 1 -unreadable
+applog 0 ""
+# The app's own failure lines, as lib/ logs them with debugPrint.
+applog 1 "shellherd: cannot update the watchers: StateError"
+applog 1 "shellherd: marking t1 seen failed: HerdrTimeoutException"
+applog 1 "shellherd: Claude Code session lookup failed: exit 2"
+applog 1 "shellherd: slash command lookup failed: exit 1"
+applog 1 "shellherd: no transcript for session 0d6c1f3e: gone"
+applog 1 "shellherd service: stopped"
+applog 1 "Another exception was thrown: x"
+applog 1 $'shellherd: cannot save the chat setting: x\nsecond line'
+applog 1 "no newline at the end"
 
 # Every tracked text file as an added diff: today's tree passes the rules.
 tree=$(cd "$repo" && git ls-files -z -- . ':(exclude)pubspec.lock' | xargs -0 grep -Ih '' | "$v" --hygiene-lines)
