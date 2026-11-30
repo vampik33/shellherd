@@ -268,12 +268,18 @@ void main() {
       await untilFound(tester, find.text('working'));
 
       await tester.tap(find.text('work › 1').first);
-      await untilFound(tester, find.textContaining('agent-ready', findRichText: true));
+      await untilFound(
+        tester,
+        find.textContaining('agent-ready', findRichText: true),
+      );
       await untilFound(tester, find.byType(TextField));
       await tester.enterText(find.byType(TextField), 'hello-run');
       await tester.pump();
       await tester.tap(find.byTooltip('Send'));
-      await untilFound(tester, find.textContaining('got hello-run', findRichText: true));
+      await untilFound(
+        tester,
+        find.textContaining('got hello-run', findRichText: true),
+      );
       await screenshot(tester, 'pane');
 
       await tester.pumpWidget(const SizedBox()); // closes the connections
