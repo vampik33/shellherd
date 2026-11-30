@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'api/hc_client.dart';
+import 'agent_kind.dart';
 import 'api/herdr_client.dart';
 import 'herdr_app.dart';
 
@@ -42,7 +43,7 @@ abstract interface class PaneApi {
   });
 }
 
-/// What the lists ask of the server: spaces and Claude Code agents, made
+/// What the lists ask of the server: spaces and Claude Code or Codex agents, made
 /// and ended. Nothing moves the focus on the PC.
 ///
 /// Errors are [HerdrException]s, and [HerdrAppException]s from the Herdr
@@ -53,35 +54,41 @@ abstract interface class SessionControl {
   bool get canChangeSpaces;
 
   /// Makes a space named [name] (empty: the server names it) whose
-  /// terminals start in [folder] (null: the server's choice), with Claude
-  /// Code running in it when [withClaude].
+  /// terminals start in [folder] (null: the server's choice), with
+  /// [agent] running in it (null: none).
   Future<void> createSpace({
     required String name,
     String? folder,
-    required bool withClaude,
+    AgentKind? agent,
   });
 
   /// Closes [spaceId] and ends everything that runs in it.
   Future<void> closeSpace(String spaceId);
 
-  /// Starts Claude Code in a new tab of [spaceId].
-  Future<void> startAgent(String spaceId);
+  /// Starts [agent] in a new tab of [spaceId].
+  Future<void> startAgent(String spaceId, AgentKind agent);
 
   /// Closes the pane of the agent in [paneId], which ends the agent.
   Future<void> closeAgent(String paneId);
 }
 
-/// The kind of agent the lists start, in herdr's words.
-const claudeKind = 'claude';
-
-/// herdr's name for the agent started in [paneId]: `claude-` and the pane
-/// id in the letters herdr takes (a-z, 0-9, - and _, up to 32). Pane ids
-/// are unique among live panes, so the name is free.
-String herdrAgentName(String paneId) {
+/// herdr's name for the [agent] started in [paneId]: herdr's kind of it
+/// (`claude-`, `codex-`) and the pane id in the letters herdr takes
+/// (a-z, 0-9, - and _, up to 32). Pane ids are unique among live panes, so
+/// the name is free.
+String herdrAgentName(String paneId, AgentKind agent) {
   final name =
-      '$claudeKind-${paneId.toLowerCase().replaceAll(RegExp('[^a-z0-9_-]'), '-')}';
+      '${agent.name}-${paneId.toLowerCase().replaceAll(RegExp('[^a-z0-9_-]'), '-')}';
   return name.length > 32 ? name.substring(0, 32) : name;
 }
+
+/// The command the Herdr app runs for [agent]. Codex runs without its
+/// shared background server, which would hold the session's files where
+/// no terminal's pid leads (`codex_sessions.dart`).
+List<String> hcAgentArgv(AgentKind agent) => switch (agent) {
+  AgentKind.claude => const ['claude'],
+  AgentKind.codex => const ['codex', '--no-daemon'],
+};
 
 class HerdrSessionControl implements SessionControl {
   const HerdrSessionControl(this._client);
@@ -95,26 +102,26 @@ class HerdrSessionControl implements SessionControl {
   Future<void> createSpace({
     required String name,
     String? folder,
-    required bool withClaude,
+    AgentKind? agent,
   }) async {
     final pane = await _client.workspaceCreate(
       label: name.isEmpty ? null : name,
       cwd: folder,
     );
-    if (withClaude) await _startIn(pane);
+    if (agent != null) await _startIn(pane, agent);
   }
 
   @override
   Future<void> closeSpace(String spaceId) => _client.workspaceClose(spaceId);
 
   @override
-  Future<void> startAgent(String spaceId) async =>
-      _startIn(await _client.tabCreate(spaceId));
+  Future<void> startAgent(String spaceId, AgentKind agent) async =>
+      _startIn(await _client.tabCreate(spaceId), agent);
 
   @override
   Future<void> closeAgent(String paneId) => _client.paneClose(paneId);
 
-  /// Starts Claude Code in [pane], a new one at its shell prompt. One that
+  /// Starts [agent] in [pane], a new one at its shell prompt. One that
   /// waits at its start, for example to be told the folder is safe, runs
   /// and needs the user: that is no failure, if herdr still lists it. Nor
   /// is a reply that was lost or could not be read, if herdr lists the
@@ -122,12 +129,12 @@ class HerdrSessionControl implements SessionControl {
   /// failure the pane goes, so no shell is left where the agent should be;
   /// with it goes a tab or a workspace that has no other pane. The error
   /// thrown is the start's.
-  Future<void> _startIn(String pane) async {
+  Future<void> _startIn(String pane, AgentKind agent) async {
     try {
       await _client.agentStart(
         pane,
-        name: herdrAgentName(pane),
-        kind: claudeKind,
+        name: herdrAgentName(pane, agent),
+        kind: agent.name,
       );
     } on HerdrException catch (e) {
       // Any other answer of herdr's says that no agent started.
@@ -183,11 +190,11 @@ class HcSessionControl implements SessionControl {
   Future<void> createSpace({
     required String name,
     String? folder,
-    required bool withClaude,
+    AgentKind? agent,
   }) => _app('space.new', {
     if (name.isNotEmpty) 'name': name,
     'folder': ?folder,
-    if (withClaude) 'argv': const [claudeKind],
+    if (agent != null) 'argv': hcAgentArgv(agent),
     'focus': false,
   });
 
@@ -196,9 +203,9 @@ class HcSessionControl implements SessionControl {
       _app('space.close', {'id': spaceId, 'confirmed': true});
 
   @override
-  Future<void> startAgent(String spaceId) => _app('tab.new', {
+  Future<void> startAgent(String spaceId, AgentKind agent) => _app('tab.new', {
     'space': spaceId,
-    'argv': const [claudeKind],
+    'argv': hcAgentArgv(agent),
     'focus': false,
   });
 

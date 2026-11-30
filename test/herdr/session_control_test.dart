@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_app.dart';
@@ -24,14 +25,15 @@ void expectChanges(
 
 void main() {
   group('herdrAgentName', () {
-    test('is claude- and the pane id in letters herdr takes', () {
-      expect(herdrAgentName('w1:p2'), 'claude-w1-p2');
-      expect(herdrAgentName('W12:P3'), 'claude-w12-p3');
-      expect(herdrAgentName('a.b c'), 'claude-a-b-c');
+    test("is herdr's kind and the pane id in letters herdr takes", () {
+      expect(herdrAgentName('w1:p2', AgentKind.claude), 'claude-w1-p2');
+      expect(herdrAgentName('w1:p2', AgentKind.codex), 'codex-w1-p2');
+      expect(herdrAgentName('W12:P3', AgentKind.claude), 'claude-w12-p3');
+      expect(herdrAgentName('a.b c', AgentKind.claude), 'claude-a-b-c');
     });
 
     test('is cut to 32 characters', () {
-      final name = herdrAgentName('w1:p${'9' * 40}');
+      final name = herdrAgentName('w1:p${'9' * 40}', AgentKind.claude);
       expect(name, hasLength(32));
       expect(name, startsWith('claude-w1-p999'));
     });
@@ -42,14 +44,16 @@ void main() {
         final id = String.fromCharCodes([
           for (var j = 0; j < random.nextInt(60); j++) random.nextInt(0x250),
         ]);
-        expect(herdrAgentName(id), matches(_herdrName), reason: id);
+        for (final kind in AgentKind.values) {
+          expect(herdrAgentName(id, kind), matches(_herdrName), reason: id);
+        }
       }
     });
 
     test('differs for different panes of a session', () {
       final names = {
         for (var w = 1; w < 20; w++)
-          for (var p = 1; p < 50; p++) herdrAgentName('w$w:p$p'),
+          for (var p = 1; p < 50; p++) herdrAgentName('w$w:p$p', AgentKind.claude),
       };
       expect(names, hasLength(19 * 49));
     });
@@ -84,21 +88,21 @@ void main() {
     });
 
     test('makes a space without moving the focus, and nothing in it', () async {
-      await control.createSpace(name: 'api', folder: '/srv/api', withClaude: false);
+      await control.createSpace(name: 'api', folder: '/srv/api');
       expectChanges(herdr.changes, [
         ('workspace.create', {'label': 'api', 'cwd': '/srv/api', 'focus': false}),
       ]);
     });
 
     test('an empty name and no folder leave both to herdr', () async {
-      await control.createSpace(name: '', withClaude: false);
+      await control.createSpace(name: '');
       expectChanges(herdr.changes, [
         ('workspace.create', {'focus': false}),
       ]);
     });
 
     test('starts Claude Code in the first pane of a new space', () async {
-      await control.createSpace(name: 'api', withClaude: true);
+      await control.createSpace(name: 'api', agent: AgentKind.claude);
       expect(herdr.changes.map((c) => c.$1), ['workspace.create', 'agent.start']);
       expect(herdr.changes.last.$2, {
         'pane_id': 'w9:p1',
@@ -108,9 +112,25 @@ void main() {
       });
     });
 
+    test('starts Codex as herdr kind codex', () async {
+      await control.createSpace(name: 'api', agent: AgentKind.codex);
+      herdr.newPane = 'w1:p7';
+      await control.startAgent('w1', AgentKind.codex);
+      expectChanges(herdr.changes.where((c) => c.$1 == 'agent.start').toList(), [
+        (
+          'agent.start',
+          {'pane_id': 'w9:p1', 'name': 'codex-w9-p1', 'kind': 'codex', 'timeout_ms': 30000},
+        ),
+        (
+          'agent.start',
+          {'pane_id': 'w1:p7', 'name': 'codex-w1-p7', 'kind': 'codex', 'timeout_ms': 30000},
+        ),
+      ]);
+    });
+
     test('a new agent gets a tab of its own', () async {
       herdr.newPane = 'w1:p7';
-      await control.startAgent('w1');
+      await control.startAgent('w1', AgentKind.claude);
       expectChanges(herdr.changes, [
         ('tab.create', {'workspace_id': 'w1', 'focus': false}),
         (
@@ -128,7 +148,7 @@ void main() {
     test('an agent that waits at its start counts as started', () async {
       herdr.errors['agent.start'] = ['agent_not_ready'];
       agentListedIn('w9:p1');
-      await control.startAgent('w1');
+      await control.startAgent('w1', AgentKind.claude);
       expect(herdr.methods, isNot(contains('pane.close')));
     });
 
@@ -136,7 +156,7 @@ void main() {
       herdr.errors['agent.start'] = ['agent_not_ready'];
       agentListedIn('w1:p1');
       await expectLater(
-        control.startAgent('w1'),
+        control.startAgent('w1', AgentKind.claude),
         throwsA(
           isA<HerdrApiException>().having((e) => e.code, 'code', 'agent_not_ready'),
         ),
@@ -147,7 +167,7 @@ void main() {
     test('a start that fails closes the new pane and says why', () async {
       herdr.errors['agent.start'] = ['agent_name_taken'];
       await expectLater(
-        control.startAgent('w1'),
+        control.startAgent('w1', AgentKind.claude),
         throwsA(
           isA<HerdrApiException>().having((e) => e.code, 'code', 'agent_name_taken'),
         ),
@@ -159,7 +179,7 @@ void main() {
       herdr.errors['agent.start'] = ['agent_name_taken'];
       herdr.errors['pane.close'] = ['pane_not_found'];
       await expectLater(
-        control.createSpace(name: '', withClaude: true),
+        control.createSpace(name: '', agent: AgentKind.claude),
         throwsA(
           isA<HerdrApiException>().having((e) => e.code, 'code', 'agent_name_taken'),
         ),
@@ -170,7 +190,7 @@ void main() {
     test('a start that gets no answer closes the new pane too', () async {
       herdr.broken.add('agent.start');
       await expectLater(
-        control.startAgent('w1'),
+        control.startAgent('w1', AgentKind.claude),
         throwsA(isA<HerdrException>()),
       );
       expectNewPaneClosed();
@@ -186,7 +206,7 @@ void main() {
       test('after $fault, an agent that herdr lists is started', () async {
         inject(herdr);
         agentListedIn('w9:p1');
-        await control.startAgent('w1');
+        await control.startAgent('w1', AgentKind.claude);
         expect(herdr.methods, contains('session.snapshot'));
         expect(herdr.methods, isNot(contains('pane.close')));
       });
@@ -195,7 +215,7 @@ void main() {
         inject(herdr);
         agentListedIn('w1:p1');
         await expectLater(
-          control.startAgent('w1'),
+          control.startAgent('w1', AgentKind.claude),
           throwsA(
             isA<HerdrException>().having(
               (e) => '$e',
@@ -212,7 +232,7 @@ void main() {
       herdr.strangeReplies.add('agent.start');
       herdr.broken.add('session.snapshot');
       await expectLater(
-        control.startAgent('w1'),
+        control.startAgent('w1', AgentKind.claude),
         throwsA(
           isA<HerdrProtocolException>().having(
             (e) => e.message,
@@ -231,7 +251,7 @@ void main() {
         herdr.errors['agent.start'] = ['agent_not_ready'];
         herdr.errors['session.snapshot'] = ['server_busy'];
         await expectLater(
-          control.startAgent('w1'),
+          control.startAgent('w1', AgentKind.claude),
           throwsA(
             isA<HerdrApiException>().having(
               (e) => e.code,
@@ -248,7 +268,7 @@ void main() {
       herdr.errors['agent.start'] = ['agent_name_taken'];
       agentListedIn('w9:p1');
       await expectLater(
-        control.startAgent('w1'),
+        control.startAgent('w1', AgentKind.claude),
         throwsA(isA<HerdrApiException>()),
       );
       expect(herdr.methods, isNot(contains('session.snapshot')));
@@ -257,7 +277,7 @@ void main() {
 
     test('a failed tab makes no agent', () async {
       herdr.errors['tab.create'] = ['workspace_not_found'];
-      await expectLater(control.startAgent('w1'), throwsA(isA<HerdrApiException>()));
+      await expectLater(control.startAgent('w1', AgentKind.claude), throwsA(isA<HerdrApiException>()));
       expect(herdr.methods, isNot(contains('agent.start')));
     });
 
@@ -288,7 +308,7 @@ void main() {
         HcSessionControl(client, (command, args) async => commands.add((command, args)));
 
     test('makes a space in the window, without moving the focus', () async {
-      await withApp().createSpace(name: 'api', folder: '/srv/api', withClaude: true);
+      await withApp().createSpace(name: 'api', folder: '/srv/api', agent: AgentKind.claude);
       expectChanges(commands, [
         (
           'space.new',
@@ -303,7 +323,7 @@ void main() {
     });
 
     test('leaves out what the user left empty', () async {
-      await withApp().createSpace(name: '', withClaude: false);
+      await withApp().createSpace(name: '');
       expectChanges(commands, [
         ('space.new', {'focus': false}),
       ]);
@@ -317,13 +337,36 @@ void main() {
     });
 
     test('starts Claude Code in a new tab of the space', () async {
-      await withApp().startAgent('sp1');
+      await withApp().startAgent('sp1', AgentKind.claude);
       expectChanges(commands, [
         (
           'tab.new',
           {
             'space': 'sp1',
             'argv': ['claude'],
+            'focus': false,
+          },
+        ),
+      ]);
+    });
+
+    test('starts Codex without its background server', () async {
+      await withApp().createSpace(name: 'api', agent: AgentKind.codex);
+      await withApp().startAgent('sp1', AgentKind.codex);
+      expectChanges(commands, [
+        (
+          'space.new',
+          {
+            'name': 'api',
+            'argv': ['codex', '--no-daemon'],
+            'focus': false,
+          },
+        ),
+        (
+          'tab.new',
+          {
+            'space': 'sp1',
+            'argv': ['codex', '--no-daemon'],
             'focus': false,
           },
         ),
@@ -366,7 +409,7 @@ void main() {
       final control = HcSessionControl(client);
       expect(control.canChangeSpaces, isFalse);
       expect(withApp().canChangeSpaces, isTrue);
-      expect(() => control.startAgent('sp1'), throwsStateError);
+      expect(() => control.startAgent('sp1', AgentKind.claude), throwsStateError);
     });
   });
 }

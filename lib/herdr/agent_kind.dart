@@ -18,6 +18,12 @@ enum AgentKind {
     'codex' => codex,
     _ => null,
   };
+
+  /// The agent's name for people.
+  String get label => switch (this) {
+    claude => 'Claude Code',
+    codex => 'Codex',
+  };
 }
 
 /// A session whose transcript the chat reads: the agent's kind and the

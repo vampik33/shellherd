@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/palette.dart';
+import '../agent_kind.dart';
 import '../api/herdr_client.dart';
 
 /// The colour of an agent state, as in Herdr app. An unknown state is hollow.
@@ -48,8 +49,8 @@ class ListActions {
 
   final VoidCallback? newSpace;
 
-  /// Starts Claude Code in a new tab of the space.
-  final void Function(Workspace space)? newAgent;
+  /// Starts the agent in a new tab of the space.
+  final void Function(Workspace space, AgentKind agent)? newAgent;
   final void Function(Workspace space)? closeSpace;
   final void Function(Agent agent)? closeAgent;
 }
@@ -171,7 +172,8 @@ List<Widget> _spaceRows(
       aside: '${w.paneCount} pane${w.paneCount == 1 ? '' : 's'}',
       menu: [
         if (actions.newAgent case final start?)
-          ('New Claude Code agent', () => start(w)),
+          for (final kind in AgentKind.values)
+            ('New ${kind.label} agent', () => start(w, kind)),
         if (actions.closeSpace case final close?)
           ('Close space', () => close(w)),
       ],

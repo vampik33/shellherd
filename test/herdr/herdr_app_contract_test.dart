@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/server_api.dart';
 
 import '../support/fake_hc.dart';
@@ -42,9 +43,9 @@ Future<void> main() async {
         client,
         (command, args) async => sent.add((command, args)),
       );
-      await control.createSpace(name: 'a', folder: '/tmp', withClaude: true);
+      await control.createSpace(name: 'a', folder: '/tmp', agent: AgentKind.claude);
       await control.closeSpace('sp1');
-      await control.startAgent('sp1');
+      await control.startAgent('sp1', AgentKind.claude);
       await client.close();
 
       expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'tab.new']);

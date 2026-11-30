@@ -55,6 +55,8 @@ paths:
   them with `herdr-app do` over an SSH exec (lib/herdr/herdr_app.dart),
   never with `doc.set`. herdr's `agent.start` fails with
   `agent_not_ready` for an agent blocked at its start (a folder-trust
-  question), but the agent runs.
+  question), but the agent runs. herdr starts an agent by its kind
+  (`claude`, `codex`); the Herdr app runs an argv, `codex --no-daemon`
+  for Codex (`hcAgentArgv`), so its session can be found.
 - Don't add a "start herdr" action: a server started over SSH lacks the
   desktop environment.
