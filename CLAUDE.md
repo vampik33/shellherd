@@ -11,7 +11,7 @@ this file adds only what agents need. Area rules are in `.claude/rules/`.
 xvfb-run -a flutter run -d linux   # no display; send q on stdin to quit
 ```
 
-The full `flutter test` takes about 90 s.
+The full `flutter test` takes about two minutes.
 
 ## Layout
 
