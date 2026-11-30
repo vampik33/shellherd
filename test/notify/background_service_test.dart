@@ -258,5 +258,18 @@ void main() {
       ]);
       await handler.onDestroy(DateTime.now(), false);
     });
+
+    test(
+      'stops when it cannot start, rather than run watching nothing',
+      () async {
+        final handler = await started();
+        (FlutterLocalNotificationsPlatform.instance as FakeLinuxNotifications)
+            .answerCapabilities = () async =>
+            throw StateError('no notification server');
+        await handler.onStart(DateTime.now(), TaskStarter.system);
+        await until(() => service.stops == 1, 'the stop');
+        await handler.onDestroy(DateTime.now(), false);
+      },
+    );
   });
 }
