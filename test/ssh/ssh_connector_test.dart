@@ -17,9 +17,9 @@ void main() {
 
   File knownHostsFile() => File('${dir.path}/known_hosts.json');
 
-  SshConnector connector() => SshConnector(
+  SshConnector connector({MemorySecretStore? secrets}) => SshConnector(
     knownHosts: KnownHosts(JsonFile(knownHostsFile())),
-    keys: KeyStore(MemorySecretStore()),
+    keys: KeyStore(secrets ?? MemorySecretStore()),
     askTrust: (_, _) async => fail('nothing asks before the network'),
   );
 
@@ -33,9 +33,12 @@ void main() {
   );
 
   /// What [SshConnector.open] throws for [host].
-  Future<SshConnectException> failure(Host host) async {
+  Future<SshConnectException> failure(
+    Host host, {
+    MemorySecretStore? secrets,
+  }) async {
     try {
-      await connector().open(host);
+      await connector(secrets: secrets).open(host);
     } on SshConnectException catch (e) {
       return e;
     }
@@ -49,6 +52,9 @@ void main() {
         'has an entry without a fingerprint',
         '{"workbox.invalid:22": {"type": "ssh-ed25519"}}',
       ),
+      // Not a first use: a pin that does not read is no missing pin.
+      ('has an entry that is no object', '{"workbox.invalid:22": "x"}'),
+      ('has an empty entry', '{"workbox.invalid:22": null}'),
     ]) {
       test(
         'a known hosts file that $what fails as SshKnownHostsError',
@@ -81,11 +87,41 @@ void main() {
         final banner = sshFailureBanner(error, ('Retry', () {}));
         expect(
           banner.message,
-          'The saved $what for dev@workbox.invalid is missing on this '
-          'phone. Edit the host.',
+          'The saved $what for dev@workbox.invalid is missing or does not '
+          'read on this phone. Edit the host.',
         );
         expect(banner.action, isNull, reason: 'trying again cannot help');
       });
     }
+
+    test('a host with no trusted key and no saved key fails before it asks '
+        'or reaches the network', () async {
+      // connector() fails a trust prompt; workbox.invalid has no address.
+      final error = await failure(host(SshAuth.key));
+      expect(error, isA<SshSecretsMissing>());
+    });
+
+    test('a saved key that does not parse shows none of it', () async {
+      await KnownHosts(
+        JsonFile(knownHostsFile()),
+      ).trust('workbox.invalid', 22, const HostKey('ssh-ed25519', 'SHA256:x'));
+      const secret = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmU';
+      final secrets = MemorySecretStore()
+        ..values['ssh-key.k1'] =
+            '-----BEGIN OPENSSH PRIVATE KEY-----\n'
+            '$secret!!\n'
+            '-----END OPENSSH PRIVATE KEY-----\n';
+      final error = await failure(host(SshAuth.key), secrets: secrets);
+      expect(error, isA<SshSecretsMissing>());
+      final banner = sshFailureBanner(error, ('Retry', () {}));
+      for (final text in [banner.message, banner.detail ?? '', '$error']) {
+        expect(text, isNot(contains(secret.substring(0, 12))));
+      }
+      expect(
+        banner.message,
+        'The saved key for dev@workbox.invalid is missing or does not read '
+        'on this phone. Edit the host.',
+      );
+    });
   });
 }

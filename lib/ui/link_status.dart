@@ -97,13 +97,12 @@ StatusBanner sshFailureBanner(
       detail: 'Nothing was deleted.\n${cause.cause}',
       action: retry,
     ),
-    SshSecretsMissing(:final cause) => StatusBanner(
+    SshSecretsMissing() => StatusBanner(
       'The saved ${switch (host.auth) {
         SshAuth.password => 'password',
         SshAuth.key || SshAuth.tailscale => 'key',
-      }} for ${host.user}@${host.address} is missing on this phone. '
-      'Edit the host.',
-      detail: '$cause',
+      }} for ${host.user}@${host.address} is missing or does not read on '
+      'this phone. Edit the host.',
     ),
     SshKnownHostsError(:final cause) => StatusBanner(
       'The phone could not read or save its trusted host keys.',

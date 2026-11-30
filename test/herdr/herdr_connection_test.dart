@@ -326,7 +326,7 @@ void main() {
         'unreadable key store',
         SshSecretsUnreadable(_host, const SecretStoreException('locked')),
       ),
-      ('missing key', SshSecretsMissing(_host, StateError('no key'))),
+      ('missing key', SshSecretsMissing(_host)),
       ('unreadable known hosts', SshKnownHostsError(_host, 'not JSON')),
       (
         'unapproved Tailscale check',

@@ -77,7 +77,10 @@ class SshConnector {
       host,
       () => knownHosts.lookup(host.address, host.port),
     );
-    if (known != null) return _connect(host, known);
+    // Before the network: a host that cannot log in needs no host key.
+    // The secrets go only to a server that shows the trusted key.
+    final login = await _login(host);
+    if (known != null) return _client(host, login, known);
 
     final presented = await _readHostKey(host);
     if (!await askTrust(host, presented)) {
@@ -93,7 +96,7 @@ class SshConnector {
       throw SshHostKeyChanged(host, trusted, presented);
     }
     onTrusted?.call(host);
-    return _connect(host, presented);
+    return _client(host, login, presented);
   }
 
   /// Runs [use] on [knownHosts]. A store that cannot be read or written,
@@ -116,11 +119,10 @@ class SshConnector {
     throw SshNetworkException(host, 'no host key');
   }
 
-  /// Connects and logs in, if the server shows [expected].
-  Future<SSHClient> _connect(Host host, HostKey expected) async {
-    final _Login login;
+  /// The saved key or password that [host] logs in with.
+  Future<_Login> _login(Host host) async {
     try {
-      login = switch (host.auth) {
+      return switch (host.auth) {
         SshAuth.key => _Login(identities: await keys.identities(host.keyId!)),
         SshAuth.password => _Login(
           password:
@@ -132,11 +134,11 @@ class SshConnector {
       };
     } on SecretStoreException catch (e) {
       throw SshSecretsUnreadable(host, e);
-    } catch (e) {
-      // The saved key or password is gone or does not parse.
-      throw SshSecretsMissing(host, e);
+    } catch (_) {
+      // The saved key or password is gone or does not parse. Why stays
+      // out: a parser's error can quote part of the key.
+      throw SshSecretsMissing(host);
     }
-    return _client(host, login, expected);
   }
 
   /// Accepts only the host key [expected]. With [expected] null it rejects
@@ -350,14 +352,13 @@ class SshSecretsUnreadable extends SshConnectException {
 }
 
 /// The saved key or password is gone or does not parse, so no login was
-/// tried. Trying again does not help: the user edits the host.
+/// tried. Trying again does not help: the user edits the host. It keeps no
+/// cause, which can quote part of the key.
 class SshSecretsMissing extends SshConnectException {
-  const SshSecretsMissing(super.host, this.cause);
-  final Object cause;
+  const SshSecretsMissing(super.host);
 
   @override
-  String toString() =>
-      'SshSecretsMissing(${host.user}@${host.address}): $cause';
+  String toString() => 'SshSecretsMissing(${host.user}@${host.address})';
 }
 
 /// The trusted host keys could not be read or saved: the file does not
