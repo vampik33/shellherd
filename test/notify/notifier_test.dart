@@ -187,14 +187,18 @@ void main() {
         test('a cancel answered late leaves a newer alert up', () async {
           final notifier = await init();
           await notifier.show(host, alert);
+          final old = linux.desktopIds.single;
           final cancelAnswer = linux.cancelAnswer = Completer();
           final cancelling = notifier.cancel('h1', 'p2');
           await notifier.show(host, alert);
           expect(linux.visible, [id, id]);
+          final newer = linux.desktopIds.singleWhere((d) => d != old);
           cancelAnswer.complete();
           await cancelling;
           expect(linux.cancelled, [id]);
-          expect(linux.visible, [id]);
+          expect(linux.desktopIds, [newer]);
+          await notifier.cancel('h1', 'p2');
+          expect(linux.visible, isEmpty);
         });
       });
 
@@ -272,6 +276,9 @@ class _Linux extends LinuxFlutterLocalNotificationsPlugin {
 
   /// The ids of the notifications on the desktop, one per notification.
   List<int> get visible => _desktop.values.toList();
+
+  /// The desktop ids of the notifications on the desktop.
+  List<int> get desktopIds => _desktop.keys.toList();
   LinuxInitializationSettings? settings;
   DidReceiveNotificationResponseCallback? onResponse;
   final shown =
