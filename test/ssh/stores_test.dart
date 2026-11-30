@@ -449,6 +449,17 @@ void main() {
       expect(await kh.lookup('h', 22), key);
     });
 
+    test('an entry that does not read is an error, never replaced', () async {
+      for (final entry in ['"x"', 'null', '{"type": "ssh-ed25519"}']) {
+        final file = fileNamed('known_hosts.json')
+          ..writeAsStringSync('{"h:22": $entry}');
+        final kh = KnownHosts(JsonFile(file));
+        await expectLater(kh.lookup('h', 22), throwsA(anything));
+        await expectLater(kh.trust('h', 22, key), throwsA(anything));
+        expect(file.readAsStringSync(), '{"h:22": $entry}', reason: entry);
+      }
+    });
+
     test('an IPv6 address gets brackets so the port stays apart', () async {
       final kh = KnownHosts(JsonFile(fileNamed('known_hosts.json')));
       await kh.trust('fe80::1', 22, key);
