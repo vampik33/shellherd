@@ -52,7 +52,8 @@ paths:
   frontmatter of the `SKILL.md` files Codex lists: in CODEX_HOME's
   `skills` (its own in `.system`), `~/.agents/skills`, the
   project's `.agents/skills` and `.codex/skills` from the pane's folder
-  up to the git root, and installed plugins'
+  up to the git root (a `.git` file, or a `.git` folder with `HEAD`), and
+  installed plugins'
   (`plugins/cache/<marketplace>/<plugin>/<version>`, the active version
   `local` or the highest); a skill goes in as `$name`, a plugin's as
   `$plugin:name` after its manifest's name. Dart reads CODEX_HOME's
@@ -60,7 +61,8 @@ paths:
   each `.codex/config.toml` from the pane's folder up to the project
   root whose folder the user config trusts (`[projects."<path>"]
   trust_level`: the folder with links resolved, as it is, then the
-  root, then a worktree's main checkout). A plugin counts only with
+  root, then a worktree's main checkout, once its git folder names the
+  worktree back, as Codex checks). A plugin counts only with
   `[plugins."<plugin>@<marketplace>"] enabled = true`, and
   `[skills.bundled]` turns Codex's own skills off; `[[skills.config]]`
   (by name or `SKILL.md` path, the later over the earlier) counts only

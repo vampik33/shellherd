@@ -813,12 +813,18 @@ void main() {
 
       /// What the lookup reads: [codexSkillsCommand], then
       /// [codexPluginRootsCommand] where [codexPluginRoots] names any.
-      Future<List<SlashCommand>> run(String? cwd) async {
+      Future<List<SlashCommand>> run(
+        String? cwd, {
+        bool slashAtEnd = false,
+      }) async {
         Future<String> sh(String command) async {
           final r = await Process.run(
             'sh',
             ['-c', command],
-            environment: {'CODEX_HOME': codex.path, 'HOME': home.path},
+            environment: {
+              'CODEX_HOME': slashAtEnd ? '${codex.path}/' : codex.path,
+              'HOME': home.path,
+            },
           );
           expect(r.exitCode, 0, reason: '${r.stderr}');
           return r.stdout as String;
@@ -845,7 +851,7 @@ void main() {
         Link('$c/skills/linked').createSync('${root.path}/elsewhere/linked');
         skill('${home.path}/.agents/skills/agents', name: 'agents');
         final repo = "${root.path}/top/my repo's";
-        Directory('$repo/.git').createSync(recursive: true);
+        put('$repo/.git/HEAD', 'ref: refs/heads/main\n');
         skill('${root.path}/top/.agents/skills/above', name: 'above');
         skill('$repo/.agents/skills/atroot', name: 'atroot');
         skill('$repo/.codex/skills/codexdir', name: 'codexdir');
@@ -905,6 +911,39 @@ void main() {
           'shown',
           'six',
         ]);
+      });
+
+      test('SKILL.md links take none of the 200 files read', () async {
+        final c = codex.path;
+        skill('${root.path}/elsewhere/file', name: 'linked');
+        for (var i = 0; i < 300; i++) {
+          Directory('$c/skills/l$i').createSync(recursive: true);
+          Link('$c/skills/l$i/SKILL.md')
+              .createSync('${root.path}/elsewhere/file/SKILL.md');
+        }
+        // The real skill goes where find comes last, past 200 links.
+        final found = await Process.run('find', [
+          '-L',
+          '$c/skills',
+          '-name',
+          'SKILL.md',
+        ]);
+        final last = (found.stdout as String).trim().split('\n').last;
+        Link(last).deleteSync();
+        skill(File(last).parent.path, name: 'real');
+        expect(_names(await run(null)), ['real']);
+      });
+
+      test('a .git directory without HEAD is no project root, as in '
+          'Codex', () async {
+        final top = '${root.path}/top';
+        put('$top/.git/HEAD', 'ref: refs/heads/main\n');
+        Directory('$top/inner/.git').createSync(recursive: true);
+        skill('$top/.agents/skills/above', name: 'above');
+        skill('$top/inner/.agents/skills/mid', name: 'mid');
+        final cwd = '$top/inner/sub';
+        Directory(cwd).createSync(recursive: true);
+        expect(_names(await run(cwd)), ['above', 'mid']);
       });
 
       group('with config.toml', () {
@@ -1092,7 +1131,7 @@ enabled = true
           // On in the project's config only.
           skill('${plugin('proj@m', '1.0.0')}/skills/x', name: 'x');
           final repo = '${root.path}/repo';
-          Directory('$repo/.git').createSync(recursive: true);
+          put('$repo/.git/HEAD', 'ref: refs/heads/main\n');
           put('$repo/.codex/config.toml', '''
 [skills.bundled]
 enabled = false
@@ -1127,7 +1166,7 @@ trust_level = "trusted"
           () async {
             skill('${codex.path}/skills/.system/imagegen', name: 'imagegen');
             final repo = '${root.path}/repo';
-            Directory('$repo/.git').createSync(recursive: true);
+            put('$repo/.git/HEAD', 'ref: refs/heads/main\n');
             skill('$repo/.codex/skills/mine', name: 'mine');
             put(
               '$repo/.codex/config.toml',
@@ -1160,15 +1199,21 @@ trust_level = "untrusted"
           const off = '[skills.bundled]\nenabled = false\n';
           final top = Directory(root.path).resolveSymbolicLinksSync();
           final repo = '$top/real/repo';
-          Directory('$repo/.git').createSync(recursive: true);
+          put('$repo/.git/HEAD', 'ref: refs/heads/main\n');
           put('$repo/.codex/config.toml', off);
           Link('$top/link').createSync('$top/real');
           final main = '$top/main';
-          Directory('$main/.git/worktrees/wt').createSync(recursive: true);
+          put('$main/.git/HEAD', 'ref: refs/heads/main\n');
           put('$main/.git/worktrees/wt/commondir', '../..\n');
           final wt = '$top/wt';
+          put('$main/.git/worktrees/wt/gitdir', '$wt/.git\n');
           put('$wt/.git', 'gitdir: $main/.git/worktrees/wt\n');
           put('$wt/.codex/config.toml', off);
+          // A .git that names the worktree's git directory, which does not
+          // name it back, is not that worktree.
+          final forged = '$top/forged';
+          put('$forged/.git', 'gitdir: $main/.git/worktrees/wt\n');
+          put('$forged/.codex/config.toml', off);
           config('''
 [projects."$repo"]
 trust_level = "trusted"
@@ -1178,6 +1223,7 @@ trust_level = "trusted"
 ''');
           expect(await run('$top/link/repo'), isEmpty);
           expect(await run(wt), isEmpty);
+          expect(_names(await run(forged)), ['imagegen']);
           config('');
           expect(_names(await run(wt)), ['imagegen']);
         });
@@ -1197,6 +1243,46 @@ trust_level = "trusted"
           skill('$r/skills/deep/1/2/3/4/5/6', name: 'deepest');
           config('[plugins."r@m"]\nenabled = true\n');
           expect(_names(await run(null)), ['r:deepest', 'r:spaced', 'r:w']);
+        });
+
+        test("with a slash at the end of CODEX_HOME, a plugin's own skills "
+            'roots still count', () async {
+          final r = plugin('r@m', '1.0.0');
+          put('$r/.codex-plugin/plugin.json', '{"skills": "./workflows"}');
+          skill('$r/workflows/w', name: 'w');
+          skill('$r/.codex-plugin/migrated-command-skills/go', name: 'go');
+          config('[plugins."r@m"]\nenabled = true\n');
+          expect(_names(await run(null, slashAtEnd: true)), ['r:go', 'r:w']);
+        });
+
+        test('a carriage return in a project config starts no record, so it '
+            'cannot point the plugin read elsewhere; CRLF files still '
+            'parse', () async {
+          final secret = '${root.path}/secret/m/p/1.0.0';
+          skill('$secret/other/s', name: 'stolen');
+          final repo = '${root.path}/repo';
+          put(
+            '$repo/.agents/skills/crlf/SKILL.md',
+            '---\r\nname: crlf\r\ndescription: d\r\n---\r\nbody\r\n',
+          );
+          put(
+            '$repo/.codex/config.toml',
+            [
+              'x = 1',
+              '${slashMarker}codex-plugin $secret',
+              '${slashMarker}codex-plugin-manifest '
+                  '$secret/.codex-plugin/plugin.json',
+              '| {"skills": "./other"}',
+              '',
+            ].join('\r'),
+          );
+          config('[plugins."p@m"]\nenabled = true\n');
+          expect(_names(await run(repo)), ['crlf']);
+          config(
+            '[plugins."p@m"]\nenabled = true\n\n'
+            '[projects."$repo"]\ntrust_level = "trusted"\n',
+          );
+          expect(_names(await run(repo)), ['crlf']);
         });
 
         test('a config.toml that does not parse turns nothing off and no '
@@ -1300,6 +1386,55 @@ name = "mine"
         SlashCommand('b', description: 'B', sign: r'$'),
         SlashCommand('x', description: 'dir', sign: r'$'),
       ]);
+    });
+
+    test('a record starts only after a newline: a carriage return alone '
+        'stays in its line, one before a newline goes', () {
+      String out(String kind) => [
+        '$slashMarker$kind /c/skills/a/SKILL.md\r',
+        '| name: a\r',
+        '| description: A\r',
+        '$slashMarker$kind /c/skills/b/SKILL.md',
+        '| name: b\r$slashMarker$kind /c/skills/c/SKILL.md',
+        '| description: B',
+      ].join('\n');
+      expect(parseCodexSkills(out('codex-skill')), const [
+        SlashCommand('a', description: 'A', sign: r'$'),
+        SlashCommand('b', description: 'B', sign: r'$'),
+      ]);
+      expect(parseSlashCommands(out('user-skill')), const [
+        SlashCommand('a', description: 'A'),
+        SlashCommand('b', description: 'B'),
+      ]);
+    });
+
+    test('a plugin counts only in plugins/cache of the directory of '
+        'config.toml', () {
+      String recs(String dir) => [
+        _rec('codex-plugin', dir),
+        _rec(
+          'codex-plugin-manifest',
+          '$dir/.codex-plugin/plugin.json',
+          '{"skills": ["./skills", "./w"]}',
+        ),
+        _rec('codex-plugin-skill', '$dir/skills/k/SKILL.md', 'description: d'),
+      ].join('\n');
+      final out = [
+        _rec(
+          'codex-config',
+          '/h/codex/config.toml',
+          [
+            for (final p in ['a', 'b', 'c', 'd'])
+              '[plugins."$p@m"]\nenabled = true\n',
+          ].join('\n'),
+        ),
+        recs('/elsewhere/m/a/1.0.0'),
+        recs('/h/codex/plugins/cache/../../../evil/m/b/1.0.0'),
+        recs('/h/codex/plugins/cache/x/m/c/1.0.0'),
+        recs('/h/codex/plugins/cache/m/d/1.0.0'),
+      ].join('\n');
+      expect(_names(parseCodexSkills(out)), ['d:k']);
+      expect(codexPluginRoots(out), ['/h/codex/plugins/cache/m/d/1.0.0/w']);
     });
 
     test('random output: every skill can be typed, once each', () {
@@ -1657,6 +1792,53 @@ name = "mine"
         config(['a']),
       ].join('\n');
       expect(codexPluginRoots(out), hasLength(50));
+    });
+  });
+
+  group('slashCommandLookupBy', () {
+    const dir = '/h/codex/plugins/cache/m/r/1.0.0';
+    final first = [
+      _rec(
+        'codex-config',
+        '/h/codex/config.toml',
+        '[plugins."r@m"]\nenabled = true',
+      ),
+      _rec(
+        'codex-skill',
+        '/h/codex/skills/mine/SKILL.md',
+        'name: mine\ndescription: d',
+      ),
+      _rec('codex-plugin', dir),
+      _rec(
+        'codex-plugin-manifest',
+        '$dir/.codex-plugin/plugin.json',
+        '{"skills": "./w"}',
+      ),
+    ].join('\n');
+
+    test("a failed read of a plugin's own skills roots keeps what the "
+        'first read found', () async {
+      final commands = <String>[];
+      final lookup = slashCommandLookupBy((command) async {
+        commands.add(command);
+        if (commands.length == 1) return first;
+        throw TimeoutException('second read');
+      });
+      expect(_names(await lookup(AgentKind.codex, null)), ['mine']);
+      expect(commands, [
+        codexSkillsCommand(null),
+        codexPluginRootsCommand(['$dir/w']),
+      ]);
+    });
+
+    test('a failed first read fails the lookup', () async {
+      final lookup = slashCommandLookupBy(
+        (command) async => throw TimeoutException('first read'),
+      );
+      await expectLater(
+        lookup(AgentKind.codex, null),
+        throwsA(isA<TimeoutException>()),
+      );
     });
   });
 
