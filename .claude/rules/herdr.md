@@ -37,10 +37,9 @@ paths:
   the thread locks and rollouts held open by the first process, of that
   pid and those under it in breadth-first order, that holds a lock (an
   npm install runs Codex under node), from `/proc/<pid>/fd` or `lsof`
-  (codex_sessions.dart). Codex
-  keeps earlier threads open after `/new` and `/resume` and opens one
-  per subagent, so the most recently active thread that is no subagent
-  counts. By default Codex runs its threads in a shared background
+  (codex_sessions.dart). Codex keeps earlier threads open after `/new`
+  and `/resume` and opens one per subagent, so the most recently active
+  thread that is no subagent counts. By default Codex runs its threads in a shared background
   server, which no pid ties to a terminal: only `codex --no-daemon` (or
   `daemon_auto_start` off) holds them itself. Without a session the pane
   shows its text.

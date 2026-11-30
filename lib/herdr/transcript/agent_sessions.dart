@@ -1,11 +1,31 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
+
+import '../../ssh/ssh_exec.dart';
 
 /// Finds the session of an agent's process for each process in [pids] on
 /// the remote host, by pid; a process without one is left out.
 typedef AgentSessionLookup = Future<Map<int, String>> Function(List<int> pids);
+
+/// An [AgentSessionLookup] that runs [command] for the pids on the remote
+/// host, on its own bounded exec channel, and reads its output with
+/// [parse]; [name] names the agent in the error of a failed command.
+AgentSessionLookup sshAgentSessionLookup(
+  SSHClient ssh,
+  String name,
+  String Function(List<int> pids) command,
+  Map<int, String> Function(String output, Iterable<int> pids) parse, {
+  Duration timeout = const Duration(seconds: 15),
+}) => (pids) async {
+  final (out, code) = await sshExec(ssh, command(pids), timeout);
+  if (code != 0) {
+    throw ExecFailed('$name session lookup', code ?? -1, out.trim());
+  }
+  return parse(out, pids);
+};
 
 /// The sessions of one kind of agent (see [AgentSessionLookup]) of one link
 /// to the Herdr app, by the pid of the process in front of their terminal.

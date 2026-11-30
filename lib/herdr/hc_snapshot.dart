@@ -12,20 +12,25 @@ import 'api/herdr_client.dart';
 /// parent, after the tab's own panes; one with no such place is left out,
 /// as the app leaves it out.
 ///
-/// A Claude Code or Codex agent's pane has its session from
-/// [claudeSessions] or [codexSessions], by the pid of the process in front
-/// of its terminal ([agentPid]).
+/// A Claude Code or Codex agent's pane has its session from [sessions],
+/// by its kind and the pid of the process in front of its terminal
+/// ([agentPid]).
 HerdrSnapshot hcSnapshot(
   HcHello hello,
   List<HcTerminal> terminals,
   HcLayout layout, {
-  Map<int, String> claudeSessions = const {},
-  Map<int, String> codexSessions = const {},
+  Map<AgentKind, Map<int, String>> sessions = const {},
 }) {
   Pane pane(HcTerminal t, String space, String tab) =>
       _pane(t, space, tab, switch (agentPid(t)) {
-        (kind: AgentKind.claude, :final pid) => claudeSessions[pid],
-        (kind: AgentKind.codex, :final pid) => codexSessions[pid],
+        (:final kind, :final pid) => switch (sessions[kind]?[pid]) {
+          final id? => AgentSession(
+            agent: kind.name,
+            kind: AgentSessionKind.id,
+            value: id,
+          ),
+          null => null,
+        },
         null => null,
       });
 
@@ -119,26 +124,20 @@ HerdrSnapshot hcSnapshot(
 }
 
 /// The pane of [t], with [session] its agent's session.
-Pane _pane(HcTerminal t, String space, String tab, String? session) => Pane(
-  id: t.address,
-  workspaceId: space,
-  tabId: tab,
-  status: hcAgentStatus(t),
-  agent: t.status?.app,
-  displayAgent: t.status?.app,
-  label: t.name,
-  title: t.title.isEmpty ? null : t.title,
-  cwd: t.cwd,
-  turn: t.turn,
-  agentSession: switch ((AgentKind.of(t.status?.app), session)) {
-    (final AgentKind kind, final String session) => AgentSession(
-      agent: kind.name,
-      kind: AgentSessionKind.id,
-      value: session,
-    ),
-    _ => null,
-  },
-);
+Pane _pane(HcTerminal t, String space, String tab, AgentSession? session) =>
+    Pane(
+      id: t.address,
+      workspaceId: space,
+      tabId: tab,
+      status: hcAgentStatus(t),
+      agent: t.status?.app,
+      displayAgent: t.status?.app,
+      label: t.name,
+      title: t.title.isEmpty ? null : t.title,
+      cwd: t.cwd,
+      turn: t.turn,
+      agentSession: session,
+    );
 
 /// The agent and the pid whose session the pane of [t] shows: the process
 /// in front of a live terminal of this machine whose agent reports as

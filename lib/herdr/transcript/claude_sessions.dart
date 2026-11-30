@@ -73,10 +73,10 @@ Map<int, String> parseClaudeSessions(String output, Iterable<int> pids) {
 AgentSessionLookup sshClaudeSessionLookup(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 15),
-}) => (pids) async {
-  final (out, code) = await sshExec(ssh, claudeSessionsCommand(pids), timeout);
-  if (code != 0) {
-    throw ExecFailed('Claude Code session lookup', code ?? -1, out.trim());
-  }
-  return parseClaudeSessions(out, pids);
-};
+}) => sshAgentSessionLookup(
+  ssh,
+  'Claude Code',
+  claudeSessionsCommand,
+  parseClaudeSessions,
+  timeout: timeout,
+);

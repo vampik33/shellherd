@@ -239,7 +239,9 @@ void main() {
             HcTerminal.fromJson(t),
         ],
         HcLayout.fromJson({'spaces': spaces}),
-        claudeSessions: {41: id, 42: id, 44: id},
+        sessions: {
+          AgentKind.claude: {41: id, 42: id, 44: id},
+        },
       );
       final sessions = {
         for (final p in s.panes) p.id: p.agentSession?.transcript?.id,
@@ -269,9 +271,11 @@ void main() {
             HcTerminal.fromJson(t),
         ],
         HcLayout.fromJson({'spaces': spaces}),
-        claudeSessions: {41: id, 42: id},
-        // The Claude Code pane's pid in the Codex sessions: not its own.
-        codexSessions: {41: codexId, 42: codexId},
+        sessions: {
+          AgentKind.claude: {41: id, 42: id},
+          // The Claude Code pane's pid in the Codex sessions: not its own.
+          AgentKind.codex: {41: codexId, 42: codexId},
+        },
       );
       final sessions = {
         for (final p in s.panes) p.id: p.agentSession?.transcript,

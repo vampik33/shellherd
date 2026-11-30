@@ -31,17 +31,18 @@ class HcCache extends DebouncedCache {
     AgentSessionLookup? codexSessions,
     Duration sessionRefresh = const Duration(seconds: 15),
   }) {
-    AgentSessions? sessions(AgentSessionLookup? lookup, String name) =>
-        lookup == null
-        ? null
-        : AgentSessions(
-            lookup,
-            name: name,
-            onChange: markStale,
-            refreshEvery: sessionRefresh,
-          );
-    _claude = sessions(claudeSessions, 'Claude Code');
-    _codex = sessions(codexSessions, 'Codex');
+    for (final (kind, lookup, name) in [
+      (AgentKind.claude, claudeSessions, 'Claude Code'),
+      (AgentKind.codex, codexSessions, 'Codex'),
+    ]) {
+      if (lookup == null) continue;
+      _sessions[kind] = AgentSessions(
+        lookup,
+        name: name,
+        onChange: markStale,
+        refreshEvery: sessionRefresh,
+      );
+    }
   }
 
   /// Two heartbeats missed, and some slack.
@@ -53,8 +54,7 @@ class HcCache extends DebouncedCache {
 
   HcSubscription? _subscription;
   Timer? _stall;
-  AgentSessions? _claude;
-  AgentSessions? _codex;
+  final _sessions = <AgentKind, AgentSessions>{};
 
   @override
   Future<void> start() async {
@@ -101,20 +101,20 @@ class HcCache extends DebouncedCache {
     final terminals = await _client.terminals();
     final layout = await layoutRead;
     if (closed) return;
-    final agents = terminals.map(agentPid).nonNulls;
-    Set<int> pids(AgentKind kind) => {
-      for (final a in agents)
-        if (a.kind == kind) a.pid,
-    };
-    _claude?.want(pids(AgentKind.claude));
-    _codex?.want(pids(AgentKind.codex));
+    final pids = {for (final kind in _sessions.keys) kind: <int>{}};
+    for (final a in terminals.map(agentPid).nonNulls) {
+      pids[a.kind]?.add(a.pid);
+    }
+    pids.forEach((kind, wanted) => _sessions[kind]!.want(wanted));
     onSnapshot(
       hcSnapshot(
         _client.hello,
         terminals,
         layout,
-        claudeSessions: _claude?.known ?? const {},
-        codexSessions: _codex?.known ?? const {},
+        sessions: {
+          for (final MapEntry(:key, :value) in _sessions.entries)
+            key: value.known,
+        },
       ),
     );
   }
@@ -123,8 +123,9 @@ class HcCache extends DebouncedCache {
   Future<void> close() async {
     await super.close();
     _stall?.cancel();
-    _claude?.close();
-    _codex?.close();
+    for (final sessions in _sessions.values) {
+      sessions.close();
+    }
     await _subscription?.close();
   }
 }

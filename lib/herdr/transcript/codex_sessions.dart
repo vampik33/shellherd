@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:dartssh2/dartssh2.dart';
 
 import '../../ssh/ssh_exec.dart';
@@ -124,15 +126,19 @@ typedef _Rollout = ({String id, String? root, int changed});
 _Rollout? _rollout(String changed, String fields) {
   final seconds = int.tryParse(changed);
   final found = <String, String>{};
+  var subagentSource = false;
   for (final m in _field.allMatches(fields)) {
-    found.putIfAbsent(m[1] ?? 'subagent', () => m[2] ?? '');
+    if (m[1] case final key?) {
+      found.putIfAbsent(key, () => m[2]!);
+    } else {
+      subagentSource = true;
+    }
   }
   final id = found['id'];
   if (seconds == null || id == null || !agentSessionId.hasMatch(id)) {
     return null;
   }
-  final subagent =
-      found['thread_source'] == 'subagent' || found.containsKey('subagent');
+  final subagent = subagentSource || found['thread_source'] == 'subagent';
   final root = switch (found['session_id']) {
     final s? when agentSessionId.hasMatch(s) && !(subagent && s == id) => s,
     null when !subagent => id,
@@ -152,7 +158,7 @@ String? _mostActive(Set<String> locks, List<_Rollout> rollouts) {
   final active = <String, int>{};
   void seen(String? root, int at) {
     if (root == null) return;
-    if (at > (active[root] ?? at - 1)) active[root] = at;
+    active.update(root, (was) => max(was, at), ifAbsent: () => at);
   }
 
   for (final r in rollouts) {
@@ -162,14 +168,13 @@ String? _mostActive(Set<String> locks, List<_Rollout> rollouts) {
   for (final id in locks) {
     if (!rootOf.containsKey(id)) seen(id, _started(id) - _lockOnlyMargin);
   }
-  String? best;
-  for (final MapEntry(key: id, value: at) in active.entries) {
-    final was = best == null ? null : active[best]!;
-    if (was == null || at > was || (at == was && id.compareTo(best!) > 0)) {
-      best = id;
-    }
-  }
-  return best;
+  final ranked = active.entries.toList()
+    ..sort(
+      (a, b) => a.value != b.value
+          ? a.value.compareTo(b.value)
+          : a.key.compareTo(b.key),
+    );
+  return ranked.lastOrNull?.key;
 }
 
 /// How much earlier than its start a thread seen only by its lock counts,
@@ -194,10 +199,10 @@ int _started(String id) => switch (_uuidV7.firstMatch(id)) {
 AgentSessionLookup sshCodexSessionLookup(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 15),
-}) => (pids) async {
-  final (out, code) = await sshExec(ssh, codexSessionsCommand(pids), timeout);
-  if (code != 0) {
-    throw ExecFailed('Codex session lookup', code ?? -1, out.trim());
-  }
-  return parseCodexSessions(out, pids);
-};
+}) => sshAgentSessionLookup(
+  ssh,
+  'Codex',
+  codexSessionsCommand,
+  parseCodexSessions,
+  timeout: timeout,
+);
