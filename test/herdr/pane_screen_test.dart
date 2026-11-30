@@ -184,6 +184,53 @@ void main() {
     await close(tester);
   });
 
+  for (final (what, after, changed)
+      in <(String, Map<String, Object?>, bool Function(Pane?))>[
+        (
+          'an agent starts in it',
+          _session(names: const {'agent': 'claude'}),
+          (p) => p?.agent == 'claude',
+        ),
+        (
+          'it closes',
+          _session(names: const {})..['panes'] = const [],
+          (p) => p == null,
+        ),
+      ]) {
+    testWidgets('text queued behind a key is not sent when $what', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        session: _session(status: 'idle', names: const {}),
+      );
+      final hold = herdr().holdInput = Completer<void>();
+      await tester.tap(find.text('esc'));
+      await until(tester, () => herdr().inputs.length == 1, 'the key');
+      await type(tester, 'ls');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      herdr().snapshotJson = after;
+      herdr().push();
+      await until(
+        tester,
+        () => changed(connection.snapshot.value?.pane('w1:p1')),
+        'the new snapshot',
+      );
+      herdr().holdInput = null;
+      hold.complete();
+      await untilFound(
+        tester,
+        find.text(
+          'This pane changed before your text went out. Nothing was sent.',
+        ),
+      );
+      expect(herdr().inputs.map((i) => i.$1), ['pane.send_keys']);
+      expect(typed(tester), 'ls');
+      await close(tester);
+    });
+  }
+
   testWidgets('a pane without an agent gets the text and Enter', (
     tester,
   ) async {

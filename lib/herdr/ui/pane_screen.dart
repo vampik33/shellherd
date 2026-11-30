@@ -406,6 +406,14 @@ class _PaneScreenState extends State<PaneScreen> {
       if (e.noLink && mounted) {
         setState(() => _failure = (_noLinkFailure, null));
       }
+      if (e.paneChanged && mounted) {
+        setState(
+          () => _failure = (
+            'This pane changed before your text went out. Nothing was sent.',
+            null,
+          ),
+        );
+      }
     } on HerdrException catch (e) {
       if (mounted) setState(() => _failure = _sendFailure(e));
     }
@@ -437,8 +445,18 @@ class _PaneScreenState extends State<PaneScreen> {
     if (_composer.sending || text.trim().isEmpty) return;
     _composer.sending = true;
     try {
+      final toAgent = pane?.agent != null;
       final sent = await _guarded(
-        () => _sender.prompt(text, toAgent: pane?.agent != null),
+        () => _sender.prompt(
+          text,
+          toAgent: toAgent,
+          // Input before this one can take a while: the pane may have
+          // closed, or an agent started or quit in it, since.
+          unchanged: () => switch (_pane) {
+            final now? => (now.agent != null) == toAgent,
+            null => false,
+          },
+        ),
       );
       // The user may have typed on while it was on its way. The draft of
       // the screen below outlives this one: the text it sent must not wait
