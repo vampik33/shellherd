@@ -223,11 +223,18 @@ class AgentWatcher {
   };
 
   /// Takes back the alerts of this host, which no longer is watched: no
-  /// watcher would take them back later. Completes when the notifier has
-  /// taken them.
-  Future<void> cancelAlerts() => Future.wait([
+  /// watcher would take them back later. With [all], also every other
+  /// alert of the host that the system shows, such as one an earlier run
+  /// left whose sweep this watcher did not finish. Completes when the
+  /// notifier has taken them.
+  Future<void> cancelAlerts({bool all = false}) => Future.wait([
     for (final paneId in alerted)
       _logged('cancel', notifier.cancel(host.id, paneId)),
+    if (all)
+      _logged(
+        'take back an earlier',
+        notifier.cancelStale(host.id, keep: () => const {}),
+      ),
   ]);
 
   void _onState() {

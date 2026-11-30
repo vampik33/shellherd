@@ -79,7 +79,9 @@ class WatchHub {
         if (host != null && _sameAgents(host, watcher.host)) {
           alerted[id] = watcher.alerted;
         } else {
-          unawaited(watcher.cancelAlerts());
+          // A host still watched has a new watcher, which may show an alert
+          // before a sweep of all its alerts ends.
+          unawaited(watcher.cancelAlerts(all: host == null));
         }
         _stop(id);
       }
@@ -156,7 +158,7 @@ class WatchHub {
     };
     await Future.wait([
       for (final MapEntry(key: id, value: watcher) in watchers.entries)
-        if (!watched.contains(id)) watcher.cancelAlerts(),
+        if (!watched.contains(id)) watcher.cancelAlerts(all: true),
     ]);
   }
 

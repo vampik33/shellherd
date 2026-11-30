@@ -628,6 +628,40 @@ void main() {
       );
     });
 
+    test('a host no longer watched loses every alert the system shows for '
+        'it, also while its watcher was still listing them', () async {
+      notifier
+        ..listed = Completer<void>()
+        ..up['a'] = {'w1:p9'};
+      hosts = [_host('a')];
+      await hub.reload();
+      await until(
+        () => connections.single.state.value is LinkLive,
+        'the watcher to go live',
+      );
+      hosts = [];
+      await hub.reload();
+      notifier.listed!.complete();
+      await pumpEventQueue();
+      expect(notifier.cancelled, contains(('a', 'w1:p9')));
+    });
+
+    test('close takes every alert the system shows of a host no longer '
+        'watched', () async {
+      notifier.up['b'] = {'w1:p9'};
+      hosts = [_host('a'), _host('b')];
+      await hub.reload();
+      hosts = [_host('a')];
+      await hub.close();
+      expect(notifier.cancelled, contains(('b', 'w1:p9')));
+      // For the tearDown, which disposes it.
+      hub = WatchHub(
+        loadHosts: () async => [],
+        connect: (_) => throw StateError('not used'),
+        notifier: notifier,
+      );
+    });
+
     test('takes back the done alert of an agent that finished as idle on a '
         'host no longer watched', () async {
       hosts = [_host('a')];
