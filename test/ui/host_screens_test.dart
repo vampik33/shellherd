@@ -442,7 +442,7 @@ void main() {
       unorderedEquals([host.keyId, saved.keyId]),
     );
     // The next start deletes it.
-    await services.deleteLeftSecrets();
+    await services.deleteLeft(await services.leftSecrets());
     expect(await services.keys.ids(), [saved.keyId]);
   });
 
@@ -1138,7 +1138,7 @@ void main() {
       expect(notify.syncs, [false], reason: 'its watcher stops');
       expect(find.text('No hosts yet. Add your PC.'), findsOneWidget);
       secrets.failDeletes = false;
-      await services.deleteLeftSecrets();
+      await services.deleteLeft(await services.leftSecrets());
       expect(secrets.values, isEmpty, reason: 'the next start deletes it');
     });
 
@@ -1168,6 +1168,7 @@ void main() {
       );
       await services.keys.savePassword(host.id, password);
       await services.hosts.save(host);
+      await services.keys.inUse(passwordSlot: host.passwordSlot);
       return host;
     }
 
@@ -1234,6 +1235,8 @@ void main() {
       await until(tester, () => hosts.waiting == 1, 'the save');
       // What a watcher of the host as it was logs in to pc.example with.
       expect(await services.keys.password(host.id), 'old pw');
+      // A crash now leaves the next start to sort out both slots.
+      expect(await services.keys.leftNames(), hasLength(2));
       hosts.gate = null;
       gate.complete();
       await untilGone(tester, hostField('Label'));
@@ -1241,6 +1244,7 @@ void main() {
       expect(await services.keys.password(saved.passwordSlot!), 'new pw');
       expect(await services.keys.password(host.id), isNull);
       expect(secrets.values.keys, ['ssh-password.${saved.passwordSlot}']);
+      expect(await services.keys.leftNames(), isEmpty);
     });
 
     testWidgets('saves the fields as they were when Save was tapped', (

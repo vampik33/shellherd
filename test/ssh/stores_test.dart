@@ -588,7 +588,7 @@ void main() {
       await expectLater(keys.identities(id), throwsStateError);
     });
 
-    group('a delete that fails', () {
+    group('the list of keys and passwords no host may use', () {
       late _FailingDeletes secrets;
       late JsonFile left;
       late KeyStore keys;
@@ -609,45 +609,71 @@ void main() {
         passwordId: slot,
       );
 
-      test('still throws, and the next deleteLeft deletes it', () async {
-        final key = await keys.generate();
-        await keys.savePassword('s1', 'pw');
-        secrets.fail = true;
-        await expectLater(keys.delete(key), throwsStateError);
-        await expectLater(keys.deletePassword('s1'), throwsStateError);
-        expect(await keys.ids(), [key]);
-        final listed = fileNamed('left-secrets.json').readAsStringSync();
-        expect(listed, isNot(contains('pw')), reason: 'names only');
+      /// What a start after a crash does.
+      Future<void> nextStart(List<Host> hosts) async =>
+          keys.deleteLeft(await keys.leftNames(), hosts);
 
-        secrets.fail = false;
-        await keys.deleteLeft(const []);
+      test('a stored key or password stays on it until a host uses it; a '
+          'crash before leaves it to the next start', () async {
+        final kept = await keys.generate();
+        final lost = await keys.generate();
+        await keys.savePassword('s1', 'pw 1');
+        await keys.savePassword('s2', 'pw 2');
+        await keys.inUse(keyId: kept, passwordSlot: 's1');
+        expect(
+          await keys.leftNames(),
+          unorderedEquals(['ssh-key.$lost', 'ssh-password.s2']),
+        );
+        expect(
+          fileNamed('left-secrets.json').readAsStringSync(),
+          isNot(contains('pw')),
+          reason: 'names only',
+        );
+        await nextStart([keyHost(kept), passwordHost('s1')]);
+        expect(await keys.ids(), [kept]);
+        expect(await keys.password('s1'), 'pw 1');
+        expect(await keys.password('s2'), isNull);
+        expect(await keys.leftNames(), isEmpty);
+      });
+
+      test('what a save is about to stop using goes at the next start, '
+          'unless a saved host still uses it', () async {
+        final old = await keys.generate();
+        await keys.savePassword('s1', 'pw');
+        await keys.inUse(keyId: old, passwordSlot: 's1');
+        await keys.mayBeUnused(keyId: old, passwordSlot: 's1');
+        expect(await keys.leftNames(), hasLength(2));
+        // The save failed, or never ran: the host still uses both.
+        await nextStart([keyHost(old), passwordHost('s1')]);
+        expect(await keys.ids(), [old]);
+        expect(await keys.leftNames(), isEmpty);
+        // The save ran, and a crash came before the deletes.
+        await keys.mayBeUnused(keyId: old, passwordSlot: 's1');
+        await nextStart(const []);
         expect(secrets.values, isEmpty);
-        expect((await left.read())['names'], isEmpty);
       });
 
-      test('deleteLeft keeps what a saved host uses by then, and takes it off '
-          'the list', () async {
+      test('a delete takes the name off; a failed one leaves it on, and '
+          'still throws', () async {
         final key = await keys.generate();
         await keys.savePassword('s1', 'pw');
         secrets.fail = true;
         await expectLater(keys.delete(key), throwsStateError);
         await expectLater(keys.deletePassword('s1'), throwsStateError);
+        await nextStart(const []);
+        expect(await keys.ids(), [key], reason: 'it still fails');
+        expect(await keys.leftNames(), hasLength(2));
         secrets.fail = false;
-        await keys.deleteLeft([keyHost(key), passwordHost('s1')]);
-        expect(await keys.ids(), [key]);
-        expect(await keys.password('s1'), 'pw');
-        expect((await left.read())['names'], isEmpty);
+        await nextStart(const []);
+        expect(secrets.values, isEmpty);
+        expect(await keys.leftNames(), isEmpty);
       });
 
-      test('deleteLeft keeps on the list what it still cannot delete', () async {
-        final key = await keys.generate();
-        secrets.fail = true;
-        await expectLater(keys.delete(key), throwsStateError);
-        await keys.deleteLeft(const []);
-        expect(await keys.ids(), [key]);
-        secrets.fail = false;
-        await keys.deleteLeft(const []);
-        expect(await keys.ids(), isEmpty);
+      test('a key stored after the list was read is not touched', () async {
+        final names = await keys.leftNames();
+        final fresh = await keys.generate();
+        await keys.deleteLeft(names, const []);
+        expect(await keys.ids(), [fresh]);
       });
 
       test('with no list it only throws', () async {
@@ -655,7 +681,7 @@ void main() {
         final key = await bare.generate();
         secrets.fail = true;
         await expectLater(bare.delete(key), throwsStateError);
-        await bare.deleteLeft(const []);
+        expect(await bare.leftNames(), isEmpty);
         expect(fileNamed('left-secrets.json').existsSync(), isFalse);
       });
     });

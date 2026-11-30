@@ -16,14 +16,16 @@ import 'secret_store.dart';
 /// Also the login passwords of password hosts, under
 /// `ssh-password.<slot>` ([Host.passwordSlot]).
 ///
-/// A delete that fails puts the name on the list in [left], for
-/// [deleteLeft] to try again.
+/// Keys and passwords that no saved host may use are on a list, names
+/// only: one stored but whose host is not saved yet, one a save is about
+/// to stop using, one whose delete failed. A crash or a keystore error
+/// then leaves nothing behind for good: [deleteLeft], at the next start,
+/// deletes those no saved host uses.
 class KeyStore {
   KeyStore(this._secrets, {this._left});
   final SecretStore _secrets;
 
-  /// The names of the keys and passwords whose delete failed (names only,
-  /// no secret); null keeps no list.
+  /// The list, `left-secrets.json`; null keeps none.
   final JsonFile? _left;
 
   static const _prefix = 'ssh-key.';
@@ -72,6 +74,8 @@ class KeyStore {
 
   Future<String> _store(SSHKeyPair pair) async {
     final id = randomId();
+    // On the list first: a crash before a host owns it leaves none behind.
+    await _track(['$_prefix$id']);
     await _secrets.write('$_prefix$id', pair.toPem());
     return id;
   }
@@ -100,54 +104,97 @@ class KeyStore {
   Future<String?> password(String slot) =>
       _secrets.read('$_passwordPrefix$slot');
 
-  Future<void> savePassword(String slot, String password) =>
-      _secrets.write('$_passwordPrefix$slot', password);
+  /// Saves [password] in [slot], which goes on the list first.
+  Future<void> savePassword(String slot, String password) async {
+    await _track(['$_passwordPrefix$slot']);
+    await _secrets.write('$_passwordPrefix$slot', password);
+  }
 
   Future<void> deletePassword(String slot) => _delete('$_passwordPrefix$slot');
 
-  /// Deletes [name]; a failure still throws, once [name] is on the list.
+  /// Puts the key [keyId] and the password [passwordSlot] on the list: a
+  /// later start deletes them unless a saved host uses them then. For
+  /// what a save is about to stop using, before it saves the host.
+  Future<void> mayBeUnused({String? keyId, String? passwordSlot}) =>
+      _track(_namesOf(keyId, passwordSlot));
+
+  /// Takes the key [keyId] and the password [passwordSlot] off the list: a
+  /// saved host uses them now.
+  Future<void> inUse({String? keyId, String? passwordSlot}) =>
+      _untrack(_namesOf(keyId, passwordSlot));
+
+  static List<String> _namesOf(String? keyId, String? passwordSlot) => [
+    if (keyId != null) '$_prefix$keyId',
+    if (passwordSlot != null) '$_passwordPrefix$passwordSlot',
+  ];
+
+  /// Deletes [name] and takes it off the list; a failed delete puts it on
+  /// the list and still throws.
   Future<void> _delete(String name) async {
     try {
       await _secrets.delete(name);
     } catch (_) {
-      try {
-        await _left?.update((data) {
-          data['names'] = {..._names(data), name}.toList();
-        });
-      } catch (e) {
-        debugPrint('shellherd: cannot keep $name to delete later: $e');
-      }
+      await _track([name]);
       rethrow;
+    }
+    await _untrack([name]);
+  }
+
+  Future<void> _track(List<String> names) => _changeList(
+    names,
+    (data) => data['names'] = {..._listed(data), ...names}.toList(),
+  );
+
+  Future<void> _untrack(List<String> names) => _changeList(
+    names,
+    (data) => data['names'] = [
+      for (final n in _listed(data))
+        if (!names.contains(n)) n,
+    ],
+  );
+
+  /// The list is best effort: a failure to change it is only logged.
+  Future<void> _changeList(
+    List<String> names,
+    void Function(Map<String, Object?> data) change,
+  ) async {
+    final left = _left;
+    if (left == null || names.isEmpty) return;
+    try {
+      await left.update(change);
+    } catch (e) {
+      debugPrint('shellherd: cannot update the list of keys to delete: $e');
     }
   }
 
-  static List<String> _names(Map<String, Object?> data) =>
+  static List<String> _listed(Map<String, Object?> data) =>
       (data['names'] as List<Object?>? ?? const []).cast<String>();
 
-  /// Deletes again the keys and passwords whose delete failed, but those
-  /// that one of [hosts], the saved hosts, uses by then. A name leaves the
-  /// list once it is deleted or used; one whose delete fails again stays.
-  Future<void> deleteLeft(List<Host> hosts) async {
+  /// The names on the list now, for [deleteLeft].
+  Future<List<String>> leftNames() async {
     final left = _left;
-    if (left == null) return;
+    return left == null ? const [] : _listed(await left.read());
+  }
+
+  /// Deletes those of [names], read with [leftNames], that none of [hosts],
+  /// the saved hosts, uses; a used one only leaves the list. One whose
+  /// delete fails again stays on it. [names] must be read before this run
+  /// stores anything: a key or password stored since is on the list until
+  /// its host is saved.
+  Future<void> deleteLeft(List<String> names, List<Host> hosts) async {
     final used = {
-      for (final host in hosts) ...[
-        if (host.keyId case final id?) '$_prefix$id',
-        if (host.passwordSlot case final slot?) '$_passwordPrefix$slot',
-      ],
+      for (final host in hosts) ..._namesOf(host.keyId, host.passwordSlot),
     };
-    for (final name in _names(await left.read())) {
-      if (!used.contains(name)) {
-        try {
-          await _secrets.delete(name);
-        } catch (e) {
-          debugPrint('shellherd: still cannot delete $name: $e');
-          continue;
-        }
+    for (final name in names) {
+      if (used.contains(name)) {
+        await _untrack([name]);
+        continue;
       }
-      await left.update((data) {
-        data['names'] = [..._names(data)]..remove(name);
-      });
+      try {
+        await _delete(name);
+      } catch (e) {
+        debugPrint('shellherd: still cannot delete $name: $e');
+      }
     }
   }
 

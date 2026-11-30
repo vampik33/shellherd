@@ -256,6 +256,13 @@ class _HostFormScreenState extends State<HostFormScreen> {
         moshServer: moshServer.isEmpty ? Host.defaultMoshServer : moshServer,
         notify: _notify,
       );
+      final oldKey = old?.keyId != keyId ? old?.keyId : null;
+      final oldSlot = old?.passwordSlot != host.passwordSlot
+          ? old?.passwordSlot
+          : null;
+      // What the save stops using goes on the keystore's list first, so
+      // that a crash before its delete leaves it to the next start.
+      await _services.keys.mayBeUnused(keyId: oldKey, passwordSlot: oldSlot);
       // A new password goes to a slot of its own before the host is saved:
       // no saved host lacks its password, and the host as it was, which a
       // watcher may still log in to, keeps reading the old one.
@@ -275,17 +282,17 @@ class _HostFormScreenState extends State<HostFormScreen> {
         rethrow;
       }
       _unsavedKeys.remove(keyId); // the host owns it now
+      await _services.keys.inUse(keyId: keyId, passwordSlot: host.passwordSlot);
       // The host is saved: what fails from here on is only left behind.
       final left = <String>[];
-      if (old?.keyId case final oldKey? when oldKey != keyId) {
+      if (oldKey != null) {
         await cleanUp(
           left,
           'its old private key',
           () => _services.keys.delete(oldKey),
         );
       }
-      if (old?.passwordSlot case final oldSlot?
-          when oldSlot != host.passwordSlot) {
+      if (oldSlot != null) {
         await cleanUp(
           left,
           'its old password',

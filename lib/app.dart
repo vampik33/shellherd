@@ -162,12 +162,25 @@ class AppServices {
     return left;
   }
 
-  /// Deletes again the keys and passwords whose delete failed before,
-  /// unless a saved host uses them by then; main runs it at start. A
-  /// failure is only logged.
-  Future<void> deleteLeftSecrets() async {
+  /// The keys and passwords that a run before this one may have left
+  /// (see [KeyStore]), with the saved hosts, read now: main reads them
+  /// before the first screen, so that nothing this run stores is among
+  /// them. Null when they cannot be read; that is only logged.
+  Future<LeftSecrets?> leftSecrets() async {
     try {
-      await keys.deleteLeft(await hosts.list());
+      return (names: await keys.leftNames(), hosts: await hosts.list());
+    } catch (e) {
+      debugPrint('shellherd: cannot read the keys left before: $e');
+      return null;
+    }
+  }
+
+  /// Deletes those of [left] that no saved host uses. A failure is only
+  /// logged.
+  Future<void> deleteLeft(LeftSecrets? left) async {
+    if (left == null) return;
+    try {
+      await keys.deleteLeft(left.names, left.hosts);
     } catch (e) {
       debugPrint('shellherd: cannot delete the keys left before: $e');
     }
@@ -183,6 +196,9 @@ class AppServices {
     if (!shared) await knownHosts.forget(address, port);
   }
 }
+
+/// What [AppServices.deleteLeft] works on.
+typedef LeftSecrets = ({List<String> names, List<Host> hosts});
 
 /// Runs one cleanup [step] after a change that is done already. A failure
 /// is logged and adds [what] to [left], and the next step still runs.
