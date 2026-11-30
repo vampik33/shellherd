@@ -287,6 +287,10 @@ class HerdrSnapshot {
       workspaces.where((w) => w.id == id).firstOrNull;
 
   Tab? tab(String id) => tabs.where((t) => t.id == id).firstOrNull;
+
+  /// The agent that runs in pane [paneId]; null for none.
+  Agent? agentIn(String paneId) =>
+      agents.where((a) => a.paneId == paneId).firstOrNull;
 }
 
 /// A size in terminal cells.

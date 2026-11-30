@@ -455,10 +455,8 @@ class _PaneScreenState extends State<PaneScreen> {
               icon: Icon(toggle.$2),
               onPressed: _toggleExact,
             ),
-            if ((widget.onCloseAgent, pane) case (
-              final close?,
-              final pane?,
-            ) when pane.agent != null && state is LinkLive && !view.gone)
+            if ((widget.onCloseAgent, pane) case (final close?, final pane?)
+                when pane.agent != null && state is LinkLive && !view.gone)
               IconButton(
                 tooltip: 'Close agent',
                 icon: const Icon(Icons.stop_circle_outlined),

@@ -145,7 +145,7 @@ class HerdrSessionControl implements SessionControl {
   /// False when the snapshot fails: the start's error is the one to tell.
   Future<bool> _hasAgent(String pane) async {
     try {
-      return (await _client.snapshot()).agents.any((a) => a.paneId == pane);
+      return (await _client.snapshot()).agentIn(pane) != null;
     } on HerdrException {
       return false;
     }

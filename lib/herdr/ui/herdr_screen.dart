@@ -147,7 +147,9 @@ class _HerdrScreenState extends State<HerdrScreen> {
           ?_banner(state),
           if (_busy) const LinearProgressIndicator(),
           Expanded(
-            child: wide ? _sideBySide(state) : _withSnapshot(state, (s) => _lists(s, state)),
+            child: wide
+                ? _sideBySide(state)
+                : _withSnapshot(state, (s) => _lists(s, state)),
           ),
         ],
       ),
@@ -315,13 +317,12 @@ class _HerdrScreenState extends State<HerdrScreen> {
   }
 
   /// Which agent runs in [paneId] by the last snapshot; null for none.
-  (String?, String?, String?)? _agentIn(String paneId) {
-    final agents = _link.snapshot.value?.agents ?? const [];
-    return switch (agents.where((a) => a.paneId == paneId).firstOrNull) {
-      final a? => (a.name, a.agent, a.displayAgent),
-      null => null,
-    };
-  }
+  /// [Agent] has no ==: these fields tell one apart.
+  (String?, String?, String?)? _agentIn(String paneId) =>
+      switch (_link.snapshot.value?.agentIn(paneId)) {
+        final a? => (a.name, a.agent, a.displayAgent),
+        null => null,
+      };
 
   /// Runs [change] over the live link and says why it [failed], if it
   /// did. True if it worked.

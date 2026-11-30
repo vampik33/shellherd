@@ -163,6 +163,22 @@ void main() {
 
   Future<void> live(WidgetTester tester) => untilFound(tester, chip('live'));
 
+  /// Picks [item] in the menu of the list row [row].
+  Future<void> pick(WidgetTester tester, String row, String item) async {
+    await tester.tap(find.byTooltip('Actions for $row'));
+    await untilFound(tester, find.text(item));
+    await tester.tap(find.text(item));
+    await tester.pump();
+  }
+
+  /// Presses [action] in the confirm dialog.
+  Future<void> confirm(WidgetTester tester, String action) async {
+    final button = find.widgetWithText(FilledButton, action);
+    await untilFound(tester, button);
+    await tester.tap(button);
+    await tester.pump();
+  }
+
   testWidgets('shows the agents that need attention first', (tester) async {
     await pumpScreen(tester);
     await live(tester);
@@ -695,12 +711,8 @@ void main() {
       tester,
     ) async {
       await pumpWide(tester, openPane: 'w1:p2');
-      await tester.tap(inSidebar(find.byTooltip('Actions for api')));
-      await untilFound(tester, find.text('Close space'));
-      await tester.tap(find.text('Close space'));
-      final button = find.widgetWithText(FilledButton, 'Close space');
-      await untilFound(tester, button);
-      await tester.tap(button);
+      await pick(tester, 'api', 'Close space');
+      await confirm(tester, 'Close space');
       await untilFound(tester, find.text('Pick a pane'));
       expect(links.single.herdr.changes.single.$1, 'workspace.close');
       expect(inSidebar(find.byTooltip('New space')), findsOneWidget);
@@ -712,18 +724,14 @@ void main() {
     ) async {
       await pumpWide(tester, openPane: 'w1:p2');
       final hold = links.single.herdr.holdChanges = Completer<void>();
-      await tester.tap(inSidebar(find.byTooltip('Actions for api')));
-      await untilFound(tester, find.text('Close space'));
-      await tester.tap(find.text('Close space'));
-      final button = find.widgetWithText(FilledButton, 'Close space');
-      await untilFound(tester, button);
-      await tester.tap(button);
+      await pick(tester, 'api', 'Close space');
+      await confirm(tester, 'Close space');
       await until(
         tester,
         () => links.single.herdr.changes.isNotEmpty,
         'the close to start',
       );
-      await untilGone(tester, button);
+      await untilGone(tester, find.widgetWithText(FilledButton, 'Close space'));
       await openInSidebar(tester, 'w2:p1');
       expect(openPaneId(tester), 'w2:p1');
       hold.complete();
@@ -734,12 +742,8 @@ void main() {
 
     testWidgets('closing another space keeps the open pane', (tester) async {
       await pumpWide(tester, openPane: 'w1:p2');
-      await tester.tap(inSidebar(find.byTooltip('Actions for notes')));
-      await untilFound(tester, find.text('Close space'));
-      await tester.tap(find.text('Close space'));
-      final button = find.widgetWithText(FilledButton, 'Close space');
-      await untilFound(tester, button);
-      await tester.tap(button);
+      await pick(tester, 'notes', 'Close space');
+      await confirm(tester, 'Close space');
       await until(
         tester,
         () => links.single.herdr.changes.isNotEmpty,
@@ -892,20 +896,6 @@ void main() {
       await pumpScreen(tester, openPane: openPane);
       await live(tester);
       return links.single.herdr;
-    }
-
-    Future<void> pick(WidgetTester tester, String row, String item) async {
-      await tester.tap(find.byTooltip('Actions for $row'));
-      await untilFound(tester, find.text(item));
-      await tester.tap(find.text(item));
-      await tester.pump();
-    }
-
-    Future<void> confirm(WidgetTester tester, String action) async {
-      final button = find.widgetWithText(FilledButton, action);
-      await untilFound(tester, button);
-      await tester.tap(button);
-      await tester.pump();
     }
 
     List<String> changed(FakeHerdr herdr) => [

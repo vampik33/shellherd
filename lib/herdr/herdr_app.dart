@@ -8,8 +8,10 @@ import '../ssh/ssh_exec.dart';
 /// Runs one command of the Herdr app's window, as `herdr-app do` does:
 /// [command] with its arguments [args]. Throws [HerdrAppException] when
 /// the window refuses it or there is none.
-typedef HerdrAppRunner =
-    Future<void> Function(String command, Map<String, Object?> args);
+typedef HerdrAppRunner = Future<void> Function(
+  String command,
+  Map<String, Object?> args,
+);
 
 /// The Herdr app's window refused a command, or no window runs.
 class HerdrAppException implements Exception {
@@ -94,6 +96,8 @@ void checkHerdrAppReply(String out, int? code) {
   }
   if (reply case {'error': final String error}) throw HerdrAppException(error);
   throw HerdrAppException(
-    text.isEmpty ? 'herdr-app ended with exit code ${code ?? 'unknown'}.' : text,
+    text.isEmpty
+        ? 'herdr-app ended with exit code ${code ?? 'unknown'}.'
+        : text,
   );
 }

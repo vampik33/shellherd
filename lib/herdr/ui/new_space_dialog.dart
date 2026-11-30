@@ -5,11 +5,10 @@ typedef NewSpace = ({String name, String? folder, bool withClaude});
 
 /// Asks for a new space: its name and folder, both optional, and whether
 /// Claude Code starts in it. Null when the user cancels.
-Future<NewSpace?> newSpaceDialog(BuildContext context) =>
-    showDialog<NewSpace>(
-      context: context,
-      builder: (context) => const _NewSpaceDialog(),
-    );
+Future<NewSpace?> newSpaceDialog(BuildContext context) => showDialog<NewSpace>(
+  context: context,
+  builder: (context) => const _NewSpaceDialog(),
+);
 
 class _NewSpaceDialog extends StatefulWidget {
   const _NewSpaceDialog();

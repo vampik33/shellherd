@@ -106,8 +106,7 @@ List<Widget> _agentRows(
     selected: a.paneId == selected,
     onTap: () => onOpen(a.paneId),
     menu: [
-      if (actions.closeAgent case final close?)
-        ('Close agent', () => close(a)),
+      if (actions.closeAgent case final close?) ('Close agent', () => close(a)),
     ],
   );
 
@@ -163,14 +162,7 @@ List<Widget> _spaceRows(
   required ListActions actions,
   String? selected,
 }) => [
-  _Section(
-    'spaces',
-    snapshot.workspaces.length,
-    add: switch (actions.newSpace) {
-      final add? => ('New space', add),
-      null => null,
-    },
-  ),
+  _Section('spaces', snapshot.workspaces.length, onAdd: actions.newSpace),
   if (snapshot.workspaces.isEmpty) const _Note(_noSpaces),
   for (final w in snapshot.workspaces) ...[
     _Row(
@@ -244,13 +236,13 @@ class HerdrSidebar extends StatelessWidget {
 }
 
 class _Section extends StatelessWidget {
-  const _Section(this.title, this.count, {this.add});
+  const _Section(this.title, this.count, {this.onAdd});
 
   final String title;
   final int count;
 
-  /// A + button after the count: its tooltip and what it does.
-  final (String, VoidCallback)? add;
+  /// What a "New space" + button after the count does; null, no button.
+  final VoidCallback? onAdd;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -277,10 +269,10 @@ class _Section extends StatelessWidget {
                 color: Graphite.dim,
               ),
             ),
-            if (add case (final tooltip, final onPressed))
+            if (onAdd case final onPressed?)
               _SmallButton(
                 child: IconButton(
-                  tooltip: tooltip,
+                  tooltip: 'New space',
                   padding: EdgeInsets.zero,
                   iconSize: 18,
                   icon: const Icon(Icons.add, color: Graphite.muted),
