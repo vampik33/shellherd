@@ -59,9 +59,12 @@ paths:
   `config.toml` (the `toml` package): a plugin counts only with
   `[plugins."<plugin>@<marketplace>"] enabled = true`, and
   `[skills.bundled]` and `[[skills.config]]` (by name or `SKILL.md`
-  path, the later over the earlier) turn skills off, as Codex does. Not
-  read: a project's `.codex/config.toml`, a manifest's own `skills`
-  path, remote plugins. Codex 0.171 has no
+  path, the later over the earlier) turn skills off, as Codex does. A
+  rule's path matches after `./`, `..` and `//` are taken out; a rule
+  path that is a link is not resolved. Where a plugin's manifest names
+  its own `skills` roots, its skills in `skills/` outside them are left
+  out, but those under the roots are not listed. Not read: a project's
+  `.codex/config.toml`, remote plugins. Codex 0.171 has no
   custom prompts (`/prompts:` is gone); `/new` in a git repository and
   a bare `/review` open a picker, and a command Codex does not know stays
   in its composer, in front of the next message.

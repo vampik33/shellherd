@@ -332,9 +332,12 @@ String codexSkillsCommand(String? cwd) {
 /// - a plugin counts when `[plugins."<plugin>@<marketplace>"]` says
 ///   `enabled = true`, in its active version (`local`, else the
 ///   highest); its skills are `<plugin>:<skill>`, after the name in its
-///   manifest;
+///   manifest, and only those under the `skills` roots its manifest
+///   names (else `skills`) or in its migrated commands;
 /// - each `[[skills.config]]` turns the skills of its `name`, or of its
-///   `path` to a `SKILL.md`, on or off, the later over the earlier.
+///   `path` to a `SKILL.md`, on or off, the later over the earlier;
+///   paths match after `.`, `..` and repeated slashes are taken out,
+///   without resolving links in the rule's path.
 ///
 /// Only CODEX_HOME's `config.toml` is read; where it does not parse,
 /// nothing is turned off and no plugin counts. A name that could not be
@@ -354,7 +357,10 @@ List<SlashCommand> parseCodexSkills(String output) {
       case 'codex-plugin-skill':
         final root = plugins.keys.where((p) => r.path.startsWith('$p/'));
         if (root.isEmpty) continue;
-        namespace = plugins[root.first];
+        final plugin = plugins[root.first]!;
+        final path = _normalPath(r.path);
+        if (!plugin.roots.any((d) => path.startsWith('$d/'))) continue;
+        namespace = plugin.namespace;
       default:
         continue;
     }
@@ -430,11 +436,13 @@ class _CodexConfig {
   /// The skill [name] at [path], or [real] with links resolved, counts:
   /// the last entry of its name or path decides.
   bool enabled(String name, String path, String? real) {
+    final at = _normalPath(path);
+    final realAt = real == null ? null : _normalPath(real);
     var on = true;
     for (final r in rules) {
       final hit = r.name != null
           ? r.name == name
-          : r.path == path || r.path == real;
+          : r.path == at || r.path == realAt;
       if (hit) on = r.enabled;
     }
     return on;
@@ -442,7 +450,8 @@ class _CodexConfig {
 }
 
 /// `[skills]` of a config in [dir], or null where a value has the wrong
-/// type, as Codex reads it. A relative `path` is from [dir].
+/// type, as Codex reads it. A relative `path` is from [dir]; paths are
+/// kept by [_normalPath].
 ({bool bundled, List<_SkillRule> rules})? _skillsConfig(
   Object? value,
   String dir,
@@ -486,7 +495,9 @@ class _CodexConfig {
             ? (name: name.trim(), path: null, enabled: enabled)
             : (
                 name: null,
-                path: (path as String).startsWith('/') ? path : '$dir/$path',
+                path: _normalPath(
+                  (path as String).startsWith('/') ? path : '$dir/$path',
+                ),
                 enabled: enabled,
               );
         if (rule.name == '') continue;
@@ -500,15 +511,39 @@ class _CodexConfig {
   return (bundled: bundled, rules: rules);
 }
 
+/// [path] without `.` segments and repeated or trailing slashes, each
+/// `..` taking off the segment before it, never above the root. Codex
+/// compares paths after resolving them on disk; this does it by text only.
+String _normalPath(String path) {
+  final absolute = path.startsWith('/');
+  final parts = <String>[];
+  for (final part in path.split('/')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part != '..') {
+      parts.add(part);
+    } else if (parts.isNotEmpty && parts.last != '..') {
+      parts.removeLast();
+    } else if (!absolute) {
+      parts.add(part);
+    }
+  }
+  final joined = parts.join('/');
+  return absolute ? '/$joined' : (joined.isEmpty ? '.' : joined);
+}
+
 /// A version directory Codex takes: only ASCII letters, digits and `.`,
 /// `+`, `_`, `-`, and not `.` or `..`.
 final _pluginVersion = RegExp(r'^[A-Za-z0-9.+_-]+$');
 
 /// The active version of each plugin of [records] that [enabled] names,
-/// as its directory and the namespace of its skills: the name in its first
-/// manifest, else the plugin's own. The active version is `local` where
+/// as its directory, the namespace of its skills (the name in its first
+/// manifest, else the plugin's own) and the directories its skills count
+/// in (see [_pluginSkillRoots]). The active version is `local` where
 /// there is one, else the highest, as Codex picks it.
-Map<String, String> _activePlugins(List<_Record> records, Set<String> enabled) {
+Map<String, ({String namespace, List<String> roots})> _activePlugins(
+  List<_Record> records,
+  Set<String> enabled,
+) {
   final versions = <String, List<(String, _Record)>>{};
   for (final r in records.where((r) => r.kind == 'codex-plugin')) {
     final parts = r.path.split('/');
@@ -519,7 +554,7 @@ Map<String, String> _activePlugins(List<_Record> records, Set<String> enabled) {
     if (!enabled.contains('$plugin@$marketplace')) continue;
     versions.putIfAbsent('$plugin@$marketplace', () => []).add((version, r));
   }
-  final active = <String, String>{};
+  final active = <String, ({String namespace, List<String> roots})>{};
   for (final MapEntry(:key, value: all) in versions.entries) {
     final (_, r) =
         all.where((v) => v.$1 == 'local').firstOrNull ??
@@ -531,12 +566,43 @@ Map<String, String> _activePlugins(List<_Record> records, Set<String> enabled) {
               m.path.startsWith('${r.path}/'),
         )
         .firstOrNull;
-    active[r.path] = switch (_json(manifest?.content ?? '')) {
-      {'name': final String name} when name.trim().isNotEmpty => name.trim(),
-      _ => key.substring(0, key.lastIndexOf('@')),
-    };
+    final json = _json(manifest?.content ?? '');
+    active[r.path] = (
+      namespace: switch (json) {
+        {'name': final String name} when name.trim().isNotEmpty => name.trim(),
+        _ => key.substring(0, key.lastIndexOf('@')),
+      },
+      roots: _pluginSkillRoots(r.path, json),
+    );
   }
   return active;
+}
+
+/// The directories, by [_normalPath], whose skills count for the plugin
+/// version [dir] with the manifest [json], as Codex reads its `skills`: a
+/// path or a list of paths, each `./` and more, without a `..` segment.
+/// Other entries are left out; with none left, or another type, `skills`.
+/// The commands Codex made skills on install count too.
+List<String> _pluginSkillRoots(String dir, Object? json) {
+  final declared = switch (json) {
+    {'skills': final String path} => [path],
+    {'skills': final List<dynamic> paths}
+        when paths.every((p) => p is String) =>
+      paths.cast<String>(),
+    _ => const <String>[],
+  };
+  final roots = [
+    for (final path in declared)
+      if (path.startsWith('./') &&
+          path.length > 2 &&
+          !path.startsWith('/', 2) &&
+          !path.substring(2).split('/').contains('..'))
+        _normalPath('$dir/$path'),
+  ];
+  return [
+    if (roots.isEmpty) _normalPath('$dir/skills') else ...roots,
+    _normalPath('$dir/.codex-plugin/migrated-command-skills'),
+  ];
 }
 
 /// Orders plugin versions as Codex does: by semantic version where both

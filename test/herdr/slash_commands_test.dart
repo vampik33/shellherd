@@ -956,6 +956,64 @@ enabled = false
           expect(_names(await run(null)), ['again', 'kept']);
         });
 
+        test('[[skills.config]] paths match with ./, .. and // in '
+            'them', () async {
+          final c = codex.path;
+          skill('$c/skills/dot', name: 'dot');
+          skill('$c/skills/up', name: 'up');
+          skill('$c/skills/slashes', name: 'slashes');
+          skill('$c/skills/kept', name: 'kept');
+          config('''
+[[skills.config]]
+path = "./skills/dot/SKILL.md"
+enabled = false
+
+[[skills.config]]
+path = "../codex/skills/up/SKILL.md"
+enabled = false
+
+[[skills.config]]
+path = "$c//skills/./slashes/SKILL.md"
+enabled = false
+''');
+          expect(_names(await run(null)), ['kept']);
+        });
+
+        test("a plugin's skills count only under the skills roots its "
+            'manifest names, or in its migrated commands', () async {
+          // Codex reads ./workflows only: skills/ is not among its roots.
+          final wf = plugin('wf@m', '1.0.0');
+          put('$wf/.codex-plugin/plugin.json', '{"skills": "./workflows"}');
+          skill('$wf/skills/old', name: 'old');
+          skill('$wf/workflows/new', name: 'new');
+          skill('$wf/.codex-plugin/migrated-command-skills/go', name: 'go');
+          final listed = plugin('listed@m', '1.0.0');
+          put(
+            '$listed/.codex-plugin/plugin.json',
+            '{"skills": ["./other", "./skills/"]}',
+          );
+          skill('$listed/skills/here', name: 'here');
+          // No valid entry: skills/ as by default.
+          final bad = plugin('bad@m', '1.0.0');
+          put('$bad/.codex-plugin/plugin.json', '{"skills": ["skills", "./"]}');
+          skill('$bad/skills/still', name: 'still');
+          config('''
+[plugins."wf@m"]
+enabled = true
+
+[plugins."listed@m"]
+enabled = true
+
+[plugins."bad@m"]
+enabled = true
+''');
+          expect(_names(await run(null)), [
+            'bad:still',
+            'listed:here',
+            'wf:go',
+          ]);
+        });
+
         test('a config.toml that does not parse turns nothing off and no '
             'plugin on; a wrong [skills] keeps all skills', () async {
           final c = codex.path;
@@ -1102,6 +1160,144 @@ name = "mine"
         }
         expect(_names(skills).toSet().length, skills.length);
       }
+    });
+
+    String skillRec(String path, String name) =>
+        _rec('codex-skill', path, 'name: $name\ndescription: d');
+    String configRec(String toml) =>
+        _rec('codex-config', '/h/codex/config.toml', toml);
+    String pathRule(String path, bool enabled) =>
+        '[[skills.config]]\npath = "$path"\nenabled = $enabled\n';
+
+    test('[[skills.config]] paths match after ./, .. and repeated slashes '
+        'are taken out, on both sides', () {
+      final out = [
+        for (final n in ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'kept'])
+          skillRec('/h/codex/skills/$n/SKILL.md', n),
+        // Found by a path that is not plain, or through a link.
+        skillRec('/h/codex/skills//./h/SKILL.md', 'h'),
+        skillRec('/h/codex/skills/i/SKILL.md', 'i'),
+        _rec('real', '/r//x/../i/SKILL.md'),
+        configRec(
+          [
+            pathRule('./skills/a/SKILL.md', false),
+            pathRule('../codex/skills/b/SKILL.md', false),
+            pathRule('/h//codex/./skills/c/SKILL.md', false),
+            pathRule('/../h/codex/skills/x/../d/SKILL.md', false),
+            pathRule('skills//e/./SKILL.md', false),
+            // Two spellings of one path: the later wins.
+            pathRule('skills/f/SKILL.md', false),
+            pathRule('/h/codex//skills/f/SKILL.md', true),
+            pathRule('/h/codex/skills/g/SKILL.md', true),
+            pathRule('./skills/g/SKILL.md', false),
+            pathRule('/h/codex/skills/h/SKILL.md', false),
+            pathRule('/r/i/SKILL.md', false),
+          ].join('\n'),
+        ),
+      ].join('\n');
+      expect(_names(parseCodexSkills(out)), ['f', 'kept']);
+    });
+
+    test('random path rules: ./, // or x/.. in a rule path never change '
+        'what counts', () {
+      final random = Random(41);
+      const dirs = ['a', 'b', 'c', 'd'];
+      String respell(String path) {
+        final parts = path.split('/');
+        final at = 1 + random.nextInt(parts.length - 1);
+        final extra = ['.', '', 'x/..', './y/../.'][random.nextInt(4)];
+        return [...parts.sublist(0, at), extra, ...parts.sublist(at)].join('/');
+      }
+
+      var turnedOff = 0;
+      for (var round = 0; round < 500; round++) {
+        final rules = [
+          for (var i = random.nextInt(6); i > 0; i--)
+            (
+              path: [
+                if (random.nextBool()) '/h/codex',
+                'skills/${dirs[random.nextInt(dirs.length)]}/SKILL.md',
+              ].join('/'),
+              enabled: random.nextBool(),
+            ),
+        ];
+        String output(String Function(String) spell) => [
+          for (final d in dirs) skillRec('/h/codex/skills/$d/SKILL.md', d),
+          configRec(
+            [for (final r in rules) pathRule(spell(r.path), r.enabled)]
+                .join('\n'),
+          ),
+        ].join('\n');
+        final plain = _names(parseCodexSkills(output((p) => p)));
+        final respelled = _names(parseCodexSkills(output(respell)));
+        expect(respelled, plain, reason: '$rules');
+        if (plain.length < dirs.length) turnedOff++;
+      }
+      // The rules did turn skills off, so the property was put to work.
+      expect(turnedOff, greaterThan(100));
+    });
+
+    test("a plugin's skills count only under the skills roots its manifest "
+        'names; with none valid, under skills/', () {
+      String plugin(String name, String? manifest, List<String> skills) {
+        final dir = '/h/codex/plugins/cache/m/$name/1.0.0';
+        return [
+          _rec('codex-plugin', dir),
+          if (manifest != null)
+            _rec(
+              'codex-plugin-manifest',
+              '$dir/.codex-plugin/plugin.json',
+              manifest,
+            ),
+          for (final s in skills)
+            _rec(
+              'codex-plugin-skill',
+              '$dir/$s/SKILL.md',
+              'name: ${s.split('/').last}\ndescription: d',
+            ),
+        ].join('\n');
+      }
+
+      const migrated = '.codex-plugin/migrated-command-skills';
+      final cases = <String, (String?, List<String>)>{
+        'none': (null, ['skills/k']),
+        'str': ('{"skills": "./workflows"}', ['skills/k', '$migrated/go']),
+        'trail': ('{"skills": "./skills/"}', ['skills/k']),
+        'arr': ('{"skills": ["./other", "./skills"]}', ['skills/k']),
+        'sub': ('{"skills": "./skills/sub"}', ['skills/k', 'skills/sub/s']),
+        'mixed': ('{"skills": ["nope", "./workflows"]}', ['skills/k']),
+        'nodot': ('{"skills": "skills/x"}', ['skills/k']),
+        'bare': ('{"skills": "./"}', ['skills/k']),
+        'up': ('{"skills": ["./a/../b", "./.."]}', ['skills/k']),
+        'root': ('{"skills": ".//abs"}', ['skills/k']),
+        'empty': ('{"skills": [""]}', ['skills/k']),
+        'num': ('{"skills": 3}', ['skills/k']),
+        'nonstr': ('{"skills": ["./workflows", 1]}', ['skills/k']),
+        'null': ('{"skills": null}', ['skills/k']),
+      };
+      final out = [
+        for (final MapEntry(:key, value: (manifest, skills)) in cases.entries)
+          plugin(key, manifest, skills),
+        configRec(
+          [for (final key in cases.keys) '[plugins."$key@m"]\nenabled = true\n']
+              .join('\n'),
+        ),
+      ].join('\n');
+      expect(_names(parseCodexSkills(out)), [
+        'arr:k',
+        'bare:k',
+        'empty:k',
+        'nodot:k',
+        'none:k',
+        'nonstr:k',
+        'null:k',
+        'num:k',
+        'root:k',
+        'str:go',
+        'sub:s',
+        'trail:k',
+        'up:k',
+      ]);
     });
   });
 
