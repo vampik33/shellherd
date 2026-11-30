@@ -299,6 +299,32 @@ void main() {
         );
       });
 
+      testWidgets('leaving never prompts, also when the end of mosh-server '
+          'would have to ask', (tester) async {
+        await knownHosts.trust('127.0.0.1', sshd.port, sshd.hostKey);
+        await pumpScreen(tester, mosh: true);
+        await untilFound(tester, chipStarting('mosh'));
+        await runsCommands(tester, 'q');
+        // mosh-server ends over a new login after the screen is gone; with
+        // the key forgotten, that login meets a new server key.
+        await knownHosts.forget('127.0.0.1', sshd.port);
+        final logged = <String>[];
+        final print = debugPrint;
+        debugPrint = (message, {wrapWidth}) => logged.add(message ?? '');
+        try {
+          await closeScreen(tester);
+          await until(
+            tester,
+            () => logged.any((l) => l.contains('cannot end mosh-server')),
+            'the end of mosh-server to give up',
+          );
+        } finally {
+          debugPrint = print;
+        }
+        expect(prompts, 0);
+        expect(logged.join('\n'), contains('SshHostKeyRejected'));
+      });
+
       testWidgets('exit ends the session; reconnect starts a new one', (
         tester,
       ) async {
@@ -312,6 +338,93 @@ void main() {
         await tester.tap(find.text('Reconnect'));
         await untilFound(tester, chipStarting('mosh'));
         await runsCommands(tester, 'o');
+        await closeScreen(tester);
+        await until(
+          tester,
+          () => moshServers(sshd.port).difference(before).isEmpty,
+          'mosh-server to end',
+        );
+      });
+
+      Finder chipWithRtt() => find.byWidgetPredicate(
+        (w) =>
+            w is Chip &&
+            w.label is Text &&
+            RegExp(r'^mosh · \d+ ms$').hasMatch((w.label as Text).data!),
+      );
+
+      testWidgets('a mosh-server that never answers shows as waiting, and '
+          'says why', (tester) async {
+        // No one answers on this port: the test holds it and reads nothing.
+        final udp = await RawDatagramSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        addTearDown(udp.close);
+        final fake = File('${dir.path}/mosh-server');
+        await fake.writeAsString(
+          '#!/bin/sh\n'
+          'echo; echo "MOSH CONNECT ${udp.port} AAECAwQFBgcICQoLDA0ODw"\n',
+        );
+        await Process.run('chmod', ['+x', fake.path]);
+        await knownHosts.trust('127.0.0.1', sshd.port, sshd.hostKey);
+        await pumpScreen(
+          tester,
+          mosh: true,
+          on: Host(
+            id: host.id,
+            label: host.label,
+            address: host.address,
+            port: host.port,
+            user: host.user,
+            keyId: host.keyId,
+            mosh: true,
+            moshServer: fake.path,
+          ),
+        );
+        await untilFound(tester, chip('mosh'));
+        await until(
+          tester,
+          () => find
+              .text(
+                'No answer from mosh-server. A firewall may block UDP '
+                '(mosh uses ports 60000 to 61000).',
+              )
+              .evaluate()
+              .isNotEmpty,
+          'the silent banner',
+          within: const Duration(seconds: 20),
+        );
+        expect(chip('mosh · waiting'), findsOneWidget);
+        await closeScreen(tester);
+      });
+
+      testWidgets('a mosh-server that stops answering goes stale, and live '
+          'again when it answers', (tester) async {
+        const stale =
+            'No link. The session waits on the PC and catches up when the '
+            'link is back.';
+        await knownHosts.trust('127.0.0.1', sshd.port, sshd.hostKey);
+        await pumpScreen(tester, mosh: true);
+        await untilFound(tester, chipStarting('mosh'));
+        await runsCommands(tester, 'r');
+        await untilFound(tester, chipWithRtt());
+        final server = moshServers(sshd.port).difference(before).single;
+        addTearDown(() => Process.killPid(server, ProcessSignal.sigcont));
+
+        Process.killPid(server, ProcessSignal.sigstop);
+        await until(
+          tester,
+          () => find.text(stale).evaluate().isNotEmpty,
+          'the stale banner',
+          within: const Duration(seconds: 20),
+        );
+        expect(chip('mosh · waiting'), findsOneWidget);
+
+        Process.killPid(server, ProcessSignal.sigcont);
+        await untilGone(tester, find.text(stale));
+        await untilFound(tester, chipWithRtt());
+        await runsCommands(tester, 's');
         await closeScreen(tester);
         await until(
           tester,

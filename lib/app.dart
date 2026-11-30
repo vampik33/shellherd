@@ -20,15 +20,19 @@ import 'ui/tailscale_check_dialog.dart';
 
 /// The stores and the connector that the screens share.
 class AppServices {
-  AppServices({required Directory dataDir, required SecretStore secrets})
-    : hosts = HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
-      keys = KeyStore(secrets),
-      knownHosts = KnownHosts(
-        JsonFile(File('${dataDir.path}/known_hosts.json')),
-      ),
-      chatDetails = ChatDetails(
-        JsonFile(File('${dataDir.path}/settings.json')),
-      );
+  /// [hosts] replaces the store on hosts.json, for tests.
+  AppServices({
+    required Directory dataDir,
+    required SecretStore secrets,
+    HostStore? hosts,
+  }) : hosts = hosts ?? HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
+       keys = KeyStore(secrets),
+       knownHosts = KnownHosts(
+         JsonFile(File('${dataDir.path}/known_hosts.json')),
+       ),
+       chatDetails = ChatDetails(
+         JsonFile(File('${dataDir.path}/settings.json')),
+       );
 
   final HostStore hosts;
   final KeyStore keys;
@@ -135,15 +139,46 @@ class AppServices {
 
   /// Removes [host] and what only it uses: its key or password, and the
   /// trusted server key unless another host connects to the same server.
-  Future<void> removeHost(Host host) async {
+  /// Throws only if the host stays. Once it is gone, each of the others is
+  /// tried even if one before failed; returns what could not be deleted.
+  Future<List<String>> removeHost(Host host) async {
     await hosts.remove(host.id);
-    if (host.keyId case final keyId?) await keys.delete(keyId);
-    await keys.deletePassword(host.id);
-    final entry = KnownHosts.entryOf(host.address, host.port);
+    final left = <String>[];
+    if (host.keyId case final keyId?) {
+      await cleanUp(left, 'its private key', () => keys.delete(keyId));
+    }
+    await cleanUp(left, 'its password', () => keys.deletePassword(host.id));
+    await cleanUp(
+      left,
+      'the trusted server key',
+      () => forgetUnusedServerKey(host.address, host.port),
+    );
+    return left;
+  }
+
+  /// Forgets the trusted key of [address] and [port] unless a saved host
+  /// still connects to that server.
+  Future<void> forgetUnusedServerKey(String address, int port) async {
+    final entry = KnownHosts.entryOf(address, port);
     final shared = (await hosts.list()).any(
       (h) => KnownHosts.entryOf(h.address, h.port) == entry,
     );
-    if (!shared) await knownHosts.forget(host.address, host.port);
+    if (!shared) await knownHosts.forget(address, port);
+  }
+}
+
+/// Runs one cleanup [step] after a change that is done already. A failure
+/// is logged and adds [what] to [left], and the next step still runs.
+Future<void> cleanUp(
+  List<String> left,
+  String what,
+  Future<void> Function() step,
+) async {
+  try {
+    await step();
+  } catch (e) {
+    debugPrint('shellherd: cannot delete $what: $e');
+    left.add(what);
   }
 }
 

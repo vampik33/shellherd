@@ -242,6 +242,26 @@ void main() {
       });
     });
 
+    testWidgets('a swipe in the alternate screen keeps the modifiers', (
+      tester,
+    ) async {
+      // A program such as less: no mouse reports, so xterm.dart sends a
+      // scroll as arrow keys.
+      terminal.write('\x1b[?1049h');
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: TerminalView(terminal))),
+      );
+      mods.toggleCtrl();
+      await tester.drag(find.byType(TerminalView), const Offset(0, 200));
+      await tester.pumpAndSettle();
+      expect(sent, isNotEmpty);
+      expect(sent.toSet().difference({'\x1b[A', '\x1b[B'}), isEmpty);
+      expect(mods.ctrl, isTrue);
+      terminal.keyInput(TerminalKey.arrowUp);
+      expect(sent.last, '\x1b[1;5A', reason: 'the next key gets ctrl');
+      expect(mods.ctrl, isFalse);
+    });
+
     test('replies of the terminal to the program ignore the modifiers', () {
       mods.toggleAlt();
       terminal.write('\x1b[c'); // the program asks for device attributes

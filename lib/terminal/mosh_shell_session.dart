@@ -159,8 +159,12 @@ class MoshShellSession implements ShellSession {
   /// Starts mosh-server over a connection from [ssh], which it closes, and
   /// joins the session to [terminal]. The terminal can come from an earlier
   /// session: its text stays, its modes go back to the defaults.
+  ///
+  /// [quietSsh] connects to end mosh-server, also after the screen closed:
+  /// it must not ask the user anything.
   static Future<MoshShellSession> start({
     required Future<SSHClient> Function() ssh,
+    required Future<SSHClient> Function() quietSsh,
     required Host host,
     required Terminal terminal,
     Duration timeout = const Duration(seconds: 15),
@@ -189,7 +193,7 @@ class MoshShellSession implements ShellSession {
     Future<void> kill() async {
       final pid = started.pid;
       if (pid == null) return;
-      final client = await ssh();
+      final client = await quietSsh();
       try {
         await sshExec(client, moshKillCommand(pid, id), timeout);
       } finally {

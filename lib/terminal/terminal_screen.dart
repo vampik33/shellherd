@@ -97,6 +97,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
       session = widget.mosh
           ? await MoshShellSession.start(
               ssh: () => widget.connector.open(widget.host),
+              quietSsh: () => widget.connector.unattended.open(widget.host),
               host: widget.host,
               terminal: _terminal,
             )

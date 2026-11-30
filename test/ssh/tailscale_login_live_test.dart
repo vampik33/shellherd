@@ -114,6 +114,21 @@ Future<void> main() async {
       expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
     });
 
+    test('unattended never shows a check: it fails at once', () async {
+      final host = await serve(PasswordMode.stuck);
+      // Trusts the server key; unattended would trust no new key.
+      await failure(connector(), host);
+      final checks = <TailscaleCheck>[];
+      final watch = Stopwatch()..start();
+      final error = await failure(
+        connector(onCheck: checks.add).unattended,
+        host,
+      );
+      expect(error, isA<SshTailscaleCheckNeeded>());
+      expect(checks, isEmpty);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+
     test('cancel gives up the login', () async {
       final host = await serve(PasswordMode.stuck);
       final results = <Future<bool>>[];
@@ -149,24 +164,6 @@ Future<void> main() async {
       final error = await failure(connector(), await serve(PasswordMode.both));
       expect(error, isA<SshAuthFailed>());
       expect(await sshd!.settled(), isEmpty);
-    });
-  });
-
-  group('tailscaleCheckUrl', () {
-    test('finds the link of the Tailscale banner', () {
-      expect(
-        tailscaleCheckUrl(
-          '# Tailscale SSH requires an additional check.\n'
-          '# To authenticate, visit: https://login.tailscale.com/a/abc123\n',
-        ),
-        Uri.parse('https://login.tailscale.com/a/abc123'),
-      );
-    });
-
-    test('ignores a banner with no https link', () {
-      expect(tailscaleCheckUrl('Welcome to workbox'), isNull);
-      expect(tailscaleCheckUrl('see http://example.com/x'), isNull);
-      expect(tailscaleCheckUrl('https://'), isNull);
     });
   });
 }

@@ -308,5 +308,34 @@ void main() {
       final ssh = await connect(host(key: id));
       expect(utf8.decode(await ssh.run('echo imported')).trim(), 'imported');
     });
+
+    for (final (type, format) in [
+      ('rsa', 'PEM'),
+      ('ecdsa', 'PEM'),
+      ('rsa', null),
+      ('ecdsa', null),
+    ]) {
+      test('imports an ssh-keygen ${format ?? 'OpenSSH'} $type key and logs '
+          'in', () async {
+        final path = '${dir.path}/$type-${format ?? 'openssh'}';
+        await sshKeygen([
+          '-q',
+          '-t',
+          type,
+          if (type == 'rsa') ...['-b', '2048'],
+          if (format != null) ...['-m', format],
+          '-N',
+          '',
+          '-C',
+          'imp',
+          '-f',
+          path,
+        ]);
+        final id = await keys.importPem(await File(path).readAsString());
+        await sshd.authorize(await keys.publicLine(id));
+        final ssh = await connect(host(key: id));
+        expect(utf8.decode(await ssh.run('echo $type')).trim(), type);
+      });
+    }
   });
 }

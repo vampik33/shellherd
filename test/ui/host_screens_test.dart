@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart' show OpenSSHKeyPair, SSHKeyPair;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ import 'package:shellherd/herdr/ui/pane_screen.dart';
 import 'package:shellherd/notify/notifier.dart';
 import 'package:shellherd/notify/notify_control.dart';
 import 'package:shellherd/ssh/host.dart';
+import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
 import 'package:shellherd/ssh/secret_store.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
@@ -23,6 +25,7 @@ import 'package:shellherd/ui/host_list_screen.dart';
 
 import '../support/live_widgets.dart';
 import '../support/memory_secret_store.dart';
+import '../support/poll.dart' as poll;
 
 /// Records the calls; [allowed] is what sync answers.
 class _FakeNotify implements NotifyControl {
@@ -45,6 +48,7 @@ void main() {
 
   late Directory dir;
   late _ControlledSecrets secrets;
+  late _ControlledHosts hosts;
   late AppServices services;
   late _FakeNotify notify;
 
@@ -55,7 +59,8 @@ void main() {
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('shellherd-ui-');
     secrets = _ControlledSecrets();
-    services = AppServices(dataDir: dir, secrets: secrets);
+    hosts = _ControlledHosts(JsonFile(File('${dir.path}/hosts.json')));
+    services = AppServices(dataDir: dir, secrets: secrets, hosts: hosts);
     notify = _FakeNotify();
     services.notify = notify;
     probeAnswers = {};
@@ -411,6 +416,35 @@ void main() {
     expect(await services.keys.ids(), [saved.keyId]);
   });
 
+  testWidgets('a Save whose old key cannot be deleted says what is saved and '
+      'what is left', (tester) async {
+    final host = await savedHost();
+    await pumpApp(tester);
+    await openEdit(tester, host);
+    await tapText(tester, 'Generate key');
+    await untilFound(tester, find.text('Replace'));
+    await tapText(tester, 'Replace');
+    await until(tester, () => secrets.values.length == 2, 'the new key');
+    await untilGone(tester, find.text('Replace'));
+    secrets.failDeletes = true;
+    await tapText(tester, 'Save');
+    await untilFound(
+      tester,
+      find.text(
+        'Saved label-h1, but cannot delete its old private key and its old '
+        'password.',
+      ),
+    );
+    await untilGone(tester, hostField('Label'));
+    secrets.failDeletes = false;
+    final saved = (await services.hosts.list()).single;
+    expect(saved.keyId, isNot(host.keyId));
+    expect(
+      await services.keys.ids(),
+      unorderedEquals([host.keyId, saved.keyId]),
+    );
+  });
+
   testWidgets('leaving an edit keeps the old key and drops the new one', (
     tester,
   ) async {
@@ -527,6 +561,278 @@ void main() {
     expect(await services.keys.ids(), [saved.keyId]);
   });
 
+  group('a tapped notification during an action', () {
+    /// What openPane does to the screens open now: it pops them all, also
+    /// a form that is busy.
+    void popToList() =>
+        services.navigatorKey.currentState!.popUntil((r) => r.isFirst);
+
+    Future<void> release(WidgetTester tester, Completer<void> gate) async {
+      secrets.writeGate = null;
+      gate.complete();
+      await until(tester, () => secrets.waitingWrites == 0, 'the write');
+    }
+
+    testWidgets('leaves no key that Generate was storing', (tester) async {
+      await pumpApp(tester);
+      await openAddForm(tester);
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Generate key');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      popToList();
+      await untilGone(tester, hostField('Label'));
+      await release(tester, gate);
+      await until(tester, () => secrets.values.isEmpty, 'the key deleted');
+    });
+
+    testWidgets('leaves no key that Import was storing', (tester) async {
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      await services.keys.delete(id);
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await tapText(tester, 'Import key');
+      await untilFound(tester, find.text('Private key (PEM text)'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Private key (PEM text)'),
+        pem,
+      );
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Import');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      popToList();
+      await untilGone(tester, hostField('Label'));
+      await release(tester, gate);
+      await until(tester, () => secrets.values.isEmpty, 'the key deleted');
+    });
+
+    testWidgets('keeps the new key of a host that Save was saving', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tapText(tester, 'Generate key');
+      await untilFound(tester, find.text('Replace'));
+      await tapText(tester, 'Replace');
+      await until(tester, () => secrets.values.length == 2, 'the new key');
+      await untilGone(tester, find.text('Replace'));
+      final newKey = (await services.keys.ids()).singleWhere(
+        (id) => id != host.keyId,
+      );
+
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => hosts.waiting == 1, 'the save to start');
+      popToList();
+      await untilGone(tester, hostField('Label'));
+      hosts.gate = null;
+      gate.complete();
+      await until(tester, () => hosts.waiting == 0, 'the save');
+      await until(
+        tester,
+        () =>
+            secrets.values.length == 1 &&
+            secrets.values.containsKey('ssh-key.$newKey'),
+        'only the new key left',
+      );
+      expect((await services.hosts.list()).single.keyId, newKey);
+    });
+  });
+
+  group('a tapped notification while the form slides out', () {
+    // openPane pops the form and a dialog over it and pushes the pane at
+    // once; the popped routes stay mounted while they slide out.
+    Future<Host> unreachable() => savedHost(address: '127.0.0.1', port: 1);
+
+    /// Taps a notification of [host] and returns, with no frame drawn,
+    /// once it has popped the route of [onRoute]: that route slides out
+    /// from the next frame on. Returns the element found.
+    Future<Element> tapNotification(Host host, Finder onRoute) async {
+      final element = onRoute.evaluate().single;
+      final route = ModalRoute.of(element)!;
+      unawaited(services.openPane(PaneTarget(host.id, 'w1:p1')));
+      await poll.until(() => !route.isCurrent, 'the notification');
+      return element;
+    }
+
+    /// Lets the held action end before the next frame, and checks that
+    /// [element] was still mounted then, as it is while it slides out.
+    Future<void> endsNow(
+      Element element,
+      bool Function() done,
+      String what,
+    ) async {
+      await poll.until(done, what);
+      await Future<void>.delayed(Duration.zero);
+      expect(element.mounted, isTrue, reason: 'the old route slides out');
+    }
+
+    Future<void> paneStays(WidgetTester tester) async {
+      await untilGone(tester, hostField('Label'));
+      await untilFound(tester, find.byType(PaneScreen));
+      expect(find.byType(HerdrScreen, skipOffstage: false), findsOneWidget);
+    }
+
+    testWidgets('an import that ends then deletes its key and pops nothing', (
+      tester,
+    ) async {
+      final host = await unreachable();
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      await services.keys.delete(id);
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await tapText(tester, 'Import key');
+      await untilFound(tester, find.text('Private key (PEM text)'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Private key (PEM text)'),
+        pem,
+      );
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Import');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      final dialog = await tapNotification(
+        host,
+        find.text('Private key (PEM text)'),
+      );
+      secrets.writeGate = null;
+      gate.complete();
+      await endsNow(dialog, () => secrets.waitingWrites == 0, 'the write');
+      await paneStays(tester);
+      await until(
+        tester,
+        () => secrets.values.keys.toSet().difference({
+          'ssh-key.${host.keyId}',
+        }).isEmpty,
+        'only the key of the saved host',
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a save that ends then pops nothing', (tester) async {
+      final host = await unreachable();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.enterText(hostField('Label'), 'renamed');
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => hosts.waiting == 1, 'the save');
+      final form = await tapNotification(host, hostField('Label'));
+      hosts.gate = null;
+      gate.complete();
+      await endsNow(form, () => notify.syncs.isNotEmpty, 'the end of the save');
+      await paneStays(tester);
+      expect((await services.hosts.list()).single.label, 'renamed');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a remove that ends then pops nothing', (tester) async {
+      final host = await unreachable();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.tap(find.byTooltip('Remove host'));
+      await untilFound(tester, find.text('Remove'));
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Remove');
+      await until(tester, () => hosts.waiting == 1, 'the remove');
+      final form = await tapNotification(host, hostField('Label'));
+      hosts.gate = null;
+      gate.complete();
+      await endsNow(form, () => notify.syncs.isNotEmpty, 'the end');
+      await paneStays(tester);
+      expect(await services.hosts.list(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('a prompt over the form while an action ends', () {
+    // A connection that is still on its way can show its host key prompt on
+    // the root navigator, over the form and its dialogs.
+    void cover() => unawaited(
+      showDialog<void>(
+        context: services.navigatorKey.currentContext!,
+        builder: (_) => const AlertDialog(title: Text('A prompt')),
+      ),
+    );
+
+    Future<void> uncover(WidgetTester tester) async {
+      services.navigatorKey.currentState!.pop();
+      await untilGone(tester, find.text('A prompt'));
+    }
+
+    testWidgets('an import that ends under it gives the key to the form', (
+      tester,
+    ) async {
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      final line = await services.keys.publicLine(id);
+      await services.keys.delete(id);
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await tapText(tester, 'Import key');
+      await untilFound(tester, find.text('Private key (PEM text)'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Private key (PEM text)'),
+        pem,
+      );
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Import');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      cover();
+      await untilFound(tester, find.text('A prompt'));
+      secrets.writeGate = null;
+      gate.complete();
+      await until(tester, () => secrets.waitingWrites == 0, 'the key write');
+      await uncover(tester);
+      await untilFound(tester, find.text(line));
+      expect(find.text('Private key (PEM text)'), findsNothing);
+      expect(await services.keys.ids(), hasLength(1));
+    });
+
+    testWidgets('a save that ends under it closes the form', (tester) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.enterText(hostField('Label'), 'renamed');
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => hosts.waiting == 1, 'the save');
+      cover();
+      await untilFound(tester, find.text('A prompt'));
+      hosts.gate = null;
+      gate.complete();
+      await until(tester, () => notify.syncs.isNotEmpty, 'the end of the save');
+      await uncover(tester);
+      await untilGone(tester, hostField('Label'));
+      expect(find.byType(HostListScreen), findsOneWidget);
+      expect((await services.hosts.list()).single.label, 'renamed');
+    });
+
+    testWidgets('a remove that ends under it closes the form', (tester) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await tester.tap(find.byTooltip('Remove host'));
+      await untilFound(tester, find.text('Remove'));
+      final gate = hosts.gate = Completer<void>();
+      await tapText(tester, 'Remove');
+      await until(tester, () => hosts.waiting == 1, 'the remove');
+      cover();
+      await untilFound(tester, find.text('A prompt'));
+      hosts.gate = null;
+      gate.complete();
+      await until(
+        tester,
+        () => notify.syncs.isNotEmpty,
+        'the end of the remove',
+      );
+      await uncover(tester);
+      await untilFound(tester, find.text('No hosts yet. Add your PC.'));
+      expect(hostField('Label'), findsNothing);
+    });
+  });
+
   group('import', () {
     Future<void> openImport(WidgetTester tester) async {
       await tapText(tester, 'Import key');
@@ -544,10 +850,7 @@ void main() {
       await openImport(tester);
       await tester.enterText(pemField(), 'not-a-key-SENSITIVE');
       await tapText(tester, 'Import');
-      await untilFound(
-        tester,
-        find.text('This is not a private key, or the passphrase is wrong.'),
-      );
+      await untilFound(tester, find.text('This is not a private key.'));
       expect(await services.keys.ids(), isEmpty);
     });
 
@@ -566,6 +869,70 @@ void main() {
       await tapText(tester, 'Import');
       await untilFound(tester, find.text(line));
       expect(await services.keys.ids(), hasLength(1));
+    });
+
+    Finder passphraseField() =>
+        find.widgetWithText(TextField, 'Passphrase, if it has one');
+
+    testWidgets('a kind of key it cannot read says so', (tester) async {
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await openImport(tester);
+      await tester.enterText(
+        pemField(),
+        '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----',
+      );
+      await tapText(tester, 'Import');
+      await untilFound(
+        tester,
+        find.textContaining('cannot read this kind of key'),
+      );
+      expect(await services.keys.ids(), isEmpty);
+    });
+
+    testWidgets('a key with a passphrase asks for it, and says when it is '
+        'wrong', (tester) async {
+      final id = await services.keys.generate();
+      final pair = SSHKeyPair.fromPem(pemOf(id)).single as OpenSSHKeyPair;
+      final line = await services.keys.publicLine(id);
+      await services.keys.delete(id);
+
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await openImport(tester);
+      await tester.enterText(
+        pemField(),
+        pair.toPem(passphrase: 'pass phrase', rounds: 2),
+      );
+      await tapText(tester, 'Import');
+      await untilFound(
+        tester,
+        find.text('This key has a passphrase. Type it.'),
+      );
+      await tester.enterText(passphraseField(), 'wrong');
+      await tapText(tester, 'Import');
+      await untilFound(tester, find.text('The passphrase is wrong.'));
+      expect(await services.keys.ids(), isEmpty);
+      await tester.enterText(passphraseField(), 'pass phrase');
+      await tapText(tester, 'Import');
+      await untilFound(tester, find.text(line));
+    });
+
+    testWidgets('a passphrase typed for a key that has none is ignored', (
+      tester,
+    ) async {
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      final line = await services.keys.publicLine(id);
+      await services.keys.delete(id);
+
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await openImport(tester);
+      await tester.enterText(pemField(), pem);
+      await tester.enterText(passphraseField(), 'typed anyway');
+      await tapText(tester, 'Import');
+      await untilFound(tester, find.text(line));
     });
   });
 
@@ -686,6 +1053,26 @@ void main() {
       expect(secrets.values, isEmpty, reason: 'its key is deleted too');
     });
 
+    testWidgets('a key that cannot be deleted does not stop the rest, and '
+        'says so', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      secrets.failDeletes = true;
+      await remove(tester, host);
+      await untilFound(
+        tester,
+        find.text(
+          'Removed label-h1, but cannot delete its private key and its '
+          'password.',
+        ),
+      );
+      expect(await services.hosts.list(), isEmpty);
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
+      expect(notify.syncs, [false], reason: 'its watcher stops');
+      expect(find.text('No hosts yet. Add your PC.'), findsOneWidget);
+    });
+
     testWidgets('Cancel removes nothing', (tester) async {
       final host = await savedHost();
       await pumpApp(tester);
@@ -761,6 +1148,28 @@ void main() {
       await tester.enterText(hostField('Password'), 'new pw');
       await tapText(tester, 'Save');
       await untilGone(tester, hostField('Label'));
+      expect(await services.keys.password(host.id), 'new pw');
+    });
+
+    testWidgets('saves the fields as they were when Save was tapped', (
+      tester,
+    ) async {
+      final host = await savedPasswordHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await openPasswordEdit(tester, host);
+      await tester.enterText(hostField('Address'), 'new.example');
+      await tester.enterText(hostField('Password'), 'new pw');
+      // Save reads the old password first; the fields stay editable.
+      final gate = secrets.readGate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => secrets.waitingReads == 1, 'the read');
+      await tester.enterText(hostField('Address'), host.address);
+      secrets.readGate = null;
+      gate.complete();
+      await untilGone(tester, hostField('Label'));
+      expect((await services.hosts.list()).single.address, 'new.example');
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
       expect(await services.keys.password(host.id), 'new pw');
     });
 
@@ -1287,6 +1696,78 @@ void main() {
     });
   });
 
+  group('an edited address or port', () {
+    Future<void> editEndpoint(
+      WidgetTester tester,
+      Host host, {
+      String? address,
+      String? port,
+    }) async {
+      await openEdit(tester, host);
+      if (address != null) {
+        await tester.enterText(hostField('Address'), address);
+      }
+      if (port != null) await tester.enterText(hostField('Port'), port);
+      await tapText(tester, 'Save');
+      await untilGone(tester, hostField('Label'));
+    }
+
+    testWidgets('forgets the server key of the old address', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, address: 'new.example');
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
+    });
+
+    testWidgets('forgets the server key of the old port', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, port: '2222');
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
+    });
+
+    testWidgets('keeps the server key while another host uses it', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await savedHost(id: 'h2', address: 'PC.example');
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, address: 'new.example');
+      expect(await services.knownHosts.lookup(host.address, 22), trusted);
+    });
+
+    testWidgets('saves even when the old server key cannot be forgotten', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await File('${dir.path}/known_hosts.json').writeAsString('{not json');
+      await tester.enterText(hostField('Address'), 'new.example');
+      await tapText(tester, 'Save');
+      await untilFound(
+        tester,
+        find.text(
+          'Saved label-h1, but cannot delete the trusted key of its old '
+          'server.',
+        ),
+      );
+      await untilGone(tester, hostField('Label'));
+      expect((await services.hosts.list()).single.address, 'new.example');
+    });
+
+    testWidgets('keeps the server key of the same server', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, address: 'PC.Example', port: '22');
+      expect(await services.knownHosts.lookup(host.address, 22), trusted);
+    });
+  });
+
   testWidgets('Forget removes the trusted server key after a confirm', (
     tester,
   ) async {
@@ -1337,17 +1818,34 @@ void main() {
   });
 }
 
-/// An in-memory store whose reads can wait or fail, and whose deletes can
-/// fail.
+/// An in-memory store whose reads and writes can wait, whose reads can
+/// fail, and whose deletes can fail.
 class _ControlledSecrets extends MemorySecretStore {
   Completer<void>? readGate;
   bool failReads = false;
   Object readError = StateError('read failed');
   bool failDeletes = false;
+  Completer<void>? writeGate;
+
+  /// Writes that have not reached the store yet.
+  int waitingWrites = 0;
+
+  @override
+  Future<void> write(String key, String value) async {
+    waitingWrites++;
+    await writeGate?.future;
+    await super.write(key, value);
+    waitingWrites--;
+  }
+
+  /// Reads that wait for [readGate].
+  int waitingReads = 0;
 
   @override
   Future<String?> read(String key) async {
+    waitingReads++;
     await readGate?.future;
+    waitingReads--;
     if (failReads) throw readError;
     return super.read(key);
   }
@@ -1357,6 +1855,29 @@ class _ControlledSecrets extends MemorySecretStore {
     if (failDeletes) throw StateError('delete failed');
     await super.delete(key);
   }
+}
+
+/// A host store whose saves and removes can wait for [gate].
+class _ControlledHosts extends HostStore {
+  _ControlledHosts(super.file);
+
+  Completer<void>? gate;
+
+  /// Saves and removes that have not reached the file yet.
+  int waiting = 0;
+
+  Future<void> _gated(Future<void> Function() write) async {
+    waiting++;
+    await gate?.future;
+    await write();
+    waiting--;
+  }
+
+  @override
+  Future<void> save(Host host) => _gated(() => super.save(host));
+
+  @override
+  Future<void> remove(String id) => _gated(() => super.remove(id));
 }
 
 /// Makes the next write of hosts.json in [dir] fail: a directory takes the

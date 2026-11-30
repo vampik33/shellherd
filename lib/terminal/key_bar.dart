@@ -63,6 +63,28 @@ class StickyTerminal extends Terminal {
 
   final StickyModifiers modifiers;
 
+  /// The arrow key that xterm.dart sends right after a wheel or swipe in
+  /// the alternate screen that the program does not take as a mouse report.
+  /// It is a scroll, not a typed key: the modifiers stay for the next key.
+  TerminalKey? _scrollKey;
+
+  @override
+  bool mouseInput(
+    TerminalMouseButton button,
+    TerminalMouseButtonState buttonState,
+    CellOffset position,
+  ) {
+    final handled = super.mouseInput(button, buttonState, position);
+    _scrollKey = handled
+        ? null
+        : switch (button) {
+            TerminalMouseButton.wheelUp => TerminalKey.arrowUp,
+            TerminalMouseButton.wheelDown => TerminalKey.arrowDown,
+            _ => null,
+          };
+    return handled;
+  }
+
   @override
   bool keyInput(
     TerminalKey key, {
@@ -70,6 +92,9 @@ class StickyTerminal extends Terminal {
     bool alt = false,
     bool ctrl = false,
   }) {
+    final scroll = key == _scrollKey;
+    _scrollKey = null;
+    if (scroll) return super.keyInput(key, shift: shift, alt: alt, ctrl: ctrl);
     final handled = super.keyInput(
       key,
       shift: shift,

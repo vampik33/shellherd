@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:xterm/xterm.dart';
 
+import '../bounded_open.dart';
 import 'terminal_binding.dart';
 
 /// How a shell session ended. [lost] means the connection dropped.
@@ -83,11 +84,13 @@ class SshShellSession implements ShellSession {
     final height = terminal.viewHeight;
     try {
       // dartssh2 waits for a channel open with no deadline of its own.
-      shell = await client
-          .shell(
-            pty: SSHPtyConfig(width: width, height: height),
-          )
-          .timeout(timeout);
+      shell = await boundedOpen(
+        client.shell(
+          pty: SSHPtyConfig(width: width, height: height),
+        ),
+        timeout,
+        (late) => late.channel.destroy(),
+      );
     } catch (_) {
       // Also ends a shell channel that opens late: close() fails the pending
       // open and destroys the channels already open.
@@ -192,23 +195,39 @@ class SshShellSession implements ShellSession {
 /// Turns off what a program of an earlier session left on: a program that
 /// lost its connection (vim, less) never left the alternate screen or
 /// turned off mouse reports or a hidden cursor. xterm.dart has no full
-/// reset (RIS), so this sets each mode that it supports.
-void resetTerminalModes(Terminal t) => t
-  ..useMainBuffer()
-  ..resetCursorStyle()
-  ..setMargins(0)
-  ..setCursorKeysMode(false)
-  ..setAppKeypadMode(false)
-  ..setReverseDisplayMode(false)
-  ..setOriginMode(false)
-  ..setAutoWrapMode(true)
-  ..setMouseMode(MouseMode.none)
-  ..setMouseReportMode(MouseReportMode.normal)
-  ..setReportFocusMode(false)
-  ..setAltBufferMouseScrollMode(false)
-  ..setCursorVisibleMode(true)
-  ..setCursorBlinkMode(false)
-  ..setBracketedPasteMode(false)
-  ..setInsertMode(false)
-  ..setLineFeedMode(false)
-  ..notifyListeners();
+/// reset (RIS), so this sets each mode that it supports. Line drawing left
+/// on would print letters as lines: G0 and G1 go back to ASCII, and G0 is
+/// in use, in both screens: xterm.dart keeps the character set of each,
+/// and a copy of it for a saved cursor, which a restore (ESC 8) brings
+/// back. The saved cursor position stays.
+void resetTerminalModes(Terminal t) {
+  for (final buffer in [t.mainBuffer, t.altBuffer]) {
+    buffer.charset
+      ..designate(0, _ascii)
+      ..designate(1, _ascii)
+      ..use(0)
+      ..save();
+  }
+  t
+    ..useMainBuffer()
+    ..resetCursorStyle()
+    ..setMargins(0)
+    ..setCursorKeysMode(false)
+    ..setAppKeypadMode(false)
+    ..setReverseDisplayMode(false)
+    ..setOriginMode(false)
+    ..setAutoWrapMode(true)
+    ..setMouseMode(MouseMode.none)
+    ..setMouseReportMode(MouseReportMode.normal)
+    ..setReportFocusMode(false)
+    ..setAltBufferMouseScrollMode(false)
+    ..setCursorVisibleMode(true)
+    ..setCursorBlinkMode(false)
+    ..setBracketedPasteMode(false)
+    ..setInsertMode(false)
+    ..setLineFeedMode(false)
+    ..notifyListeners();
+}
+
+/// The name of the ASCII character set in ESC ( B.
+final _ascii = 'B'.codeUnitAt(0);

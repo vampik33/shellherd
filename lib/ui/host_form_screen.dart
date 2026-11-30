@@ -15,7 +15,8 @@ import 'palette.dart';
 /// Each host logs in with its own key, with a password, or through
 /// Tailscale SSH with neither. A key made here
 /// belongs to the form until Save; leaving the form deletes it. Save
-/// deletes the key or the password that the host no longer uses.
+/// deletes the key or the password that the host no longer uses, and the
+/// trusted server key of an old address or port that no host uses now.
 class HostFormScreen extends StatefulWidget {
   const HostFormScreen(this.services, {super.key, this.host});
 
@@ -126,9 +127,10 @@ class _HostFormScreenState extends State<HostFormScreen> {
 
   @override
   void dispose() {
-    for (final key in _unsavedKeys) {
-      _services.keys.delete(key).ignore();
-    }
+    // A tapped notification closes the form also while an action runs; the
+    // action may still store a key or give one to the host. Its end then
+    // deletes what is left.
+    if (!_busy) _deleteUnsavedKeys();
     _label.dispose();
     _address.dispose();
     _port.dispose();
@@ -136,6 +138,12 @@ class _HostFormScreenState extends State<HostFormScreen> {
     _moshServer.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  void _deleteUnsavedKeys() {
+    for (final key in _unsavedKeys) {
+      _services.keys.delete(key).ignore();
+    }
   }
 
   /// Runs [action] with the screen locked and shows a failure.
@@ -146,7 +154,11 @@ class _HostFormScreenState extends State<HostFormScreen> {
     } catch (e) {
       if (mounted) _snack('$failure: $e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+      } else {
+        _deleteUnsavedKeys();
+      }
     }
   }
 
@@ -170,6 +182,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
   Future<void> _useKey(String id) async {
     _unsavedKeys.add(id); // first, so that leaving the form deletes it
     final line = await _services.keys.publicLine(id);
+    if (!mounted) return; // the end of _run deletes it
     setState(() {
       _key = (id: id, line: line);
       _keyError = null;
@@ -195,7 +208,11 @@ class _HostFormScreenState extends State<HostFormScreen> {
       barrierDismissible: false,
       builder: (_) => _ImportKeyDialog(_services.keys),
     );
-    if (id != null) await _run('Cannot read the key', () => _useKey(id));
+    if (id == null) return;
+    if (!mounted || _isClosed(context)) {
+      return _services.keys.delete(id).ignore();
+    }
+    await _run('Cannot read the key', () => _useKey(id));
   }
 
   Future<void> _copyPublicLine() async {
@@ -217,6 +234,23 @@ class _HostFormScreenState extends State<HostFormScreen> {
     await _run('Cannot save the host', () async {
       final old = widget.host;
       final moshServer = _moshServer.text.trim();
+      // All of it before the first await: the fields stay editable while
+      // the save runs, and what is saved is what is compared below.
+      final host = Host(
+        id: _id,
+        label: _label.text.trim(),
+        address: _address.text.trim(),
+        port: int.parse(_port.text.trim()),
+        user: _user.text.trim(),
+        auth: _auth,
+        keyId: keyId,
+        herdrKind: _herdrKind,
+        herdrSession: old?.herdrSession,
+        herdrSocket: old?.herdrSocket,
+        mosh: _mosh,
+        moshServer: moshServer.isEmpty ? Host.defaultMoshServer : moshServer,
+        notify: _notify,
+      );
       final password = byPassword ? _password.text : '';
       // First, so that no saved host lacks its password. A failed save puts
       // the previous one back: the old host must not get the new password.
@@ -226,25 +260,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
         await _services.keys.savePassword(_id, password);
       }
       try {
-        await _services.hosts.save(
-          Host(
-            id: _id,
-            label: _label.text.trim(),
-            address: _address.text.trim(),
-            port: int.parse(_port.text.trim()),
-            user: _user.text.trim(),
-            auth: _auth,
-            keyId: keyId,
-            herdrKind: _herdrKind,
-            herdrSession: old?.herdrSession,
-            herdrSocket: old?.herdrSocket,
-            mosh: _mosh,
-            moshServer: moshServer.isEmpty
-                ? Host.defaultMoshServer
-                : moshServer,
-            notify: _notify,
-          ),
-        );
+        await _services.hosts.save(host);
       } catch (_) {
         if (password.isNotEmpty) {
           await (previous == null
@@ -255,12 +271,37 @@ class _HostFormScreenState extends State<HostFormScreen> {
         rethrow;
       }
       _unsavedKeys.remove(keyId); // the host owns it now
+      // The host is saved: what fails from here on is only left behind.
+      final left = <String>[];
       if (old?.keyId case final oldKey? when oldKey != keyId) {
-        await _services.keys.delete(oldKey);
+        await cleanUp(
+          left,
+          'its old private key',
+          () => _services.keys.delete(oldKey),
+        );
       }
-      if (!byPassword) await _services.keys.deletePassword(_id);
-      await _syncNotify(ask: _notify);
-      if (mounted) Navigator.of(context).pop();
+      if (!byPassword) {
+        await cleanUp(
+          left,
+          'its old password',
+          () => _services.keys.deletePassword(_id),
+        );
+      }
+      if (old != null &&
+          KnownHosts.entryOf(old.address, old.port) !=
+              KnownHosts.entryOf(host.address, host.port)) {
+        await cleanUp(
+          left,
+          'the trusted key of its old server',
+          () => _services.forgetUnusedServerKey(old.address, old.port),
+        );
+      }
+      await _syncNotify(ask: host.notify);
+      if (!mounted) return;
+      if (left.isNotEmpty) {
+        _snack('Saved ${host.label}, but cannot delete ${_listed(left)}.');
+      }
+      _close(context);
     });
   }
 
@@ -274,11 +315,20 @@ class _HostFormScreenState extends State<HostFormScreen> {
       return;
     }
     await _run('Cannot remove the host', () async {
-      await _services.removeHost(host);
+      final left = await _services.removeHost(host);
       await _syncNotify();
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      if (left.isNotEmpty) {
+        _snack('Removed ${host.label}, but cannot delete ${_listed(left)}.');
+      }
+      _close(context);
     });
   }
+
+  /// [items] in a sentence: "a", "a and b", "a, b and c".
+  static String _listed(List<String> items) => items.length == 1
+      ? items.single
+      : '${items.take(items.length - 1).join(', ')} and ${items.last}';
 
   /// The host is saved already, so a failure here only tells the user.
   Future<void> _syncNotify({bool ask = false}) async {
@@ -541,6 +591,25 @@ class _HostFormScreenState extends State<HostFormScreen> {
   }
 }
 
+/// Whether the route of the mounted [context] was closed. A route that a
+/// tapped notification popped stays mounted while it slides out, with the
+/// pane on top; a route that only a prompt covers is still open.
+bool _isClosed(BuildContext context) =>
+    !(ModalRoute.of(context)?.isActive ?? false);
+
+/// Closes the route of the mounted [context] with [result]: pops it when
+/// it is on top, takes it out from under a prompt that covers it, and
+/// leaves a route that is closed already, so as not to pop another one.
+void _close(BuildContext context, [Object? result]) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  if (route.isCurrent) {
+    Navigator.of(context).pop(result);
+  } else {
+    Navigator.of(context).removeRoute(route, result);
+  }
+}
+
 /// Reads a pasted private key and stores it. Pops with the new key id.
 class _ImportKeyDialog extends StatefulWidget {
   const _ImportKeyDialog(this.keys);
@@ -574,10 +643,24 @@ class _ImportKeyDialogState extends State<_ImportKeyDialog> {
         _pem.text.trim(),
         passphrase: passphrase.isEmpty ? null : passphrase,
       );
-      if (mounted) Navigator.pop(context, id);
-    } on KeyImportException {
+      // A tapped notification closes the dialog also while it stores, and
+      // then pushes its pane while the dialog still slides out.
+      if (!mounted || _isClosed(context)) {
+        return widget.keys.delete(id).ignore();
+      }
+      _close(context, id);
+    } on KeyImportException catch (e) {
       // Not the parser's message: it can quote the pasted key.
-      _fail('This is not a private key, or the passphrase is wrong.');
+      _fail(switch (e.problem) {
+        KeyImportProblem.notAKey => 'This is not a private key.',
+        KeyImportProblem.passphrase when passphrase.isEmpty =>
+          'This key has a passphrase. Type it.',
+        KeyImportProblem.passphrase => 'The passphrase is wrong.',
+        KeyImportProblem.unsupported =>
+          'shellherd cannot read this kind of key. On the PC, '
+              'ssh-keygen -p -f <key file> saves it in the OpenSSH format, '
+              'which it reads.',
+      });
     } catch (e) {
       _fail('Cannot store the key: $e');
     }

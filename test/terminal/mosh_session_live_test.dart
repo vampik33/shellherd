@@ -69,6 +69,7 @@ Future<void> main() async {
     Future<MoshShellSession> start([Host? on]) async {
       final s = await MoshShellSession.start(
         ssh: sshd.connect,
+        quietSsh: sshd.connect,
         host: on ?? host,
         terminal: terminal,
         timeout: const Duration(seconds: 5),
@@ -130,6 +131,28 @@ Future<void> main() async {
       );
     });
 
+    test('close ends the mosh-server over the quiet connection only', () async {
+      var asking = 0;
+      final session = await MoshShellSession.start(
+        ssh: () {
+          asking++;
+          return sshd.connect();
+        },
+        quietSsh: sshd.connect,
+        host: host,
+        terminal: terminal,
+        timeout: const Duration(seconds: 5),
+      );
+      sessions.add(session);
+      await runs('before-quiet-close');
+      session.close();
+      await until(
+        () => moshServers(sshd.port).difference(before).isEmpty,
+        'no server',
+      );
+      expect(asking, 1, reason: 'only the start may ask the user');
+    });
+
     test('a session lives through a new local socket', () async {
       final session = await start();
       await runs('old-socket');
@@ -170,6 +193,7 @@ Future<void> main() async {
 
         final session = await MoshShellSession.start(
           ssh: () => connector.open(byName),
+          quietSsh: () => connector.open(byName),
           host: byName,
           terminal: terminal,
           timeout: const Duration(seconds: 5),

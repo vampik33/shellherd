@@ -10,7 +10,9 @@ shellherd is an independent project and is not affiliated with herdr.
 ## Features
 
 - Saved hosts that log in with an SSH key (made on the phone, or an imported
-  OpenSSH, RSA or EC key), a password, or Tailscale SSH.
+  OpenSSH key, or an RSA or EC key in the older PEM format, an EC one only
+  without a passphrase; `ssh-keygen -p -f <key file>` saves another key in
+  the OpenSSH format), a password, or Tailscale SSH.
 - A terminal over SSH or mosh, with a bar of extra keys.
 - The agents of herdr or of the Herdr desktop app (herdr-core) and their
   panes; a herdr pane's screen updates live as it changes.
