@@ -48,6 +48,19 @@ void main() {
       '${root.path}/project/.agents/skills/ship/SKILL.md',
       '---\ndescription: Ship it\n---\n',
     );
+    put(
+      '$codex/plugins/cache/m/tool/1.0.0/skills/hello/SKILL.md',
+      '---\nname: hello\ndescription: Hello\n---\n',
+    );
+    put(
+      '$codex/skills/off/SKILL.md',
+      '---\nname: off\ndescription: Off\n---\n',
+    );
+    put(
+      '$codex/config.toml',
+      '[plugins."tool@m"]\nenabled = true\n\n'
+          '[[skills.config]]\nname = "off"\nenabled = false\n',
+    );
     sshd = startedSshd = await TestSshd.start(
       env: {'CLAUDE_CONFIG_DIR': config, 'CODEX_HOME': codex},
     );
@@ -72,14 +85,21 @@ void main() {
     ]);
   });
 
-  test('finds Codex\'s skills, the project\'s too', skip: skip, () async {
-    final lookup = sshSlashCommandLookup(ssh);
-    expect(await lookup(AgentKind.codex, '${root.path}/project'), const [
-      SlashCommand('imagegen', description: 'Images', sign: r'$'),
-      SlashCommand('ship', description: 'Ship it', sign: r'$'),
-    ]);
-    expect(await lookup(AgentKind.codex, null), const [
-      SlashCommand('imagegen', description: 'Images', sign: r'$'),
-    ]);
-  });
+  test(
+    'finds Codex\'s skills, the project\'s and plugins\' too, less '
+    'those config.toml turns off',
+    skip: skip,
+    () async {
+      final lookup = sshSlashCommandLookup(ssh);
+      expect(await lookup(AgentKind.codex, '${root.path}/project'), const [
+        SlashCommand('imagegen', description: 'Images', sign: r'$'),
+        SlashCommand('ship', description: 'Ship it', sign: r'$'),
+        SlashCommand('tool:hello', description: 'Hello', sign: r'$'),
+      ]);
+      expect(await lookup(AgentKind.codex, null), const [
+        SlashCommand('imagegen', description: 'Images', sign: r'$'),
+        SlashCommand('tool:hello', description: 'Hello', sign: r'$'),
+      ]);
+    },
+  );
 }

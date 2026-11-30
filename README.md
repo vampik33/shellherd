@@ -23,8 +23,10 @@ shellherd is an independent project and is not affiliated with herdr.
 - Slash commands from the chat: type `/` (or tap the `/` button) to pick
   one of Claude Code's own commands, your commands and skills, or those of
   your enabled plugins, read from the computer. In Codex's chat the menu
-  has Codex's own commands that run from the chat and your skills, which
-  go in as `$name`; type `$` for the skills alone.
+  has Codex's own commands that run from the chat and your skills and
+  those of your enabled plugins, which go in as `$name` (a plugin's as
+  `$plugin:name`); type `$` for the skills alone. Skills that Codex's
+  `config.toml` turns off are left out.
 - Spaces and agents from the phone: make or close a space, start Claude Code
   or Codex in a new tab of a space, and close an agent. In the Herdr app, making or
   closing a space and starting an agent need its window open on the
