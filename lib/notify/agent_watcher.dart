@@ -190,16 +190,15 @@ class AgentWatcher {
   }
 
   /// Takes back the alerts of this host, which no longer is watched: no
-  /// watcher would take them back later.
-  void cancelAlerts() {
-    for (final MapEntry(key: paneId, value: status) in (_last ?? {}).entries) {
+  /// watcher would take them back later. Completes when the notifier has
+  /// taken them.
+  Future<void> cancelAlerts() => Future.wait([
+    for (final MapEntry(key: paneId, value: status) in (_last ?? {}).entries)
       if (alertStatuses.contains(status) ||
           _idleAlerts.contains(paneId) ||
-          _idleAtStart.contains(paneId)) {
-        _cancel(paneId);
-      }
-    }
-  }
+          _idleAtStart.contains(paneId))
+        _logged('cancel', notifier.cancel(host.id, paneId)),
+  ]);
 
   void _onState() {
     _retry?.cancel();

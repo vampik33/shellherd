@@ -73,7 +73,7 @@ class WatchHub {
         watcher.connection.connect();
       } else {
         // A changed host gets a new watcher, which takes its alerts over.
-        if (host == null) watcher.cancelAlerts();
+        if (host == null) unawaited(watcher.cancelAlerts());
         _stop(id);
       }
     }
@@ -127,16 +127,18 @@ class WatchHub {
 
   /// Takes back the alerts of the hosts no longer watched, as [reload]
   /// would, and stops watching: the app stops the background service
-  /// itself when the last watched host goes.
+  /// itself when the last watched host goes. The service's isolate ends
+  /// once this completes, so it waits for the cancels.
   Future<void> close() async {
     try {
       final watched = {
         for (final h in await loadHosts())
           if (h.watched) h.id,
       };
-      for (final MapEntry(key: id, value: watcher) in _watchers.entries) {
-        if (!watched.contains(id)) watcher.cancelAlerts();
-      }
+      await Future.wait([
+        for (final MapEntry(key: id, value: watcher) in _watchers.entries)
+          if (!watched.contains(id)) watcher.cancelAlerts(),
+      ]);
     } finally {
       dispose();
     }

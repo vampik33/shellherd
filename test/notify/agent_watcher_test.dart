@@ -108,6 +108,17 @@ class _FailingNotifier implements Notifier {
   }
 }
 
+/// A [RecordingNotifier] whose cancels end only once [gate] completes.
+class _HeldCancels extends RecordingNotifier {
+  final gate = Completer<void>();
+
+  @override
+  Future<void> cancel(String hostId, String paneId) async {
+    await super.cancel(hostId, paneId);
+    await gate.future;
+  }
+}
+
 /// What [n] showed, as (host id, pane id, status).
 List<(String, String, AgentStatus)> _shown(RecordingNotifier n) => [
   for (final (host, alert) in n.shown) (host.id, alert.paneId, alert.status),
@@ -573,6 +584,33 @@ void main() {
         expect(() => c.state.addListener(() {}), throwsFlutterError);
       }
       // For the tearDown, which disposes it.
+      hub = WatchHub(
+        loadHosts: () async => [],
+        connect: (_) => throw StateError('not used'),
+        notifier: notifier,
+      );
+    });
+
+    // The background service's isolate ends once close completes.
+    test('close ends once the notifier has taken the alerts back', () async {
+      final held = _HeldCancels();
+      hub.dispose();
+      hub = WatchHub(
+        loadHosts: () async => hosts,
+        connect: (host) => _Links({'w1:p1': 'blocked'}).connection(),
+        notifier: held,
+      );
+      hosts = [_host('a')];
+      await hub.reload();
+      await until(() => hub.summary.value == 'box-a: watching', 'live');
+      hosts = [];
+      var closed = false;
+      final closing = hub.close().then((_) => closed = true);
+      await until(() => held.cancelled.isNotEmpty, 'the cancel');
+      await pumpEventQueue();
+      expect(closed, isFalse);
+      held.gate.complete();
+      await closing;
       hub = WatchHub(
         loadHosts: () async => [],
         connect: (_) => throw StateError('not used'),
