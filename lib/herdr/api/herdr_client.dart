@@ -100,6 +100,65 @@ class HerdrClient {
     });
   }
 
+  /// Makes a workspace named [label] (null: herdr's name) whose shell
+  /// starts in [cwd] (null: herdr's choice), without moving the focus on
+  /// the PC. Returns the id of its first pane.
+  Future<String> workspaceCreate({String? label, String? cwd}) async {
+    const method = 'workspace.create';
+    final r = await _call(method, 'workspace_created', {
+      'label': ?label,
+      'cwd': ?cwd,
+      'focus': false,
+    });
+    return jsonField<String>(_field(r, 'root_pane', method), 'pane_id');
+  }
+
+  /// Closes a workspace and ends what runs in its panes.
+  Future<void> workspaceClose(String workspaceId) async {
+    await _call('workspace.close', 'ok', {'workspace_id': workspaceId});
+  }
+
+  /// Makes a tab in [workspaceId] with a shell, without moving the focus
+  /// on the PC. Returns the id of its pane.
+  Future<String> tabCreate(String workspaceId) async {
+    const method = 'tab.create';
+    final r = await _call(method, 'tab_created', {
+      'workspace_id': workspaceId,
+      'focus': false,
+    });
+    return jsonField<String>(_field(r, 'root_pane', method), 'pane_id');
+  }
+
+  /// Starts agent [kind] (such as `claude`) named [name] in [paneId], which
+  /// must be at its shell prompt. herdr waits up to [ready] for the agent
+  /// to take input; one that is blocked at its start, for example on a
+  /// question about the folder, fails with `agent_not_ready` but runs.
+  Future<void> agentStart(
+    String paneId, {
+    required String name,
+    required String kind,
+    Duration ready = const Duration(seconds: 30),
+  }) async {
+    await _call(
+      'agent.start',
+      'agent_started',
+      {
+        'pane_id': paneId,
+        'name': name,
+        'kind': kind,
+        'timeout_ms': ready.inMilliseconds,
+      },
+      // The reply comes once the agent is ready, or after [ready].
+      ready + timeout,
+    );
+  }
+
+  /// Closes a pane and ends what runs in it. herdr closes a tab with its
+  /// last pane, and a workspace with its last tab.
+  Future<void> paneClose(String paneId) async {
+    await _call('pane.close', 'ok', {'pane_id': paneId});
+  }
+
   /// Opens an event subscription. Returns after herdr acknowledges it.
   ///
   /// herdr does not replay events from before the acknowledgement, so take
@@ -128,7 +187,9 @@ class HerdrClient {
     String method,
     String type, [
     Map<String, Object?> params = const {},
-  ]) async => _expectType(await request(method, params), type, method);
+    Duration? timeout,
+  ]) async =>
+      _expectType(await request(method, params, timeout), type, method);
 
   /// Dials, writes one request and reads its reply. On success the caller
   /// owns the open channel and line iterator; on failure both are released.

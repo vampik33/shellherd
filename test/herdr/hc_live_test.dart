@@ -54,6 +54,24 @@ Future<void> main() async {
       await client.close();
     });
 
+    test('closing an agent ends its terminal', () async {
+      final shell = await client.run(['sh']);
+      expect((await terminal(shell)).live, isTrue);
+      await HcSessionControl(client).closeAgent(shell);
+      await eventually(
+        () async => !(await client.terminals()).any(
+          (t) => t.address == shell && t.live,
+        ),
+        'the terminal to end',
+      );
+      await expectLater(
+        HcSessionControl(client).closeAgent('t999'),
+        throwsA(
+          isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found'),
+        ),
+      );
+    });
+
     test('says hello in generation 1', () {
       expect(client.hello.generation, HcClient.generation);
       expect(client.hello.version, isNotEmpty);

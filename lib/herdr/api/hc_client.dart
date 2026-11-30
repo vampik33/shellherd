@@ -127,6 +127,13 @@ class HcClient {
     }, inputTimeout);
   }
 
+  /// Ends the program of [terminal] and its sub-agents: hangup, then
+  /// terminate, then kill. The Herdr app closes its pane. It can take
+  /// seconds, so it goes on a channel of its own.
+  Future<void> kill(String terminal) async {
+    await _callAlone('terminal.kill', {'terminal': terminal}, timeout);
+  }
+
   /// Sends one request on a channel of its own, and closes the channel
   /// after the reply or the timeout. Closing it also calls back input that
   /// herdr-core still holds. herdr-core needs no `hello` first.

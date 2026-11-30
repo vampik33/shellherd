@@ -6,6 +6,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
+import 'package:shellherd/herdr/server_api.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 
@@ -79,6 +80,16 @@ class FakeHerdr {
   /// `(method, params)`.
   final reads = <Map<String, Object?>>[];
   final inputs = <(String, Map<String, Object?>)>[];
+
+  /// Each change of workspaces, tabs, panes and agents, as
+  /// `(method, params)`.
+  final changes = <(String, Map<String, Object?>)>[];
+
+  /// The pane that the next `workspace.create` or `tab.create` makes.
+  var newPane = 'w9:p1';
+
+  /// While set, closes and agent starts wait for it before they answer.
+  Completer<void>? holdChanges;
 
   int count(String method) => methods.where((m) => m == method).length;
 
@@ -180,6 +191,24 @@ class FakeHerdr {
           },
         });
         c.end();
+      case 'workspace.create' || 'tab.create':
+        changes.add((method, params));
+        c.reply({
+          'id': id,
+          'result': {
+            'type': method == 'tab.create' ? 'tab_created' : 'workspace_created',
+            'root_pane': {'pane_id': newPane},
+          },
+        });
+        c.end();
+      case 'workspace.close' || 'pane.close' || 'agent.start':
+        changes.add((method, params));
+        await holdChanges?.future;
+        c.reply({
+          'id': id,
+          'result': {'type': method == 'agent.start' ? 'agent_started' : 'ok'},
+        });
+        c.end();
       case 'events.subscribe':
         subscriptions.add(c);
         await holdSubscribes?.future;
@@ -235,6 +264,7 @@ class FakeLink {
     this.transcripts,
     this.slashCommands,
     this.transcriptRanges,
+    this.control,
   ]) {
     herdr.snapshotJson = snapshot;
   }
@@ -252,19 +282,39 @@ class FakeLink {
 
   /// The transcript range reads of the link; null for none.
   final TranscriptRangeReader? transcriptRanges;
+
+  /// Space and agent changes in place of herdr's own; null for those.
+  final SessionControl? control;
   final done = Completer<void>();
   var closed = false;
 
-  late final OpenLink open = OpenLink.herdr(
-    herdr.client,
-    screens: screens,
-    transcripts: transcripts,
-    transcriptRanges: transcriptRanges,
-    slashCommands: slashCommands,
-    done: done.future,
-    close: () {
-      closed = true;
-      if (!done.isCompleted) done.complete();
-    },
+  late final OpenLink open = _withControl(
+    OpenLink.herdr(
+      herdr.client,
+      screens: screens,
+      transcripts: transcripts,
+      transcriptRanges: transcriptRanges,
+      slashCommands: slashCommands,
+      done: done.future,
+      close: () {
+        closed = true;
+        if (!done.isCompleted) done.complete();
+      },
+    ),
   );
+
+  OpenLink _withControl(OpenLink link) => switch (control) {
+    null => link,
+    final control => OpenLink(
+      api: link.api,
+      control: control,
+      cache: link.cache,
+      done: link.done,
+      close: link.close,
+      screens: link.screens,
+      transcripts: link.transcripts,
+      transcriptRanges: link.transcriptRanges,
+      slashCommands: link.slashCommands,
+    ),
+  };
 }

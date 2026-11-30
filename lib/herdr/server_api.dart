@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api/hc_client.dart';
 import 'api/herdr_client.dart';
+import 'herdr_app.dart';
 
 /// What a pane screen asks of the server: its text, and input to it.
 ///
@@ -39,6 +40,160 @@ abstract interface class PaneApi {
     int? upTo,
     required bool Function() looking,
   });
+}
+
+/// What the lists ask of the server: spaces and Claude Code agents, made
+/// and ended. Nothing moves the focus on the PC.
+///
+/// Errors are [HerdrException]s, and [HerdrAppException]s from the Herdr
+/// app's window.
+abstract interface class SessionControl {
+  /// False where spaces cannot be made or closed, nor agents started; an
+  /// agent can still be closed.
+  bool get canChangeSpaces;
+
+  /// Makes a space named [name] (empty: the server names it) whose
+  /// terminals start in [folder] (null: the server's choice), with Claude
+  /// Code running in it when [withClaude].
+  Future<void> createSpace({
+    required String name,
+    String? folder,
+    required bool withClaude,
+  });
+
+  /// Closes [spaceId] and ends everything that runs in it.
+  Future<void> closeSpace(String spaceId);
+
+  /// Starts Claude Code in a new tab of [spaceId].
+  Future<void> startAgent(String spaceId);
+
+  /// Closes the pane of the agent in [paneId], which ends the agent.
+  Future<void> closeAgent(String paneId);
+}
+
+/// The kind of agent the lists start, in herdr's words.
+const claudeKind = 'claude';
+
+/// herdr's name for the agent started in [paneId]: `claude-` and the pane
+/// id in the letters herdr takes (a-z, 0-9, - and _, up to 32). Pane ids
+/// are unique among live panes, so the name is free.
+String herdrAgentName(String paneId) {
+  final name =
+      '$claudeKind-${paneId.toLowerCase().replaceAll(RegExp('[^a-z0-9_-]'), '-')}';
+  return name.length > 32 ? name.substring(0, 32) : name;
+}
+
+class HerdrSessionControl implements SessionControl {
+  const HerdrSessionControl(this._client);
+
+  final HerdrClient _client;
+
+  @override
+  bool get canChangeSpaces => true;
+
+  @override
+  Future<void> createSpace({
+    required String name,
+    String? folder,
+    required bool withClaude,
+  }) async {
+    final pane = await _client.workspaceCreate(
+      label: name.isEmpty ? null : name,
+      cwd: folder,
+    );
+    if (withClaude) await _startIn(pane);
+  }
+
+  @override
+  Future<void> closeSpace(String spaceId) => _client.workspaceClose(spaceId);
+
+  @override
+  Future<void> startAgent(String spaceId) async =>
+      _startIn(await _client.tabCreate(spaceId));
+
+  @override
+  Future<void> closeAgent(String paneId) => _client.paneClose(paneId);
+
+  /// Starts Claude Code in [pane], a new one at its shell prompt. One that
+  /// waits at its start, for example to be told the folder is safe, runs
+  /// and needs the user: that is no failure, if herdr still lists it. On a
+  /// failure the pane goes,
+  /// so no shell is left where the agent should be; with it goes a tab or
+  /// a workspace that has no other pane.
+  Future<void> _startIn(String pane) async {
+    try {
+      await _client.agentStart(
+        pane,
+        name: herdrAgentName(pane),
+        kind: claudeKind,
+      );
+    } on HerdrApiException catch (e) {
+      if (e.code == 'agent_not_ready' && await _hasAgent(pane)) return;
+      await _closeQuietly(pane);
+      rethrow;
+    } on HerdrException {
+      await _closeQuietly(pane);
+      rethrow;
+    }
+  }
+
+  /// `agent_not_ready` also comes for an agent that has quit to the shell.
+  Future<bool> _hasAgent(String pane) async =>
+      (await _client.snapshot()).agents.any((a) => a.paneId == pane);
+
+  /// The error that matters is the one before this.
+  Future<void> _closeQuietly(String pane) async {
+    try {
+      await _client.paneClose(pane);
+    } on HerdrException {
+      // Already gone, or no link: nothing more to do.
+    }
+  }
+}
+
+/// The Herdr app keeps its spaces and tabs in a document of herdr-core
+/// that it alone writes, so changes to them go through its window, over
+/// [herdrApp]; without that runner (a host on another hc session than the
+/// window's) they are not offered. An agent's pane closes when its
+/// terminal ends, which herdr-core does alone.
+class HcSessionControl implements SessionControl {
+  const HcSessionControl(this._client, [this._herdrApp]);
+
+  final HcClient _client;
+  final HerdrAppRunner? _herdrApp;
+
+  @override
+  bool get canChangeSpaces => _herdrApp != null;
+
+  HerdrAppRunner get _app =>
+      _herdrApp ??
+      (throw StateError('no Herdr app window for this host\'s hc session'));
+
+  @override
+  Future<void> createSpace({
+    required String name,
+    String? folder,
+    required bool withClaude,
+  }) => _app('space.new', {
+    if (name.isNotEmpty) 'name': name,
+    'folder': ?folder,
+    if (withClaude) 'argv': const [claudeKind],
+    'focus': false,
+  });
+
+  @override
+  Future<void> closeSpace(String spaceId) =>
+      _app('space.close', {'id': spaceId, 'confirmed': true});
+
+  @override
+  Future<void> startAgent(String spaceId) => _app('tab.new', {
+    'space': spaceId,
+    'argv': const [claudeKind],
+    'focus': false,
+  });
+
+  @override
+  Future<void> closeAgent(String paneId) => _client.kill(paneId);
 }
 
 /// Keeps a copy of the session current over one link.

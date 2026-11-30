@@ -56,6 +56,7 @@ class PaneScreen extends StatefulWidget {
     this.server = 'herdr',
     this.exactFirst = false,
     this.chatDetails,
+    this.onCloseAgent,
   });
 
   /// Owned by the screen below this one.
@@ -92,6 +93,10 @@ class PaneScreen extends StatefulWidget {
   /// Whether the chat shows thinking and tool calls; the app's saved
   /// choice. Without it, the screen keeps its own, hidden at first.
   final ChatDetails? chatDetails;
+
+  /// Closes the pane of the agent in it, by its id and name; a button for
+  /// it shows while an agent runs there and the link is live.
+  final void Function(String paneId, String name)? onCloseAgent;
 
   @override
   State<PaneScreen> createState() => _PaneScreenState();
@@ -450,6 +455,15 @@ class _PaneScreenState extends State<PaneScreen> {
               icon: Icon(toggle.$2),
               onPressed: _toggleExact,
             ),
+            if ((widget.onCloseAgent, pane) case (
+              final close?,
+              final pane?,
+            ) when pane.agent != null && state is LinkLive && !view.gone)
+              IconButton(
+                tooltip: 'Close agent',
+                icon: const Icon(Icons.stop_circle_outlined),
+                onPressed: () => close(widget.paneId, pane.displayName),
+              ),
             if (widget.showLink)
               ...linkActions(
                 context,

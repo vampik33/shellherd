@@ -422,4 +422,31 @@ void main() {
       link = HerdrConnection(() async => FakeLink().open); // for tearDown
     });
   });
+
+  group('herdrAppDrives', () {
+    Host app({String? session, String? socket}) => Host(
+      id: 'h',
+      label: 'box',
+      address: 'pc',
+      user: 'me',
+      keyId: 'k',
+      herdrKind: HerdrKind.herdrApp,
+      herdrSession: session,
+      herdrSocket: socket,
+    );
+
+    test('the default hc session is the window\'s', () {
+      expect(herdrAppDrives(app()), isTrue);
+      expect(herdrAppDrives(app(session: '')), isTrue);
+      expect(herdrAppDrives(app(session: ' default ')), isTrue);
+    });
+
+    test('another session or a socket set by hand is not', () {
+      expect(herdrAppDrives(app(session: 'work')), isFalse);
+      expect(
+        herdrAppDrives(app(socket: '/run/user/1000/herdr-core/default.sock')),
+        isFalse,
+      );
+    });
+  });
 }
