@@ -1435,6 +1435,58 @@ void main() {
     });
   });
 
+  group('an edited address or port', () {
+    Future<void> editEndpoint(
+      WidgetTester tester,
+      Host host, {
+      String? address,
+      String? port,
+    }) async {
+      await openEdit(tester, host);
+      if (address != null) {
+        await tester.enterText(hostField('Address'), address);
+      }
+      if (port != null) await tester.enterText(hostField('Port'), port);
+      await tapText(tester, 'Save');
+      await untilGone(tester, hostField('Label'));
+    }
+
+    testWidgets('forgets the server key of the old address', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, address: 'new.example');
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
+    });
+
+    testWidgets('forgets the server key of the old port', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, port: '2222');
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
+    });
+
+    testWidgets('keeps the server key while another host uses it', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await savedHost(id: 'h2', address: 'PC.example');
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, address: 'new.example');
+      expect(await services.knownHosts.lookup(host.address, 22), trusted);
+    });
+
+    testWidgets('keeps the server key of the same server', (tester) async {
+      final host = await savedHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, address: 'PC.Example', port: '22');
+      expect(await services.knownHosts.lookup(host.address, 22), trusted);
+    });
+  });
+
   testWidgets('Forget removes the trusted server key after a confirm', (
     tester,
   ) async {

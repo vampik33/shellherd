@@ -15,7 +15,8 @@ import 'palette.dart';
 /// Each host logs in with its own key, with a password, or through
 /// Tailscale SSH with neither. A key made here
 /// belongs to the form until Save; leaving the form deletes it. Save
-/// deletes the key or the password that the host no longer uses.
+/// deletes the key or the password that the host no longer uses, and the
+/// trusted server key of an old address or port that no host uses now.
 class HostFormScreen extends StatefulWidget {
   const HostFormScreen(this.services, {super.key, this.host});
 
@@ -273,6 +274,14 @@ class _HostFormScreenState extends State<HostFormScreen> {
         await _services.keys.delete(oldKey);
       }
       if (!byPassword) await _services.keys.deletePassword(_id);
+      if (old != null &&
+          KnownHosts.entryOf(old.address, old.port) !=
+              KnownHosts.entryOf(
+                _address.text.trim(),
+                int.parse(_port.text.trim()),
+              )) {
+        await _services.forgetUnusedServerKey(old.address, old.port);
+      }
       await _syncNotify(ask: _notify);
       if (mounted) Navigator.of(context).pop();
     });

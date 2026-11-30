@@ -123,11 +123,17 @@ class AppServices {
     await hosts.remove(host.id);
     if (host.keyId case final keyId?) await keys.delete(keyId);
     await keys.deletePassword(host.id);
-    final entry = KnownHosts.entryOf(host.address, host.port);
+    await forgetUnusedServerKey(host.address, host.port);
+  }
+
+  /// Forgets the trusted key of [address] and [port] unless a saved host
+  /// still connects to that server.
+  Future<void> forgetUnusedServerKey(String address, int port) async {
+    final entry = KnownHosts.entryOf(address, port);
     final shared = (await hosts.list()).any(
       (h) => KnownHosts.entryOf(h.address, h.port) == entry,
     );
-    if (!shared) await knownHosts.forget(host.address, host.port);
+    if (!shared) await knownHosts.forget(address, port);
   }
 }
 
