@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:json_schema/json_schema.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 
 import '../support/fake_channel.dart';
@@ -176,7 +177,7 @@ Future<void> main() async {
           'value': '0d6c1f3e-1b2a-4c5d-8e9f-0a1b2c3d4e5f',
         };
         expect(sessionSchema.validate(session).isValid, isTrue);
-        expect(AgentSession.fromJson(session).claudeSession, session['value']);
+        expect(AgentSession.fromJson(session).transcript?.id, session['value']);
         // The gate rejects what herdr would not send.
         expect(
           sessionSchema.validate({...session, 'kind': 'file'}).isValid,

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../terminal/key_bar.dart';
 import '../../ui/link_status.dart';
 import '../../ui/palette.dart';
+import '../agent_kind.dart';
 import '../api/herdr_client.dart';
 import '../earlier_load.dart';
 import '../herdr_connection.dart';
@@ -14,7 +15,6 @@ import '../pane_poller.dart';
 import '../pane_stream.dart';
 import '../seen_marker.dart';
 import '../server_api.dart';
-import '../transcript/claude_sessions.dart';
 import '../transcript/slash_commands.dart';
 import '../transcript/transcript_stream.dart';
 import 'ansi_text.dart';
@@ -163,7 +163,7 @@ class _PaneScreenState extends State<PaneScreen> {
     );
     _transcript = TranscriptStream(
       () => widget.connection.transcripts,
-      () => _claudeSession,
+      () => _session,
       changes: link,
       ranges: () => widget.connection.transcriptRanges,
     );
@@ -231,16 +231,13 @@ class _PaneScreenState extends State<PaneScreen> {
 
   Pane? get _pane => widget.connection.snapshot.value?.pane(widget.paneId);
 
-  /// The Claude Code session of the pane, whose transcript the chat shows.
-  String? get _claudeSession => _pane?.agentSession?.claudeSession;
+  /// The session of the pane whose transcript the chat shows.
+  TranscriptSession? get _session => _pane?.agentSession?.transcript;
 
   /// Claude Code runs in the pane: the composer offers its slash commands.
-  bool get _claudeCode {
-    final agent = _pane?.agent;
-    return _claudeSession != null ||
-        agent == 'claude' ||
-        agent == claudeCodeApp;
-  }
+  bool get _claudeCode =>
+      _session?.kind == AgentKind.claude ||
+      AgentKind.of(_pane?.agent) == AgentKind.claude;
 
   /// Reads the host's slash commands while the menu shows, when they are
   /// not current. A terminal of another machine the Herdr app connects to
@@ -266,10 +263,9 @@ class _PaneScreenState extends State<PaneScreen> {
     _composerFocus.requestFocus();
   }
 
-  /// The pane has a transcript the chat can show: one of a Claude Code
-  /// session that the snapshot names, whose read did not fail.
-  bool get _chatAvailable =>
-      _claudeSession != null && !_transcript.unavailable.value;
+  /// The pane has a transcript the chat can show: one of a session that
+  /// the snapshot names, whose read did not fail.
+  bool get _chatAvailable => _session != null && !_transcript.unavailable.value;
 
   /// The chat shows in place of the text view while a read can run. It
   /// keeps its messages only while the link is down.
@@ -353,10 +349,9 @@ class _PaneScreenState extends State<PaneScreen> {
 
   /// The exact screen, else the chat or the text view: the user's choice,
   /// else the exact screen when [PaneScreen.exactFirst] and the pane has no
-  /// Claude Code session. The snapshot can name the session only after the
-  /// pane opened, for example from a notification.
-  bool get _exact =>
-      _exactChosen ?? (widget.exactFirst && _claudeSession == null);
+  /// session with a transcript. The snapshot can name the session only
+  /// after the pane opened, for example from a notification.
+  bool get _exact => _exactChosen ?? (widget.exactFirst && _session == null);
 
   ReadSource get _readSource =>
       _exact ? ReadSource.visible : ReadSource.recentUnwrapped;
@@ -551,7 +546,7 @@ class _PaneScreenState extends State<PaneScreen> {
     if (view.error case final error?) {
       return StatusBanner('Cannot read this pane.', detail: '$error');
     }
-    if (!_exact && _claudeSession != null && _transcript.unavailable.value) {
+    if (!_exact && _session != null && _transcript.unavailable.value) {
       return StatusBanner(
         'Cannot read the conversation. This is the pane\'s text.',
         detail: _transcript.whyUnavailable,

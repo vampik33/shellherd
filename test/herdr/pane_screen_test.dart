@@ -1290,7 +1290,7 @@ void main() {
         () => transcripts.opened.isNotEmpty,
         'a transcript read',
       );
-      expect(transcripts.last.session, hcSession);
+      expect(transcripts.last.session, claudeSession(hcSession));
       transcripts.last.file([
         claudeUser('fix the login bug'),
         claudeAssistant([claudeText('Fixed it.')]),

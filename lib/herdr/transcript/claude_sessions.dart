@@ -8,10 +8,6 @@ import 'package:flutter/foundation.dart';
 import '../../ssh/ssh_exec.dart';
 import 'transcript_command.dart';
 
-/// What Claude Code calls itself in its OSC 7501 status reports, which
-/// herdr-core passes on as the terminal's `status.app`.
-const claudeCodeApp = 'claude-code';
-
 /// Finds the Claude Code session of each process in [pids] on the remote
 /// host; a process without one is left out.
 typedef ClaudeSessionLookup = Future<Map<int, String>> Function(List<int> pids);

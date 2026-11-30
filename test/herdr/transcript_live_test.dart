@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/earlier_load.dart';
 import 'package:shellherd/herdr/herdr_cache.dart';
@@ -96,12 +97,12 @@ Future<void> main() async {
       final session = snapshot.pane(pane)!.agentSession;
       // herdr keeps the id, not the path the hook also sends.
       expect(session?.kind, AgentSessionKind.id);
-      expect(session?.claudeSession, 's1');
+      expect(session?.transcript, claudeSession('s1'));
 
       final opener = sshTranscriptOpener(ssh);
       final stream = TranscriptStream(
         () => opener,
-        () => 's1',
+        () => claudeSession('s1'),
         changes: ValueNotifier(0),
       )..running = true;
       addTearDown(stream.dispose);
@@ -141,7 +142,7 @@ Future<void> main() async {
       final ranges = sshTranscriptRangeReader(ssh);
       final stream = TranscriptStream(
         () => opener,
-        () => 'big',
+        () => claudeSession('big'),
         changes: ValueNotifier(0),
         ranges: () => ranges,
       )..running = true;
@@ -169,7 +170,7 @@ Future<void> main() async {
         final opener = sshTranscriptOpener(ssh);
         final stream = TranscriptStream(
           () => opener,
-          () => 'late',
+          () => claudeSession('late'),
           changes: ValueNotifier(0),
         )..running = true;
         addTearDown(stream.dispose);
@@ -207,7 +208,7 @@ Future<void> main() async {
       final changes = ValueNotifier(0);
       final stream = TranscriptStream(
         () => opener,
-        () => 'r1',
+        () => claudeSession('r1'),
         changes: changes,
       )..running = true;
       addTearDown(stream.dispose);
@@ -262,11 +263,11 @@ Future<void> main() async {
       )..connect();
       addTearDown(connection.dispose);
       String? session() =>
-          connection.snapshot.value?.pane(pane)?.agentSession?.claudeSession;
+          connection.snapshot.value?.pane(pane)?.agentSession?.transcript?.id;
       await until(() => session() == 'before', 'the first');
       await report(pane, '${dir.path}/after.jsonl', 'after', start: 'clear');
       expect(
-        (await link.client.snapshot()).pane(pane)?.agentSession?.claudeSession,
+        (await link.client.snapshot()).pane(pane)?.agentSession?.transcript?.id,
         'after',
       );
       // herdr sends no event for a new session: the cache's periodic

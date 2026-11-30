@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 
 import '../support/fake_snapshots.dart';
@@ -21,7 +22,7 @@ void main() {
     });
     expect(pane.agentSession?.kind, AgentSessionKind.id);
     expect(
-      pane.agentSession?.claudeSession,
+      pane.agentSession?.transcript?.id,
       '0d6c1f3e-1b2a-4c5d-8e9f-0a1b2c3d4e5f',
     );
   });
@@ -34,7 +35,7 @@ void main() {
     ]) {
       final pane = _pane(session);
       expect(pane.agentSession, isNotNull);
-      expect(pane.agentSession!.claudeSession, isNull, reason: '$session');
+      expect(pane.agentSession!.transcript?.id, isNull, reason: '$session');
     }
     expect(
       _pane({'source': 's', 'agent': 'claude', 'kind': 'socket', 'value': 'x'})

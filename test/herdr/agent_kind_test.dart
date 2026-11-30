@@ -1,0 +1,51 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/api/herdr_client.dart';
+
+void main() {
+  test('herdr kinds and herdr-core app names map to their kind', () {
+    expect(AgentKind.of('claude'), AgentKind.claude);
+    expect(AgentKind.of(claudeCodeApp), AgentKind.claude);
+    expect(AgentKind.of('codex'), AgentKind.codex);
+  });
+
+  test('any other agent, or none, has no kind', () {
+    for (final agent in [
+      null,
+      '',
+      'pi',
+      'opencode',
+      'Claude',
+      'CODEX',
+      'claude-code-x',
+      ' codex',
+    ]) {
+      expect(AgentKind.of(agent), isNull, reason: '$agent');
+    }
+  });
+
+  test('sessions are the same when kind and id are', () {
+    const TranscriptSession a = (kind: AgentKind.claude, id: 's1');
+    const TranscriptSession b = (kind: AgentKind.claude, id: 's1');
+    expect(a, b);
+    expect(a.hashCode, b.hashCode);
+    expect(a == (kind: AgentKind.codex, id: 's1'), isFalse);
+    expect(a == (kind: AgentKind.claude, id: 's2'), isFalse);
+  });
+
+  test('so far only a Claude Code session id has a transcript', () {
+    AgentSession session(String agent, String kind) => AgentSession.fromJson({
+      'source': 's',
+      'agent': agent,
+      'kind': kind,
+      'value': 'abc',
+    });
+    expect(session('claude', 'id').transcript, (
+      kind: AgentKind.claude,
+      id: 'abc',
+    ));
+    expect(session('claude', 'path').transcript, isNull);
+    expect(session('codex', 'id').transcript, isNull);
+    expect(session('pi', 'id').transcript, isNull);
+  });
+}
