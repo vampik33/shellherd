@@ -165,7 +165,8 @@ String slashCommandsCommand(String? cwd) {
     '  if [ "\$1" = plugin ]; then',
     '    c=0; walk_plugin "\$2/." 0',
     '  else',
-    "    find -L \"\$2/.\" -maxdepth 3 -type f -name '*.md'",
+    // A name with a newline would reach the read below in parts.
+    "    find -L \"\$2/.\" -maxdepth 3 -type f -name '*.md' ! -path \"*\$nl*\"",
     '  fi 2>/dev/null |',
     '    head -n 200 | while IFS= read -r f; do emit_md "\$1" "\$f"; done',
     '}',
@@ -328,9 +329,13 @@ String claudePluginPathsCommand(List<PluginPath> paths) {
 /// process per directory, and the paths go out as it finds them, so that
 /// the cap stops it; it stops itself once c, the paths it printed, is 200,
 /// as the cap, so that it reads no more directories then. A variable is
-/// global in sh: e is not used after the walk returns.
+/// global in sh: e is not used after the walk returns. Needs [_record].
 const _walkPlugin = [
-  'put_path() { printf %s "\$1"; echo; c=\$((c + 1)); }',
+  // A name with a newline would reach the reader in parts: none goes out.
+  'put_path() {',
+  '  case \$1 in *"\$nl"*) return ;; esac',
+  '  printf %s "\$1"; echo; c=\$((c + 1))',
+  '}',
   'walk_plugin() {',
   '  for e in "\$1"/[Ss][Kk][Ii][Ll][Ll].[Mm][Dd]; do',
   '    [ -f "\$e" ] && [ ! -L "\$e" ] && { put_path "\$e"; return; }',
@@ -402,7 +407,8 @@ const _emitSkills = [
   'emit_skills() {',
   '  [ -d "\$2" ] || return 0',
   '  ns=0',
-  '  find -L "\$2" -mindepth 1 -maxdepth 7 -type d -name ".*" -prune -o -type f -name SKILL.md -print 2>/dev/null |',
+  // A name with a newline would reach the read below in parts.
+  '  find -L "\$2" -mindepth 1 -maxdepth 7 -type d -name ".*" -prune -o -type f -name SKILL.md ! -path "*\$nl*" -print 2>/dev/null |',
   '    while IFS= read -r f; do',
   '      [ -L "\$f" ] && continue',
   '      ns=\$((ns + 1)); [ "\$ns" -le 200 ] || break',

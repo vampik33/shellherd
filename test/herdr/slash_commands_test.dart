@@ -836,6 +836,48 @@ void main() {
         }
       });
 
+      test('a found name with a newline reads no file its parts name, under '
+          'each shell', () async {
+        final c = config.path;
+        // Relative to the shell's folder, the home folder over SSH.
+        put('${home.path}/secret.md', '---\ndescription: leaked\n---\n');
+        final tool = '${root.path}/plugins/tool';
+        put('$tool/commands/a\nsecret.md', '');
+        put('$tool/.claude-plugin/plugin.json', '{"commands": "./cmds"}');
+        put('$tool/cmds/a\nsecret.md', '');
+        put('$c/commands/b\nsecret.md', '');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+            },
+          }),
+        );
+        put('$c/settings.json', '{"enabledPlugins": {"tool@m": true}}');
+        for (final shell in await _shells()) {
+          Future<String> sh(String command) async {
+            final r = await Process.run(
+              shell.first,
+              [...shell.skip(1), '-c', command],
+              environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path},
+              workingDirectory: home.path,
+            );
+            expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+            return r.stdout as String;
+          }
+
+          final first = await sh(slashCommandsCommand(null));
+          final more = await sh(
+            claudePluginPathsCommand(claudePluginPaths(first)),
+          );
+          expect('$first$more', isNot(contains('leaked')), reason: '$shell');
+        }
+      });
+
       test('a command in a subdirectory is named by its path, as Claude '
           'Code does', () async {
         final c = config.path;
@@ -1161,6 +1203,24 @@ void main() {
             reason: '$shell',
           );
           expect(_names(parseCodexSkills(out)), ['imagegen'], reason: '$shell');
+        }
+      });
+
+      test('a found name with a newline reads no file its parts name, under '
+          'each shell', () async {
+        final c = codex.path;
+        // Relative to the shell's folder, the home folder over SSH.
+        skill('${home.path}/sub', name: 'leaked');
+        skill('$c/skills/d\nsub', name: 'd');
+        for (final shell in await _shells()) {
+          final r = await Process.run(
+            shell.first,
+            [...shell.skip(1), '-c', codexSkillsCommand(null)],
+            environment: {'CODEX_HOME': c, 'HOME': home.path},
+            workingDirectory: home.path,
+          );
+          expect(r.exitCode, 0, reason: '$shell: ${r.stderr}');
+          expect(r.stdout, isNot(contains('leaked')), reason: '$shell');
         }
       });
 
