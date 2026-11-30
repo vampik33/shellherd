@@ -591,6 +591,35 @@ void main() {
       );
     });
 
+    test("a changed host's new watcher takes back the alert of an agent "
+        'gone meanwhile', () async {
+      var session = {'w1:p1': 'working'};
+      final opened = <_Links>[];
+      hub.dispose();
+      hub = WatchHub(
+        loadHosts: () async => hosts,
+        connect: (host) {
+          final l = _Links(session);
+          opened.add(l);
+          return l.connection();
+        },
+        notifier: notifier,
+      );
+      hosts = [_host('a')];
+      await hub.reload();
+      await until(() => hub.summary.value == 'box-a: watching', 'live');
+      opened.last.change({'w1:p1': 'blocked'});
+      await until(() => notifier.shown.isNotEmpty, 'the alert');
+      notifier.cancelled.clear();
+      session = {'w1:p2': 'working'};
+      hosts = [_host('a', label: 'renamed')];
+      await hub.reload();
+      await until(
+        () => notifier.cancelled.contains(('a', 'w1:p1')),
+        'the cancel of the gone agent',
+      );
+    });
+
     // The background service's isolate ends once close completes.
     test('close ends once the notifier has taken the alerts back', () async {
       final held = _HeldCancels();

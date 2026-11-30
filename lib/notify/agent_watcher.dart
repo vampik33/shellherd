@@ -105,14 +105,16 @@ String _where(HerdrSnapshot s, Agent agent) {
 ///
 /// A watcher before this one, or an earlier run, may have left alerts up
 /// that it can no longer take back. So the first snapshot takes back those
-/// of the agents that neither alert nor are idle, and an idle agent's goes
-/// once it leaves idle for a status that does not alert, or goes away.
+/// of the agents that neither alert nor are idle, and of the [alerted]
+/// panes that are gone; an idle agent's goes once it leaves idle for a
+/// status that does not alert, or goes away.
 class AgentWatcher {
   AgentWatcher(
     this.host,
     this.connection, {
     required this.notifier,
     this.noServerRetry = const Duration(minutes: 1),
+    this._alerted = const {},
   });
 
   final Host host;
@@ -125,6 +127,10 @@ class AgentWatcher {
 
   Map<String, AgentStatus>? _last;
   Set<String> _idleAlerts = const {};
+
+  /// The panes whose alert a watcher of this host before this one may have
+  /// left up, until the first snapshot.
+  Set<String> _alerted;
 
   /// The agents idle in the first snapshot and since: an earlier watcher
   /// may have left their done alert up.
@@ -171,6 +177,8 @@ class AgentWatcher {
           _cancel(paneId);
         }
       }
+      _alerted.where((paneId) => !now.containsKey(paneId)).forEach(_cancel);
+      _alerted = const {};
       return;
     }
     final changes = agentChanges(before, snapshot, idleAlerts: _idleAlerts);
@@ -189,15 +197,23 @@ class AgentWatcher {
     }
   }
 
-  /// Takes back the alerts of this host, which no longer is watched: no
-  /// watcher would take them back later. Completes when the notifier has
-  /// taken them.
-  Future<void> cancelAlerts() => Future.wait([
+  /// The panes that may have an alert up: for the watcher that replaces
+  /// this one, or to take back.
+  Set<String> get alerted => {
+    ..._alerted,
     for (final MapEntry(key: paneId, value: status) in (_last ?? {}).entries)
       if (alertStatuses.contains(status) ||
           _idleAlerts.contains(paneId) ||
           _idleAtStart.contains(paneId))
-        _logged('cancel', notifier.cancel(host.id, paneId)),
+        paneId,
+  };
+
+  /// Takes back the alerts of this host, which no longer is watched: no
+  /// watcher would take them back later. Completes when the notifier has
+  /// taken them.
+  Future<void> cancelAlerts() => Future.wait([
+    for (final paneId in alerted)
+      _logged('cancel', notifier.cancel(host.id, paneId)),
   ]);
 
   void _onState() {

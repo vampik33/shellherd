@@ -67,13 +67,18 @@ class WatchHub {
     ];
     if (_disposed) return;
     final wanted = {for (final h in hosts) h.id: h};
+    final alerted = <String, Set<String>>{};
     for (final MapEntry(key: id, value: watcher) in _watchers.entries.toList()) {
       final host = wanted[id];
       if (host != null && _settings(host) == _settings(watcher.host)) {
         watcher.connection.connect();
       } else {
         // A changed host gets a new watcher, which takes its alerts over.
-        if (host == null) unawaited(watcher.cancelAlerts());
+        if (host == null) {
+          unawaited(watcher.cancelAlerts());
+        } else {
+          alerted[id] = watcher.alerted;
+        }
         _stop(id);
       }
     }
@@ -83,6 +88,7 @@ class WatchHub {
         host,
         connect(host),
         notifier: notifier,
+        alerted: alerted[host.id] ?? const {},
       );
       watcher.connection.state.addListener(_summarize);
       watcher.start();
