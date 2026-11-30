@@ -149,16 +149,17 @@ need() { # $1 = step, rest = programs
 # ---------------------------------------------------------------- the sandbox
 
 # The listening Unix sockets of the host that the box would still show: those with a path,
-# resolved, outside /tmp, /run and the masks (which the box replaces), and reachable by
-# this user, such as a herdr-core whose config moves its socket. A socket with a path
-# crosses a network namespace. One per line.
+# resolved, outside /tmp, /run and the masks (which the box replaces) or in the checkout
+# (bound back in, also under /tmp), and reachable by this user, such as a herdr-core whose
+# config moves its socket. A socket with a path crosses a network namespace. One per line.
+# Not found: a socket bound by a relative path, or one whose path has a newline.
 host_sockets() {
   local p r m
   awk '$4 == "00010000" && $8 ~ "^/" {
     p = $0; for (i = 0; i < 7; i++) sub(/^ *[^ ]+ +/, "", p); print p }' /proc/net/unix |
     while IFS= read -r p; do
       r=$(realpath -e -- "$p" 2>/dev/null) && [ -S "$r" ] || continue
-      case "$r" in /tmp/* | /run/*) continue ;; esac
+      case "$r" in "$repo"/*) ;; /tmp/* | /run/*) continue ;; esac
       for m in "${masks[@]}"; do
         case "$r" in "$m"/* | "$(realpath -m -- "$m")"/*) continue 2 ;; esac
       done
