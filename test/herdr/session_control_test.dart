@@ -112,18 +112,30 @@ void main() {
       });
     });
 
-    test('starts Codex as herdr kind codex', () async {
+    test('starts Codex as herdr kind codex, without its daemon', () async {
       await control.createSpace(name: 'api', agent: AgentKind.codex);
       herdr.newPane = 'w1:p7';
       await control.startAgent('w1', AgentKind.codex);
       expectChanges(herdr.changes.where((c) => c.$1 == 'agent.start').toList(), [
         (
           'agent.start',
-          {'pane_id': 'w9:p1', 'name': 'codex-w9-p1', 'kind': 'codex', 'timeout_ms': 30000},
+          {
+            'pane_id': 'w9:p1',
+            'name': 'codex-w9-p1',
+            'kind': 'codex',
+            'args': ['--no-daemon'],
+            'timeout_ms': 30000,
+          },
         ),
         (
           'agent.start',
-          {'pane_id': 'w1:p7', 'name': 'codex-w1-p7', 'kind': 'codex', 'timeout_ms': 30000},
+          {
+            'pane_id': 'w1:p7',
+            'name': 'codex-w1-p7',
+            'kind': 'codex',
+            'args': ['--no-daemon'],
+            'timeout_ms': 30000,
+          },
         ),
       ]);
     });

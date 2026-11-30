@@ -38,10 +38,10 @@ shellherd is an independent project and is not affiliated with herdr.
   for the agent (`herdr integration install claude`, or `codex`). In the
   Herdr app, Claude Code needs nothing more; Codex must run without its
   background server, which holds the sessions of all its terminals. The
-  app starts it that way; one you start yourself needs
-  `codex --no-daemon`, or `daemon_auto_start = false` under
-  `[features]` in Codex's `config.toml` (it takes effect once no Codex
-  server runs).
+  app starts it as `codex --no-daemon`, in herdr too, which needs Codex
+  0.156.0 or newer; one you start yourself needs `codex --no-daemon`, or
+  `daemon_auto_start = false` under `[features]` in Codex's
+  `config.toml` (it takes effect once no Codex server runs).
 - Optional: `mosh-server` for mosh terminals, Tailscale for Tailscale SSH.
 
 ## Install

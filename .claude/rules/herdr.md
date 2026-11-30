@@ -56,7 +56,10 @@ paths:
   never with `doc.set`. herdr's `agent.start` fails with
   `agent_not_ready` for an agent blocked at its start (a folder-trust
   question), but the agent runs. herdr starts an agent by its kind
-  (`claude`, `codex`); the Herdr app runs an argv, `codex --no-daemon`
-  for Codex (`hcAgentArgv`), so its session can be found.
+  (`claude`, `codex`) with args after its program; the Herdr app runs an
+  argv. Both come from `agentArgv`: Codex starts as `codex --no-daemon`,
+  since under its shared server herdr's Codex hook gives the session to
+  the server's pane, not the new one (herdr #4649), and in the Herdr app
+  no pid leads to it.
 - Don't add a "start herdr" action: a server started over SSH lacks the
   desktop environment.
