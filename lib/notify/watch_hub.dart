@@ -125,23 +125,22 @@ class WatchHub {
     LinkFailed() => 'stopped, open the host in the app',
   };
 
-  /// Takes back the alerts of the hosts no longer watched, as [reload]
-  /// would, and stops watching: the app stops the background service
-  /// itself when the last watched host goes. The service's isolate ends
-  /// once this completes, so it waits for the cancels.
+  /// Stops watching and takes back the alerts of the hosts no longer
+  /// watched, as [reload] would: the app stops the background service
+  /// itself when the last watched host goes. It stops first, so that no
+  /// snapshot or reload brings an alert after its cancels. The service's
+  /// isolate ends once this completes, so it waits for the cancels.
   Future<void> close() async {
-    try {
-      final watched = {
-        for (final h in await loadHosts())
-          if (h.watched) h.id,
-      };
-      await Future.wait([
-        for (final MapEntry(key: id, value: watcher) in _watchers.entries)
-          if (!watched.contains(id)) watcher.cancelAlerts(),
-      ]);
-    } finally {
-      dispose();
-    }
+    final watchers = Map.of(_watchers);
+    dispose();
+    final watched = {
+      for (final h in await loadHosts())
+        if (h.watched) h.id,
+    };
+    await Future.wait([
+      for (final MapEntry(key: id, value: watcher) in watchers.entries)
+        if (!watched.contains(id)) watcher.cancelAlerts(),
+    ]);
   }
 
   void dispose() {

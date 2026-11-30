@@ -594,10 +594,12 @@ void main() {
     // The background service's isolate ends once close completes.
     test('close ends once the notifier has taken the alerts back', () async {
       final held = _HeldCancels();
+      late HerdrConnection connection;
       hub.dispose();
       hub = WatchHub(
         loadHosts: () async => hosts,
-        connect: (host) => _Links({'w1:p1': 'blocked'}).connection(),
+        connect: (host) =>
+            connection = _Links({'w1:p1': 'blocked'}).connection(),
         notifier: held,
       );
       hosts = [_host('a')];
@@ -609,6 +611,8 @@ void main() {
       await until(() => held.cancelled.isNotEmpty, 'the cancel');
       await pumpEventQueue();
       expect(closed, isFalse);
+      // No snapshot can bring a new alert after the cancels went out.
+      expect(() => connection.state.addListener(() {}), throwsFlutterError);
       held.gate.complete();
       await closing;
       hub = WatchHub(
