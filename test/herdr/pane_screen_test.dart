@@ -184,6 +184,31 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a pane the snapshot leaves out gets no text', (tester) async {
+    await open(
+      tester,
+      session: fakeSnapshot(
+        workspaces: [fakeWorkspace('w1', 1, 'api', 'working')],
+        tabs: [fakeTab('w1', 'server', 'working')],
+        // A title this build cannot read leaves the row out.
+        panes: [
+          fakePane('w1:p1', 'w1', 'working', {'agent': 'claude', 'title': 3}),
+        ],
+      ),
+    );
+    await type(tester, 'rm -rf build');
+    final send = tester.widget<IconButton>(
+      find.ancestor(
+        of: find.byTooltip('Send'),
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect(send.onPressed, isNull);
+    expect(typed(tester), 'rm -rf build');
+    expect(herdr().inputs, isEmpty);
+    await close(tester);
+  });
+
   testWidgets('a pane without an agent gets the text and Enter', (
     tester,
   ) async {
@@ -1328,6 +1353,7 @@ void main() {
       bool holdGets = false,
       bool failReads = false,
       bool chat = false,
+      Object? title,
     }) async {
       transcripts = FakeTranscripts();
       hc = FakeHc()
@@ -1344,6 +1370,12 @@ void main() {
             },
           ),
         ];
+      // A title this build cannot read leaves the terminal out.
+      if (title != null) {
+        hc.terminals = [
+          {...hc.terminals.single, 'title': title},
+        ];
+      }
       if (failFirst) hc.dialer.failWith = StateError('not yet');
       if (failReads) hc.errors['terminal.read'] = List.filled(100, 'internal', growable: true);
       hcConnection = HerdrConnection(
@@ -1393,6 +1425,23 @@ void main() {
       hcConnection.dispose();
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
+
+    testWidgets('a terminal the snapshot leaves out gets no text', (
+      tester,
+    ) async {
+      await openHc(tester, title: 3);
+      await type(tester, 'rm -rf build');
+      final send = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Send'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(send.onPressed, isNull);
+      expect(typed(tester), 'rm -rf build');
+      expect(hc.count('terminal.send'), 0);
+      await closeHc(tester);
+    });
 
     List<Map<String, Object?>> labels() => [
       for (final (m, p) in hc.requests)
