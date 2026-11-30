@@ -2,8 +2,7 @@
 ///
 /// Parsers keep only the fields the app uses and ignore unknown fields, as
 /// the herdr docs ask of JSON API clients. A missing required field or a
-/// wrong type raises [HerdrProtocolException]; in a snapshot it leaves out
-/// only its entry.
+/// wrong type raises [HerdrProtocolException].
 library;
 
 import 'herdr_errors.dart';
@@ -253,13 +252,16 @@ class HerdrSnapshot {
   factory HerdrSnapshot.fromJson(Map<String, Object?> j) => HerdrSnapshot(
     version: jsonField<String>(j, 'version'),
     protocol: jsonField<int>(j, 'protocol'),
-    workspaces: jsonEntries(j, 'workspaces', Workspace.fromJson),
-    tabs: jsonEntries(j, 'tabs', Tab.fromJson),
-    panes: jsonEntries(j, 'panes', Pane.fromJson),
-    agents: jsonEntries(j, 'agents', Agent.fromJson),
+    workspaces: jsonList(j, 'workspaces', Workspace.fromJson),
+    tabs: jsonList(j, 'tabs', Tab.fromJson),
+    panes: jsonList(j, 'panes', Pane.fromJson),
+    agents: jsonList(j, 'agents', Agent.fromJson),
     paneSizes: {
-      for (final layout in jsonEntries(j, 'layouts', _layoutSizes))
-        for (final (pane, size) in layout) pane: size,
+      for (final layout in jsonList(j, 'layouts', (l) => l))
+        for (final pane in jsonList(layout, 'panes', (p) => p))
+          jsonField<String>(pane, 'pane_id'): PaneSize.fromJson(
+            jsonField<Map<String, Object?>>(pane, 'rect'),
+          ),
     },
   );
 
@@ -286,17 +288,6 @@ class HerdrSnapshot {
   Agent? agentIn(String paneId) =>
       agents.where((a) => a.paneId == paneId).firstOrNull;
 }
-
-/// The pane ids and sizes of one tab's entry in `layouts`.
-List<(String, PaneSize)> _layoutSizes(Map<String, Object?> layout) =>
-    jsonEntries(
-      layout,
-      'panes',
-      (p) => (
-        jsonField<String>(p, 'pane_id'),
-        PaneSize.fromJson(jsonField<Map<String, Object?>>(p, 'rect')),
-      ),
-    );
 
 /// A size in terminal cells.
 class PaneSize {

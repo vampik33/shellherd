@@ -2,8 +2,7 @@
 /// the Herdr desktop app, protocol generation 1.
 ///
 /// Parsers keep only the fields the app uses and ignore unknown fields. A
-/// missing required field or a wrong type raises [HerdrProtocolException];
-/// in a list of terminals, spaces or tabs it leaves out only its entry.
+/// missing required field or a wrong type raises [HerdrProtocolException].
 library;
 
 import 'herdr_errors.dart';
@@ -135,7 +134,7 @@ class HcLayout {
   factory HcLayout.fromJson(Object? value) => switch (value) {
     null => const HcLayout([]),
     final Map<String, Object?> j => HcLayout(
-      jsonEntries(j, 'spaces', HcSpace.fromJson),
+      jsonList(j, 'spaces', HcSpace.fromJson),
     ),
     _ => throw const HerdrProtocolException('the layout is not an object'),
   };
@@ -158,7 +157,7 @@ class HcSpace {
     id: jsonField<String>(j, 'id'),
     name: jsonOptional<String>(j, 'name') ?? '',
     folder: jsonOptional<String>(j, 'folder') ?? '',
-    tabs: jsonEntries(j, 'tabs', HcTab.fromJson),
+    tabs: jsonList(j, 'tabs', HcTab.fromJson),
   );
 
   final String id;
@@ -198,6 +197,6 @@ class HcTab {
 List<String> _terminalsIn(Map<String, Object?> node) => [
   if (jsonOptional<Map<String, Object?>>(node, 'content') case final content?)
     ?jsonOptional<String>(content, 'terminal'),
-  for (final terminals in jsonEntries(node, 'children', _terminalsIn))
-    ...terminals,
+  for (final child in jsonList(node, 'children', (c) => c))
+    ..._terminalsIn(child),
 ];

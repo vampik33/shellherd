@@ -14,7 +14,6 @@ import 'package:shellherd/ssh/secret_store.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
 
 import '../support/fake_herdr.dart';
-import '../support/fake_snapshots.dart';
 import '../support/memory_secret_store.dart';
 import '../support/poll.dart';
 
@@ -163,43 +162,6 @@ void main() {
         await until(() => opens == 2, 'a new link after the failed refresh');
       },
     );
-
-    test('a malformed entry leaves out only itself', () async {
-      script.add(
-        () => FakeLink(
-          fakeSnapshot(
-            workspaces: [
-              fakeWorkspace('w1', 1, 'api', 'idle'),
-              {'workspace_id': 'w2'},
-            ],
-            tabs: [
-              fakeTab('w1', 'server', 'idle'),
-              {'tab_id': 3},
-            ],
-            panes: [
-              fakePane('w1:p1', 'w1', 'idle', {}),
-              {'workspace_id': 'w1'},
-            ],
-            agents: [
-              fakeAgent('w1:p1', 'w1', 'idle', {'agent': 'claude'}),
-              {'pane_id': 'w1:p2'},
-            ],
-            layouts: [
-              fakeLayout('w1:t1', {'w1:p1': (80, 24)}),
-              {'panes': 'no list'},
-            ],
-          ),
-        ),
-      );
-      link.connect();
-      await live();
-      final snapshot = link.snapshot.value!;
-      expect(snapshot.workspaces.map((w) => w.id), ['w1']);
-      expect(snapshot.tabs.map((t) => t.id), ['w1:t1']);
-      expect(snapshot.panes.map((p) => p.id), ['w1:p1']);
-      expect(snapshot.agents.map((a) => a.paneId), ['w1:p1']);
-      expect(snapshot.paneSizes, {'w1:p1': const PaneSize(80, 24)});
-    });
 
     test('an event this build cannot read stops, without a retry', () async {
       link.connect();

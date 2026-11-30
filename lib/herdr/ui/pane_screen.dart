@@ -432,15 +432,13 @@ class _PaneScreenState extends State<PaneScreen> {
 
   void _sendKey(String key) => unawaited(_guarded(() => _sender.keys([key])));
 
-  /// Sends nothing to a pane the snapshot does not show: it could be an
-  /// agent waiting at a question, which text and Enter would answer.
   Future<void> _submit(Pane? pane) async {
     final text = _composer.text;
-    if (_composer.sending || pane == null || text.trim().isEmpty) return;
+    if (_composer.sending || text.trim().isEmpty) return;
     _composer.sending = true;
     try {
       final sent = await _guarded(
-        () => _sender.prompt(text, toAgent: pane.agent != null),
+        () => _sender.prompt(text, toAgent: pane?.agent != null),
       );
       // The user may have typed on while it was on its way. The draft of
       // the screen below outlives this one: the text it sent must not wait
@@ -756,11 +754,9 @@ class _PaneScreenState extends State<PaneScreen> {
                 borderRadius: BorderRadius.circular(20),
                 borderSide: BorderSide.none,
               ),
-              hintText: pane == null
-                  ? 'waiting for the pane…'
-                  : pane.agent == null
+              hintText: pane?.agent == null
                   ? 'type to the shell…'
-                  : 'prompt ${pane.displayAgent ?? pane.agent}…',
+                  : 'prompt ${pane!.displayAgent ?? pane.agent}…',
             ),
           ),
         ),
@@ -769,10 +765,7 @@ class _PaneScreenState extends State<PaneScreen> {
           listenable: _composer,
           builder: (context, _) => IconButton.filled(
             tooltip: 'Send',
-            onPressed:
-                _composer.sending ||
-                    pane == null ||
-                    _composer.text.trim().isEmpty
+            onPressed: _composer.sending || _composer.text.trim().isEmpty
                 ? null
                 : () => unawaited(_submit(pane)),
             icon: const Icon(Icons.arrow_upward),

@@ -115,33 +115,6 @@ void main() {
     expect(await cache.lost, isA<HerdrApiException>());
   });
 
-  test('a malformed terminal, space or tab leaves out only itself', () async {
-    hc.terminals = [
-      ...hc.terminals,
-      {'state': 'live'},
-      {
-        ...hcTerminal('t2'),
-        'labels': {'odd': 1},
-      },
-      hcTerminal('t3'),
-    ];
-    hc.layout = {
-      'spaces': [
-        hcSpace('s1', [
-          hcTab('b1', ['t1', 't2', 't3']),
-          {'name': 'no id'},
-        ]),
-        {'name': 'no id'},
-        'no object',
-      ],
-    };
-    await start();
-    final snapshot = published.single;
-    expect(snapshot.workspaces.map((w) => w.id), ['s1']);
-    expect(snapshot.tabs.map((t) => t.id), ['b1']);
-    expect(snapshot.panes.map((p) => p.id), ['t1', 't3']);
-  });
-
   test('a failed first read fails start', () async {
     hc.errors['terminal.list'] = ['unavailable'];
     await expectLater(start(), throwsA(isA<HerdrApiException>()));
