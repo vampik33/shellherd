@@ -57,6 +57,7 @@ class PaneScreen extends StatefulWidget {
     this.exactFirst = false,
     this.chatDetails,
     this.onCloseAgent,
+    this.busy = false,
   });
 
   /// Owned by the screen below this one.
@@ -97,6 +98,10 @@ class PaneScreen extends StatefulWidget {
   /// Closes the pane of the agent in it, by its id and name; a button for
   /// it shows while an agent runs there and the link is live.
   final void Function(String paneId, String name)? onCloseAgent;
+
+  /// A change of spaces or agents is on its way: the button to close the
+  /// agent waits.
+  final bool busy;
 
   @override
   State<PaneScreen> createState() => _PaneScreenState();
@@ -455,7 +460,9 @@ class _PaneScreenState extends State<PaneScreen> {
               IconButton(
                 tooltip: 'Close agent',
                 icon: const Icon(Icons.stop_circle_outlined),
-                onPressed: () => close(widget.paneId, pane.displayName),
+                onPressed: widget.busy
+                    ? null
+                    : () => close(widget.paneId, pane.displayName),
               ),
             if (widget.showLink)
               ...linkActions(

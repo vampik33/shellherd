@@ -1125,6 +1125,28 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('the pane\'s close button waits while a change is on its way', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p1');
+      final hold = herdr.holdChanges = Completer<void>();
+      await untilFound(tester, find.byTooltip('Close agent'));
+      await tester.tap(find.byTooltip('Close agent'));
+      await confirm(tester, 'Close agent');
+      await until(tester, () => herdr.changes.isNotEmpty, 'the change');
+      await untilGone(tester, find.text('Close claude?'));
+      final button = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Close agent'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(button.onPressed, isNull);
+      hold.complete();
+      await untilGone(tester, find.byType(PaneScreen));
+      await close(tester);
+    });
+
     testWidgets('the open pane stays when its agent quits during the dialog', (
       tester,
     ) async {

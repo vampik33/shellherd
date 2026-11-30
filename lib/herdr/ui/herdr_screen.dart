@@ -390,6 +390,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
     exactFirst: widget.host.herdrKind == HerdrKind.herdr,
     chatDetails: widget.chatDetails,
     onCloseAgent: _closeAgent,
+    busy: _busy,
   );
 
   void _openPane(String paneId) {
