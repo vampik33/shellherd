@@ -10,7 +10,7 @@ import '../agent_kind.dart';
 import '../api/herdr_client.dart';
 import '../earlier_load.dart';
 import 'chat_items.dart';
-import 'claude_transcript.dart';
+import 'transcript.dart';
 
 /// One running read of a transcript: its output is the header line, then
 /// the end of the file and each line added to it.
@@ -296,16 +296,16 @@ class TranscriptView {
   final bool startsCut;
 
   /// A key for each of [items] that stays with it while earlier ones load
-  /// (see [ClaudeTranscript.keys]); null with [items].
+  /// (see [Transcript.keys]); null with [items].
   final List<Object>? keys;
 
   /// How loading the messages before [items] goes.
   final EarlierLoad earlier;
 }
 
-/// The conversation of the Claude Code session in one pane, read from its
-/// transcript: the last [transcriptTail] bytes first, then each record as
-/// Claude Code adds it. A new read of the same session, after a new link or
+/// The conversation of the agent session (Claude Code or Codex) in one
+/// pane, read from its transcript: the last [transcriptTail] bytes first,
+/// then each record as the agent adds it. A new read of the same session, after a new link or
 /// while the chat was hidden, goes on where the last one stopped. When the
 /// line it starts with is not the last line read, the file changed under
 /// it: it ends, and the next read starts over.
@@ -542,7 +542,7 @@ class TranscriptStream {
     bool current() => run == _run && !_closed;
     var kept = _kept;
     final from = kept?.mark;
-    late ClaudeTranscript transcript;
+    late Transcript transcript;
     var header = false;
     // The first line of a read that starts past the start of the file and
     // not where the last one stopped is the end of a cut record.
@@ -606,7 +606,7 @@ class TranscriptStream {
               // first line, dropped, ends where a whole record starts.
               dropFirst = start > 0;
               // Only a cut read can get earlier lines in front.
-              transcript = ClaudeTranscript(keepRecords: dropFirst);
+              transcript = Transcript(session.kind, keepRecords: dropFirst);
               kept = _kept = _Kept(transcript, cut: dropFirst, inode: inode);
               // A cut read holds from the end of its first line.
               if (!dropFirst) kept.start = start;
@@ -684,7 +684,7 @@ class TranscriptStream {
 class _Kept {
   _Kept(this.transcript, {required this.cut, required this.inode});
 
-  final ClaudeTranscript transcript;
+  final Transcript transcript;
 
   /// The transcript starts after the start of the file.
   bool cut;

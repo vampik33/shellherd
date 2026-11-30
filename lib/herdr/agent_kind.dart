@@ -26,9 +26,9 @@ typedef TranscriptSession = ({AgentKind kind, String id});
 
 extension AgentSessionTranscript on AgentSession {
   /// The session whose transcript the chat can read; null for any other.
-  /// So far only a Claude Code session, by its id.
-  TranscriptSession? get transcript =>
-      AgentKind.of(agent) == AgentKind.claude && kind == AgentSessionKind.id
-      ? (kind: AgentKind.claude, id: value)
-      : null;
+  /// A Claude Code or Codex session, by its id.
+  TranscriptSession? get transcript => switch ((AgentKind.of(agent), kind)) {
+    (final AgentKind agent, AgentSessionKind.id) => (kind: agent, id: value),
+    _ => null,
+  };
 }

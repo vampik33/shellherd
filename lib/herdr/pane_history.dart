@@ -1,4 +1,4 @@
-import 'transcript/claude_transcript.dart';
+import 'transcript/transcript.dart';
 
 /// How many lines the text view asks for, one step at a time, when the user
 /// scrolls to the top of what the poll read: herdr's `pane.read` gives at

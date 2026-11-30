@@ -140,6 +140,47 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a Codex pane shows its conversation; the composer offers no '
+      'slash commands', (tester) async {
+    await open(
+      tester,
+      session: fakeSnapshot(
+        workspaces: [fakeWorkspace('w1', 1, 'api', 'working')],
+        tabs: [fakeTab('w1', 'server', 'working')],
+        panes: [
+          fakePane('w1:p1', 'w1', 'working', {
+            'agent': 'codex',
+            'agent_session': {
+              'source': 'herdr:codex',
+              'agent': 'codex',
+              'kind': 'id',
+              'value': _session1,
+            },
+          }),
+        ],
+      ),
+    );
+    await until(
+      tester,
+      () => transcripts.opened.isNotEmpty,
+      'a transcript read',
+    );
+    expect(transcripts.last.session, codexSession(_session1));
+    transcripts.last.file([
+      codexUser([('<environment_context/>', 'harness'), ('add a test', 'user')]),
+      codexCall('c1', 'exec_command', {'cmd': 'flutter test'}),
+      codexOutput('c1', 'Process exited with code 0'),
+      codexReply('Added it.'),
+    ]);
+    await untilFound(tester, paneText('Added it.'));
+    expect(paneText('add a test'), findsOneWidget);
+    expect(paneText('environment_context'), findsNothing);
+    expect(find.text('flutter test'), findsOneWidget);
+    expect(paneText('pane text line'), findsNothing);
+    expect(find.byTooltip('Commands'), findsNothing);
+    await close(tester);
+  });
+
   testWidgets('thinking and tool calls stay hidden until the switch shows '
       'them, and hide again', (tester) async {
     await openChat(tester, showDetails: false);

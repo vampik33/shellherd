@@ -44,7 +44,8 @@ class TestSshd {
   /// Starts on [port], or on a free port. A restart on the same port with
   /// a new host key looks to a client like a changed server key. With
   /// [rsa] the server also has an RSA host key, after the ed25519 one.
-  /// [env] is set for every session (sshd's SetEnv; no spaces in values).
+  /// [env] is set for every session (sshd's SetEnv, on one line: sshd
+  /// keeps only the first; no spaces in values).
   static Future<TestSshd> start({
     int? port,
     bool rsa = false,
@@ -79,7 +80,7 @@ UsePAM no
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 AllowStreamLocalForwarding yes
-${[for (final MapEntry(:key, :value) in env.entries) 'SetEnv $key=$value'].join('\n')}
+${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries) '$key=$value'].join(' ')}'}
 ''');
 
       final log = StringBuffer();

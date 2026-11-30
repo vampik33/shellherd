@@ -15,8 +15,11 @@ paths:
   lib/herdr/pane_history.dart); herdr 0.9.5's `pane.read` gives at most
   1000 lines, whatever `lines` asks, and counts the blank lines at the
   end of the screen in `lines` but leaves them out of the text.
-- The chat reads Claude Code's transcript over an SSH exec
-  (`transcriptCommand` in lib/herdr/transcript/transcript_command.dart).
+- The chat reads Claude Code's transcript, or Codex's rollout
+  (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`), over an SSH
+  exec (`transcriptCommand` in lib/herdr/transcript/transcript_command.dart);
+  lib/herdr/transcript/transcript.dart is the shared reader, with a line
+  parser per agent. herdr's Codex hook reports only the session id.
   herdr keeps only the session id its Claude hook reports, not the path;
   it replaces the id only for a SessionStart of `clear` or `resume`, and
   sends no event for it, so a new session shows at the next snapshot

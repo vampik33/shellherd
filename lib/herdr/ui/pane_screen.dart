@@ -85,7 +85,7 @@ class PaneScreen extends StatefulWidget {
   /// The server's name in messages: herdr, or the Herdr app.
   final String server;
 
-  /// Opens a pane without a Claude Code session on the exact screen
+  /// Opens a pane without an agent session on the exact screen
   /// instead of the text view: where the server streams it, that view is
   /// live. The pane of a session opens on its chat.
   final bool exactFirst;
@@ -277,7 +277,7 @@ class _PaneScreenState extends State<PaneScreen> {
               _transcript.view.value.items != null));
 
   /// The chat is on the screen: it runs and has a message, or loads. Until
-  /// the first message, for example before Claude Code wrote its
+  /// the first message, for example before the agent wrote its
   /// transcript, the pane shows its text; so it does while the agent is
   /// blocked, as only the pane shows the question it asks.
   bool get _chatShown {

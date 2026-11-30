@@ -13,32 +13,17 @@ TranscriptOpener sshTranscriptOpener(
   Duration timeout = const Duration(seconds: 15),
 }) =>
     (session, from) async => SshExecChannel(
-      await openExec(
-        ssh,
-        transcriptCommand(_claudeId(session), from: from),
-        timeout,
-      ),
+      await openExec(ssh, transcriptCommand(session, from: from), timeout),
       'transcript read',
     );
 
-/// The id of [session]. The commands read only Claude Code's transcripts:
-/// throws [ArgumentError] for a session of another agent.
-String _claudeId(TranscriptSession session) {
-  if (session.kind != AgentKind.claude) {
-    throw ArgumentError.value(session, 'session', 'not a Claude Code session');
-  }
-  return session.id;
-}
-
-/// Claude Code session ids are UUIDs. Only these characters reach the
+/// Claude Code and Codex session ids are UUIDs. Only these characters reach the
 /// command: a quote or a backslash would also break the quoting for
 /// fish, which reads both inside single quotes.
 final claudeSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 
-/// Finds the transcript of Claude Code session [session] on the remote host,
-/// `<config>/projects/<project>/<session>.jsonl` with the config directory
-/// in CLAUDE_CONFIG_DIR or `~/.claude` (the newest if there are several),
-/// and prints a header line ([transcriptHeader]), then the file from where
+/// Finds the transcript of [session] on the remote host (see
+/// [_transcripts]; the newest if there are several), and prints a header line ([transcriptHeader]), then the file from where
 /// the read starts, and each line added to it, until stdin ends.
 ///
 /// The read starts at the line of [from] when the file has its inode, is
@@ -48,11 +33,11 @@ final claudeSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 /// [transcriptTail] bytes and the one before them, or at the start of a
 /// smaller file.
 ///
-/// Claude Code writes the file with the first message, after herdr learns
+/// The agent writes the file with the first message, after herdr learns
 /// of the session: until the file is there, the header says 0 and the
 /// command waits for it, then reads it from the start. Without the
-/// projects directory, Claude Code keeps its transcripts elsewhere: it
-/// exits 66 then.
+/// directory of its transcripts, the agent keeps them elsewhere: it exits
+/// 66 then.
 ///
 /// The file is opened once, and the header and the read are of what was
 /// opened, not of the path: a file renamed over it does not join the
@@ -61,8 +46,8 @@ final claudeSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 ///
 /// Through `sh`, because the login shell can be fish. Throws
 /// [ArgumentError] for an id or a mark it does not take.
-String transcriptCommand(String session, {TranscriptMark? from}) {
-  if (!claudeSessionId.hasMatch(session)) {
+String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
+  if (!claudeSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
   if (from != null &&
@@ -108,22 +93,44 @@ const _openTranscript = [
   'open_f',
 ];
 
-/// Lines of `sh` that set `d` to Claude Code's projects directory, or
-/// exit 66 without one.
-const _projects = [
-  'd="$claudeConfigDir/projects"',
-  '[ -d "\$d" ] || { echo "no Claude Code transcripts in \$d" >&2; exit 66; }',
-];
+/// Lines of `sh` that set `d` to the directory of the transcripts of
+/// [session]'s agent, or exit 66 without one, and the pattern, under `d`,
+/// of its transcript files:
+///
+/// - Claude Code: `<config>/projects/<project>/<id>.jsonl`, with the config
+///   directory in CLAUDE_CONFIG_DIR or `~/.claude`;
+/// - Codex: `<home>/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, with
+///   its home in CODEX_HOME or `~/.codex`.
+({List<String> dir, String files}) _transcripts(TranscriptSession session) {
+  final (dir, name, files) = switch (session.kind) {
+    AgentKind.claude => (
+      '$claudeConfigDir/projects',
+      'Claude Code',
+      '*/${session.id}.jsonl',
+    ),
+    AgentKind.codex => (
+      '$codexHome/sessions',
+      'Codex',
+      '*/*/*/rollout-*-${session.id}.jsonl',
+    ),
+  };
+  return (
+    dir: [
+      'd="$dir"',
+      '[ -d "\$d" ] || { echo "no $name transcripts in \$d" >&2; exit 66; }',
+    ],
+    files: '"\$d"/$files',
+  );
+}
 
-/// Lines of `sh` that set `f` to the transcript of Claude Code session
-/// [session] (see [transcriptCommand]), empty while there is none, and
-/// define `find_f` to look again. Without the projects directory they exit
-/// 66.
-List<String> _findTranscript(String session) => [
-  ..._projects,
+/// Lines of `sh` that set `f` to the transcript of [session] (see
+/// [transcriptCommand]), empty while there is none, and define `find_f`
+/// to look again. Without the directory of its transcripts they exit 66.
+List<String> _findTranscript(TranscriptSession session) => [
+  ..._transcripts(session).dir,
   'find_f() {',
   '  f=',
-  '  for g in "\$d"/*/$session.jsonl; do',
+  '  for g in ${_transcripts(session).files}; do',
   '    [ -r "\$g" ] || continue',
   '    { [ -z "\$f" ] || [ "\$g" -nt "\$f" ]; } && f=\$g',
   '  done',
@@ -152,6 +159,9 @@ String _inodeOf(String path) =>
 /// Claude Code's config directory, in `sh`.
 const claudeConfigDir = r'${CLAUDE_CONFIG_DIR:-$HOME/.claude}';
 
+/// Codex's home directory, in `sh`.
+const codexHome = r'${CODEX_HOME:-$HOME/.codex}';
+
 /// A [TranscriptRangeReader] that runs [transcriptRangeCommand] on the
 /// remote host. A range can take a while over a slow link: the read may
 /// take [readTimeout].
@@ -162,7 +172,7 @@ TranscriptRangeReader sshTranscriptRangeReader(
 }) => (session, range) async {
   final (out, code) = await sshExecBytes(
     ssh,
-    transcriptRangeCommand(_claudeId(session), range),
+    transcriptRangeCommand(session, range),
     timeout,
     readTimeout: readTimeout,
     maxBytes: range.to - range.from + _maxNoise,
@@ -181,16 +191,19 @@ TranscriptRangeReader sshTranscriptRangeReader(
 const _maxNoise = 64 * 1024;
 
 /// Prints a header line ([transcriptHeader], with the size of the
-/// transcript of Claude Code session [session] that has the inode of
+/// transcript of [session] that has the inode of
 /// [range], the start of [range] and that inode), then the bytes of [range]
 /// when the file reaches its end; [transcriptRangeBody] checks. The file is
 /// the one a [transcriptCommand] read, even where another of the session
 /// is newer now, and the bytes are those of the file checked, opened once.
-/// Exits 65 without one, 66 without the projects directory.
+/// Exits 65 without one, 66 without the directory of its transcripts.
 ///
 /// Throws [ArgumentError] for an id or a range it does not take.
-String transcriptRangeCommand(String session, TranscriptRange range) {
-  if (!claudeSessionId.hasMatch(session)) {
+String transcriptRangeCommand(
+  TranscriptSession session,
+  TranscriptRange range,
+) {
+  if (!claudeSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
   if (!transcriptInode.hasMatch(range.inode) ||
@@ -199,14 +212,14 @@ String transcriptRangeCommand(String session, TranscriptRange range) {
     throw ArgumentError.value(range, 'range', 'not a transcript range');
   }
   final inner = [
-    ..._projects,
+    ..._transcripts(session).dir,
     'f=',
-    'for g in "\$d"/*/$session.jsonl; do',
+    'for g in ${_transcripts(session).files}; do',
     '  [ -r "\$g" ] || continue',
     '  i=\$(${_inodeOf('"\$g"')})',
     '  [ "\$i" = ${range.inode} ] && { f=\$g; break; }',
     'done',
-    '[ -n "\$f" ] || { echo "no transcript of session $session with inode ${range.inode}" >&2; exit 65; }',
+    '[ -n "\$f" ] || { echo "no transcript of session ${session.id} with inode ${range.inode}" >&2; exit 65; }',
     // Opened once: an inode that matches after the open is that of fd 3,
     // whatever is renamed over the path then. `command` keeps a failed
     // open from ending sh before the exit.

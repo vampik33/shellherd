@@ -174,3 +174,69 @@ Map<String, Object?> claudeToolResult(
   'content': content,
   'is_error': isError,
 };
+
+/// The Codex session [id].
+TranscriptSession codexSession(String id) => (kind: AgentKind.codex, id: id);
+
+/// A line of a Codex rollout: a record of [type] with [payload], with
+/// [ordinal] when given.
+String codexLine(String type, Map<String, Object?> payload, {int? ordinal}) =>
+    jsonEncode({
+      'timestamp': '2026-11-30T07:40:20.000Z',
+      'ordinal': ?ordinal,
+      'type': type,
+      'payload': payload,
+    });
+
+/// A user message whose content items come from [items], each `(text,
+/// provenance)`; without [marked], with no provenance, as older Codex
+/// versions write.
+String codexUser(
+  List<(String, String)> items, {
+  int? ordinal,
+  bool marked = true,
+}) => codexLine('response_item', {
+  'type': 'message',
+  'role': 'user',
+  'content': [
+    for (final (text, _) in items) {'type': 'input_text', 'text': text},
+  ],
+  if (marked)
+    'internal_chat_message_metadata_passthrough': {
+      'content_item_metadata': [
+        for (final (_, from) in items)
+          {
+            'provenance': {'type': from},
+          },
+      ],
+    },
+}, ordinal: ordinal);
+
+String codexReply(String text, {int? ordinal, String id = 'msg_a'}) =>
+    codexLine('response_item', {
+      'type': 'message',
+      'id': id,
+      'role': 'assistant',
+      'content': [
+        {'type': 'output_text', 'text': text},
+      ],
+    }, ordinal: ordinal);
+
+String codexCall(
+  String callId,
+  String name,
+  Map<String, Object?> arguments, {
+  int? ordinal,
+}) => codexLine('response_item', {
+  'type': 'function_call',
+  'id': 'fc_1',
+  'name': name,
+  'arguments': jsonEncode(arguments),
+  'call_id': callId,
+}, ordinal: ordinal);
+
+String codexOutput(String callId, Object output, {int? ordinal}) => codexLine(
+  'response_item',
+  {'type': 'function_call_output', 'call_id': callId, 'output': output},
+  ordinal: ordinal,
+);
