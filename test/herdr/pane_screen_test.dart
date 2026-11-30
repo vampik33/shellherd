@@ -146,6 +146,36 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a pane that closes is not on the screen from the start of '
+      'its close', (tester) async {
+    final shown = <bool>[];
+    await open(tester);
+    final navigator = Navigator.of(tester.element(find.byType(PaneScreen)));
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => PaneScreen(
+            connection: connection,
+            paneId: 'w1:p1',
+            onShown: shown.add,
+            server: 'herdr',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(shown, [true]);
+    navigator.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(PaneScreen), findsNWidgets(2), reason: 'still closing');
+    expect(shown, [true, false]);
+    await tester.pumpAndSettle();
+    expect(find.byType(PaneScreen), findsOneWidget);
+    expect(shown, [true, false], reason: 'no second false');
+    await close(tester);
+  });
+
   testWidgets('new text appears', (tester) async {
     await open(tester);
     herdr().paneText = 'something new';

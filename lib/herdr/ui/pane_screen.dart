@@ -164,6 +164,10 @@ class _PaneScreenState extends State<PaneScreen> {
   /// The app is in front, and no other screen covers the pane.
   var _appShown = true;
   ValueListenable<TickerModeData>? _uncovered;
+
+  /// The animation of the route the pane is on: a route that closes takes
+  /// the pane off the screen as its close starts.
+  Animation<double>? _route;
   var _shown = true;
 
   /// The poller reads: the pane is shown and the stream does not draw it.
@@ -243,11 +247,16 @@ class _PaneScreenState extends State<PaneScreen> {
     // A screen pushed on top, such as the terminal from a wide herdr
     // screen, turns the tickers of this one off.
     final uncovered = TickerMode.getValuesNotifier(context);
-    if (uncovered == _uncovered) return;
+    final route = ModalRoute.of(context)?.animation;
+    if (uncovered == _uncovered && route == _route) return;
     _uncovered?.removeListener(_followShown);
     _uncovered = uncovered..addListener(_followShown);
+    _route?.removeStatusListener(_followRoute);
+    _route = route?..addStatusListener(_followRoute);
     _followShown();
   }
+
+  void _followRoute(AnimationStatus _) => _followShown();
 
   void _setAppShown(bool shown) {
     _appShown = shown;
@@ -256,7 +265,11 @@ class _PaneScreenState extends State<PaneScreen> {
 
   /// Polls and tells [PaneScreen.onShown] only while the pane can be seen.
   void _followShown() {
-    final shown = _appShown && (_uncovered?.value.enabled ?? true);
+    final closing = switch (_route?.status) {
+      AnimationStatus.reverse || AnimationStatus.dismissed => true,
+      _ => false,
+    };
+    final shown = _appShown && (_uncovered?.value.enabled ?? true) && !closing;
     if (shown == _shown) return;
     _shown = shown;
     _applySource();
@@ -379,11 +392,12 @@ class _PaneScreenState extends State<PaneScreen> {
     _composerFocus.dispose();
     widget.connection.state.removeListener(_clearNoLinkFailure);
     _uncovered?.removeListener(_followShown);
+    _route?.removeStatusListener(_followRoute);
     _lifecycle.dispose();
     _seen.dispose();
     _chatCurrent.dispose();
     if (widget.chatDetails == null) _details.dispose();
-    widget.onShown?.call(false);
+    if (_shown) widget.onShown?.call(false);
     _sender.cancel();
     _poller.dispose();
     _stream.dispose();
