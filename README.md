@@ -25,8 +25,10 @@ shellherd is an independent project and is not affiliated with herdr.
   your enabled plugins, read from the computer. In Codex's chat the menu
   has Codex's own commands that run from the chat and your skills and
   those of your enabled plugins, which go in as `$name` (a plugin's as
-  `$plugin:name`); type `$` for the skills alone. Skills that Codex's
-  `config.toml` turns off are left out.
+  `$plugin:name`); type `$` for the skills alone. The menu follows
+  Codex's `config.toml` and a trusted project's `.codex/config.toml`:
+  skills they turn off are left out, and plugins count where they turn
+  them on.
 - Spaces and agents from the phone: make or close a space, start Claude Code
   or Codex in a new tab of a space, and close an agent. In the Herdr app, making or
   closing a space and starting an agent need its window open on the

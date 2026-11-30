@@ -247,10 +247,36 @@ const _emitFile = [
   '}',
 ];
 
+/// Prints a `$slashMarker<kind> <path>` record for each `SKILL.md` Codex
+/// reads, with its frontmatter, then a `real` one with its path with links
+/// resolved: `emit_skills <kind> <dir>`, as Codex scans a skills
+/// directory: in it and its subdirectories down to 6 levels, following
+/// directory links, but not into hidden directories below it nor to a
+/// `SKILL.md` that is a link; at most 200 files.
+const _emitSkills = [
+  ..._emitMd,
+  'emit_skill() {',
+  '  [ -f "\$2" ] && [ -r "\$2" ] && [ ! -L "\$2" ] || return 0',
+  '  emit_md "\$1" "\$2"',
+  '  rp=\$(realpath -- "\$2" 2>/dev/null) && echo "${slashMarker}real \$rp"',
+  '}',
+  'emit_skills() {',
+  '  [ -d "\$2" ] || return 0',
+  '  find -L "\$2" -mindepth 1 -maxdepth 7 -type d -name ".*" -prune -o -type f -name SKILL.md -print 2>/dev/null |',
+  '    head -n 200 | while IFS= read -r f; do emit_skill "\$1" "\$f"; done',
+  '}',
+];
+
 /// Prints, as records of [slashMarker], what Codex needs to list its
 /// skills:
 ///
 /// - `codex-config`: CODEX_HOME's `config.toml`, whole;
+/// - `codex-project-root`: the root of [cwd]'s project, the nearest
+///   directory with `.git`, else [cwd], then `real`, and
+///   `codex-repo-root`: where it is a git worktree, the main checkout;
+/// - `codex-project-config`: each `.codex/config.toml` from [cwd] up to
+///   that root, nearest first, but CODEX_HOME's own, then `real`: its
+///   directory's (the one with `.codex`) with links resolved;
 /// - `codex-skill`: the frontmatter of each `SKILL.md` Codex finds,
 ///   nearest first: in `.agents/skills` and `.codex/skills` of [cwd]
 ///   and of each directory above it up to the root of its git repository
@@ -266,53 +292,60 @@ const _emitFile = [
 ///   turned into skills on install;
 /// - `real`: after each skill, its path with links resolved.
 ///
-/// As Codex does, it looks in subdirectories too and follows links; at
-/// most 200 files per directory and 100 versions of the plugins that
-/// `config.toml` names. Which plugins and skills count is for
-/// [parseCodexSkills] to decide. [cwd] as for [slashCommandsCommand].
+/// Skills are read as [_emitSkills] says, of at most 100 versions of the
+/// plugins that a `config.toml` names. Which plugins and skills count is
+/// for [parseCodexSkills] to decide; the skills of a plugin's own roots
+/// are for [codexPluginRootsCommand]. [cwd] as for [slashCommandsCommand].
 String codexSkillsCommand(String? cwd) {
   final inner = [
     'd="$codexHome"',
     'cwd=\$1',
+    // The project's config files, for the plugin check below.
+    'set --',
     ..._emitFile,
-    ..._emitMd,
-    'emit_skill() {',
-    '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
-    '  emit_md "\$1" "\$2"',
-    '  rp=\$(realpath -- "\$2" 2>/dev/null) && echo "${slashMarker}real \$rp"',
-    '}',
-    // Kind $1, directory $2, and $3 a directory in it to leave out.
-    'emit_skills() {',
-    '  [ -d "\$2" ] || return 0',
-    '  if [ -n "\$3" ]; then',
-    '    find -L "\$2" -maxdepth 6 -path "\$2/\$3" -prune -o -type f -name SKILL.md -print',
-    '  else',
-    '    find -L "\$2" -maxdepth 6 -type f -name SKILL.md',
-    '  fi 2>/dev/null |',
-    '    head -n 200 | while IFS= read -r f; do emit_skill "\$1" "\$f"; done',
-    '}',
+    ..._emitSkills,
+    'real() { (cd -P -- "\$1" 2>/dev/null && pwd); }',
     'emit_file codex-config "\$d/config.toml"',
     'if [ -n "\$cwd" ] && [ -d "\$cwd" ]; then',
     '  r=\$cwd',
     '  while [ ! -e "\$r/.git" ] && [ "\$r" != / ]; do r=\$(dirname -- "\$r"); done',
     '  [ -e "\$r/.git" ] || r=\$cwd',
+    '  echo "${slashMarker}codex-project-root \$r"',
+    '  rp=\$(real "\$r") && echo "${slashMarker}real \$rp"',
+    // A worktree's .git names its git directory, whose commondir is the
+    // main checkout's.
+    '  if [ -f "\$r/.git" ]; then',
+    '    g=\$(sed -n "s/^gitdir: //p" "\$r/.git" | head -n 1)',
+    '    case \$g in /*) ;; *) g=\$r/\$g ;; esac',
+    '    if c=\$(head -n 1 "\$g/commondir" 2>/dev/null) && [ -n "\$c" ]; then',
+    '      case \$c in /*) ;; *) c=\$g/\$c ;; esac',
+    '      m=\$(real "\$c/..") && echo "${slashMarker}codex-repo-root \$m"',
+    '    fi',
+    '  fi',
+    '  home=\$(real "\$d")',
     '  p=\$cwd',
     '  while :; do',
+    '    c=\$p/.codex/config.toml',
+    '    if [ -f "\$c" ] && [ -r "\$c" ] && [ "\$(real "\$p/.codex")" != "\$home" ]; then',
+    '      emit_file codex-project-config "\$c"',
+    '      rp=\$(real "\$p") && echo "${slashMarker}real \$rp"',
+    '      set -- "\$@" "\$c"',
+    '    fi',
     '    emit_skills codex-skill "\$p/.agents/skills"',
     '    emit_skills codex-skill "\$p/.codex/skills"',
     '    if [ "\$p" = "\$r" ] || [ "\$p" = / ]; then break; fi',
     '    p=\$(dirname -- "\$p")',
     '  done',
     'fi',
-    'emit_skills codex-skill "\$d/skills" .system',
+    'emit_skills codex-skill "\$d/skills"',
     'emit_skills codex-system-skill "\$d/skills/.system"',
     'emit_skills codex-skill "\$HOME/.agents/skills"',
     'n=0',
     'for v in "\$d"/plugins/cache/*/*/*; do',
     '  [ -d "\$v" ] || continue',
-    // Only a plugin that config.toml names can count.
+    // Only a plugin that a config.toml names can count.
     '  k=\${v%/*}; pl=\${k##*/}; k=\${k%/*}; k="\$pl@\${k##*/}"',
-    '  grep -qF -- "\$k" "\$d/config.toml" 2>/dev/null || continue',
+    '  cat "\$d/config.toml" "\$@" 2>/dev/null | grep -qF -- "\$k" || continue',
     '  n=\$((n + 1))',
     '  [ "\$n" -le 100 ] || break',
     '  echo "${slashMarker}codex-plugin \$v"',
@@ -326,6 +359,41 @@ String codexSkillsCommand(String? cwd) {
   ].join('\n');
   return _shWithCwd(inner, cwd);
 }
+
+/// Prints the `codex-plugin-skill`s, as [_emitSkills] reads them, of each
+/// directory of [roots]: those of [codexPluginRoots], which
+/// [codexSkillsCommand] does not read.
+String codexPluginRootsCommand(List<String> roots) {
+  final inner = [
+    ..._emitSkills,
+    'for r; do emit_skills codex-plugin-skill "\$r"; done',
+    'exit 0',
+  ].join('\n');
+  return 'sh -c ${shQuote(inner)} sh${roots.map((r) => ' ${shQuote(r)}').join()}';
+}
+
+/// The skill directories that the manifests of the plugins counting in
+/// [output] of [codexSkillsCommand] name, other than `skills` and their
+/// migrated commands, which it has read: for [codexPluginRootsCommand].
+/// At most 50, and none with a control character.
+List<String> codexPluginRoots(String output) {
+  final records = _records(output);
+  final config = _CodexConfig.of(records);
+  return {
+    for (final MapEntry(key: dir, :value) in _activePlugins(
+      records,
+      config.plugins,
+    ).entries)
+      for (final root in value.roots)
+        if (root != p.posix.normalize('$dir/skills') &&
+            root != p.posix.normalize('$dir/$_migratedCommands') &&
+            !root.codeUnits.any((c) => c < 0x20 || c == 0x7f))
+          root,
+  }.take(50).toList();
+}
+
+/// Where Codex puts the skills it makes of a plugin's commands on install.
+const _migratedCommands = '.codex-plugin/migrated-command-skills';
 
 /// The skills in [output] of [codexSkillsCommand] that Codex offers, by
 /// name, typed after `$`. As in Codex:
@@ -400,26 +468,28 @@ class _CodexConfig {
     this.plugins = const {},
   });
 
-  /// Reads the `codex-config` record of [records]. As Codex, it keeps
-  /// none of `[skills]` where a value there has the wrong type.
+  /// Reads the `codex-config` record of [records], and over it the
+  /// `codex-project-config`s of trusted projects (see [_projectLayers]),
+  /// the nearest last; `[[skills.config]]` only from the first, as Codex
+  /// reads them. As Codex, it keeps none of `[skills]` where a value there
+  /// has the wrong type.
   factory _CodexConfig.of(List<_Record> records) {
     final record = records.where((r) => r.kind == 'codex-config').firstOrNull;
-    if (record == null) return const _CodexConfig();
-    final Map<String, dynamic> doc;
-    try {
-      doc = TomlDocument.parse(record.content).toMap();
-    } on Object {
-      return const _CodexConfig();
+    final user = record == null ? null : _toml(record.content);
+    if (user == null) return const _CodexConfig();
+    final doc = {...user};
+    for (final layer in _projectLayers(records, user).reversed) {
+      _mergeToml(doc, layer);
     }
     final plugins = <String>{
       if (doc['plugins'] case final Map<String, dynamic> m)
         for (final MapEntry(:key, :value) in m.entries)
           if (value case {'enabled': true}) key,
     };
-    final skills = _skillsConfig(doc['skills'], _dirname(record.path));
+    final dir = _dirname(record!.path);
     return _CodexConfig(
-      bundled: skills?.bundled ?? true,
-      rules: skills?.rules ?? const [],
+      bundled: _skillsConfig(doc['skills'], dir)?.bundled ?? true,
+      rules: _skillsConfig(user['skills'], dir)?.rules ?? const [],
       plugins: plugins,
     );
   }
@@ -447,6 +517,68 @@ class _CodexConfig {
     }
     return on;
   }
+}
+
+/// [text] as TOML, or null where it does not parse.
+Map<String, dynamic>? _toml(String text) {
+  try {
+    return TomlDocument.parse(text).toMap();
+  } on Object {
+    return null;
+  }
+}
+
+/// [over] merged into [base] as Codex merges its config layers: table by
+/// table, any other value replacing the one before. Changes no table of
+/// [base] in place.
+void _mergeToml(Map<String, dynamic> base, Map<String, dynamic> over) {
+  for (final MapEntry(:key, :value) in over.entries) {
+    if ((base[key], value) case (
+      final Map<String, dynamic> old,
+      final Map<String, dynamic> table,
+    )) {
+      _mergeToml(base[key] = {...old}, table);
+    } else {
+      base[key] = value;
+    }
+  }
+}
+
+/// The `codex-project-config`s of [records] that parse, nearest first,
+/// of the projects that [user]'s `[projects."<path>"]` trusts, as Codex
+/// looks them up: by the directory with `.codex`, with links resolved
+/// and as it is, then by the project's root, then by the main checkout of
+/// a worktree; the first with a `trust_level` decides.
+List<Map<String, dynamic>> _projectLayers(
+  List<_Record> records,
+  Map<String, dynamic> user,
+) {
+  final projects = switch (user['projects']) {
+    final Map<String, dynamic> m => m,
+    _ => const <String, dynamic>{},
+  };
+  String? realOf(int i) =>
+      i + 1 < records.length && records[i + 1].kind == 'real'
+      ? records[i + 1].path
+      : null;
+  final root = records.indexWhere((r) => r.kind == 'codex-project-root');
+  final rootKeys = [
+    if (root >= 0) ...[?realOf(root), records[root].path],
+    for (final r in records)
+      if (r.kind == 'codex-repo-root') r.path,
+  ];
+  return [
+    for (final (i, r) in records.indexed)
+      if (r.kind == 'codex-project-config' &&
+          [?realOf(i), _dirname(_dirname(r.path)), ...rootKeys]
+                  .map((k) => projects[k])
+                  .whereType<Map<String, dynamic>>()
+                  .map((e) => e['trust_level'])
+                  .whereType<String>()
+                  .firstOrNull ==
+              'trusted')
+        ?_toml(r.content),
+  ];
 }
 
 /// `[skills]` of a config in [dir], or null where a value has the wrong
@@ -575,7 +707,7 @@ List<String> _pluginSkillRoots(String dir, Object? json) {
   ];
   return [
     if (roots.isEmpty) p.posix.normalize('$dir/skills') else ...roots,
-    p.posix.normalize('$dir/.codex-plugin/migrated-command-skills'),
+    p.posix.normalize('$dir/$_migratedCommands'),
   ];
 }
 
@@ -951,26 +1083,44 @@ String _unquote(String s) {
 }
 
 /// A [SlashCommandLookup] that runs [slashCommandsCommand], or for Codex
-/// [codexSkillsCommand], on the remote host, on its own bounded exec
-/// channel. Reads at most [maxSlashOutput] bytes; a file cut inside a
+/// [codexSkillsCommand] and then, where [codexPluginRoots] names any,
+/// [codexPluginRootsCommand], on the remote host, on its own bounded exec
+/// channel each. Reads at most [maxSlashOutput] bytes; a file cut inside a
 /// character does not fail the read. Parses on another isolate: a host can
 /// have thousands of command files.
 SlashCommandLookup sshSlashCommandLookup(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 15),
 }) => (agent, cwd) async {
-  final (out, _) = await sshExec(
-    ssh,
-    switch (agent) {
-      AgentKind.claude => slashCommandsCommand(cwd),
-      AgentKind.codex => codexSkillsCommand(cwd),
-    },
-    timeout,
-    maxBytes: maxSlashOutput,
-    allowMalformed: true,
-  );
+  Future<String> run(String command) async {
+    final (out, _) = await sshExec(
+      ssh,
+      command,
+      timeout,
+      maxBytes: maxSlashOutput,
+      allowMalformed: true,
+    );
+    return out;
+  }
+
+  var out = await run(switch (agent) {
+    AgentKind.claude => slashCommandsCommand(cwd),
+    AgentKind.codex => codexSkillsCommand(cwd),
+  });
+  if (agent == AgentKind.codex) {
+    // A plugin's own skill directories take a second read.
+    final roots = await Isolate.run(_pluginRoots(out));
+    if (roots.isNotEmpty) {
+      out = '$out\n${await run(codexPluginRootsCommand(roots))}';
+    }
+  }
   return Isolate.run(_parse(agent, out, usableSlashCwd(cwd)));
 };
+
+/// [codexPluginRoots] of [out], by a closure that holds only its input, as
+/// [_parse].
+List<String> Function() _pluginRoots(String out) =>
+    () => codexPluginRoots(out);
 
 /// The parse of [out] for [agent], by a closure that holds only its input:
 /// one made in the lookup would hold the SSH client, which no isolate
