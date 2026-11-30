@@ -609,9 +609,10 @@ void main() {
         passwordId: slot,
       );
 
-      /// What a start after a crash does.
+      /// What a start after a crash does: this process no longer runs then.
       Future<void> nextStart(List<Host> hosts) async =>
-          keys.deleteLeft(await keys.leftNames(), hosts);
+          KeyStore(secrets, left: left, running: (_) => false)
+              .deleteLeft(await keys.leftNames(), hosts);
 
       test('a stored key or password stays on it until a host uses it; a '
           'crash before leaves it to the next start', () async {
@@ -621,9 +622,10 @@ void main() {
         await keys.savePassword('s2', 'pw 2');
         await keys.inUse(keyId: kept, passwordSlot: 's1');
         expect(
-          await keys.leftNames(),
+          (await keys.leftNames()).keys,
           unorderedEquals(['ssh-key.$lost', 'ssh-password.s2']),
         );
+        expect((await keys.leftNames()).values, everyElement(pid));
         expect(
           fileNamed('left-secrets.json').readAsStringSync(),
           isNot(contains('pw')),
@@ -672,8 +674,45 @@ void main() {
       test('a key stored after the list was read is not touched', () async {
         final names = await keys.leftNames();
         final fresh = await keys.generate();
-        await keys.deleteLeft(names, const []);
+        await KeyStore(
+          secrets,
+          left: left,
+          running: (_) => false,
+        ).deleteLeft(names, const []);
         expect(await keys.ids(), [fresh]);
+      });
+
+      test('what a process that still runs put on it stays: another '
+          'instance may be about to save a host with it', () async {
+        final key = await keys.generate();
+        await keys.deleteLeft(await keys.leftNames(), const []);
+        expect(await keys.ids(), [key], reason: 'this process runs');
+        await nextStart(const []);
+        expect(await keys.ids(), isEmpty);
+      });
+
+      test('a used name that a save of this run put back on stays', () async {
+        final key = await keys.generate();
+        await keys.inUse(keyId: key);
+        // An earlier run, gone now, was about to stop using it.
+        await left.update((data) => data['names'] = {'ssh-key.$key': 1});
+        final names = await keys.leftNames();
+        // This run's save is about to stop using it too.
+        await keys.mayBeUnused(keyId: key);
+        await KeyStore(
+          secrets,
+          left: left,
+          running: (_) => false,
+        ).deleteLeft(names, [keyHost(key)]);
+        expect(await keys.leftNames(), {'ssh-key.$key': pid});
+      });
+
+      test('a list that cannot be written stops what it would guard', () async {
+        fileNamed('left-secrets.json').writeAsStringSync('{not json');
+        await expectLater(keys.generate(), throwsFormatException);
+        await expectLater(keys.savePassword('s1', 'pw'), throwsFormatException);
+        await expectLater(keys.mayBeUnused(keyId: 'k'), throwsFormatException);
+        expect(secrets.values, isEmpty);
       });
 
       test('with no list it only throws', () async {

@@ -20,15 +20,18 @@ import 'ui/tailscale_check_dialog.dart';
 
 /// The stores and the connector that the screens share.
 class AppServices {
-  /// [hosts] replaces the store on hosts.json, for tests.
+  /// [hosts] replaces the store on hosts.json and [processRunning] how
+  /// [KeyStore] tells a running process, for tests.
   AppServices({
     required Directory dataDir,
     required SecretStore secrets,
     HostStore? hosts,
+    bool Function(int pid)? processRunning,
   }) : hosts = hosts ?? HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
        keys = KeyStore(
          secrets,
          left: JsonFile(File('${dataDir.path}/left-secrets.json')),
+         running: processRunning,
        ),
        knownHosts = KnownHosts(
          JsonFile(File('${dataDir.path}/known_hosts.json')),
@@ -146,6 +149,9 @@ class AppServices {
   /// tried even if one before failed; returns what could not be deleted.
   /// Throws [HostChangedException] if the saved host is no longer [host].
   Future<List<String>> removeHost(Host host) async {
+    // On the keystore's list first: a crash before the deletes leaves them
+    // to the next start.
+    await keys.mayBeUnused(keyId: host.keyId, passwordSlot: host.passwordSlot);
     await hosts.remove(host.id, expected: host);
     final left = <String>[];
     if (host.keyId case final keyId?) {
@@ -198,7 +204,7 @@ class AppServices {
 }
 
 /// What [AppServices.deleteLeft] works on.
-typedef LeftSecrets = ({List<String> names, List<Host> hosts});
+typedef LeftSecrets = ({Map<String, int> names, List<Host> hosts});
 
 /// Runs one cleanup [step] after a change that is done already. A failure
 /// is logged and adds [what] to [left], and the next step still runs.

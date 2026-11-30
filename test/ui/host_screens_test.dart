@@ -71,7 +71,13 @@ void main() {
       return probeAnswers[address]?.call() ?? Future.value(false);
     };
   });
-  tearDown(() => dir.delete(recursive: true));
+  tearDown(() async {
+    // A form that closed with the test may still delete an unsaved key,
+    // which also writes the keystore's list in dir.
+    await pumpEventQueue();
+    await services.keys.leftNames();
+    await dir.delete(recursive: true);
+  });
 
   const trusted = HostKey('ssh-ed25519', 'SHA256:the-server');
 
@@ -94,7 +100,20 @@ void main() {
       mosh: mosh,
     );
     await services.hosts.save(host);
+    await services.keys.inUse(keyId: host.keyId);
     return host;
+  }
+
+  /// What the next start of the app does with the keys and passwords left:
+  /// this process no longer runs then.
+  Future<void> nextStart() async {
+    final later = AppServices(
+      dataDir: dir,
+      secrets: secrets,
+      hosts: hosts,
+      processRunning: (_) => false,
+    );
+    await later.deleteLeft(await later.leftSecrets());
   }
 
   Future<void> pumpApp(WidgetTester tester) async {
@@ -442,7 +461,7 @@ void main() {
       unorderedEquals([host.keyId, saved.keyId]),
     );
     // The next start deletes it.
-    await services.deleteLeft(await services.leftSecrets());
+    await nextStart();
     expect(await services.keys.ids(), [saved.keyId]);
   });
 
@@ -1138,8 +1157,28 @@ void main() {
       expect(notify.syncs, [false], reason: 'its watcher stops');
       expect(find.text('No hosts yet. Add your PC.'), findsOneWidget);
       secrets.failDeletes = false;
-      await services.deleteLeft(await services.leftSecrets());
+      await nextStart();
       expect(secrets.values, isEmpty, reason: 'the next start deletes it');
+    });
+
+    testWidgets('puts its key on the list before the host goes', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      final gate = hosts.gate = Completer<void>();
+      await tester.tap(find.byTooltip('Remove host'));
+      await untilFound(tester, find.text('Remove'));
+      await tapText(tester, 'Remove');
+      await until(tester, () => hosts.waiting == 1, 'the remove');
+      // A crash now leaves the key to the next start.
+      expect((await services.keys.leftNames()).keys, ['ssh-key.${host.keyId}']);
+      hosts.gate = null;
+      gate.complete();
+      await untilGone(tester, hostField('Label'));
+      expect(secrets.values, isEmpty);
+      expect(await services.keys.leftNames(), isEmpty);
     });
 
     testWidgets('Cancel removes nothing', (tester) async {

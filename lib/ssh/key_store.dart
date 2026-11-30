@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
@@ -17,16 +18,22 @@ import 'secret_store.dart';
 /// `ssh-password.<slot>` ([Host.passwordSlot]).
 ///
 /// Keys and passwords that no saved host may use are on a list, names
-/// only: one stored but whose host is not saved yet, one a save is about
-/// to stop using, one whose delete failed. A crash or a keystore error
-/// then leaves nothing behind for good: [deleteLeft], at the next start,
-/// deletes those no saved host uses.
+/// only, each with the pid of the process that put it there: one stored
+/// but whose host is not saved yet, one a save or remove is about to stop
+/// using, one whose delete failed. A crash or a keystore error then leaves
+/// nothing behind for good: [deleteLeft], at the next start, deletes those
+/// no saved host uses, of processes that no longer run.
 class KeyStore {
-  KeyStore(this._secrets, {this._left});
+  /// [running] tells whether a process runs, for [deleteLeft].
+  KeyStore(this._secrets, {this._left, bool Function(int pid)? running})
+    : _running = running ?? _processRunning;
   final SecretStore _secrets;
 
   /// The list, `left-secrets.json`; null keeps none.
   final JsonFile? _left;
+  final bool Function(int pid) _running;
+
+  static bool _processRunning(int pid) => Directory('/proc/$pid').existsSync();
 
   static const _prefix = 'ssh-key.';
   static const _passwordPrefix = 'ssh-password.';
@@ -128,66 +135,79 @@ class KeyStore {
     if (passwordSlot != null) '$_passwordPrefix$passwordSlot',
   ];
 
-  /// Deletes [name] and takes it off the list; a failed delete puts it on
-  /// the list and still throws.
+  /// Deletes [name] and takes it off the list. A failed delete puts it on
+  /// the list if it can, and throws its own error.
   Future<void> _delete(String name) async {
     try {
       await _secrets.delete(name);
     } catch (_) {
-      await _track([name]);
+      try {
+        await _track([name]);
+      } catch (e) {
+        debugPrint('shellherd: cannot keep $name to delete later: $e');
+      }
       rethrow;
     }
     await _untrack([name]);
   }
 
-  Future<void> _track(List<String> names) => _changeList(
-    names,
-    (data) => data['names'] = {..._listed(data), ...names}.toList(),
-  );
+  /// Puts [names] on the list as this process's. It throws when the list
+  /// cannot be written: what it guards must not happen then.
+  Future<void> _track(List<String> names) async {
+    final left = _left;
+    if (left == null || names.isEmpty) return;
+    await left.update(
+      (data) =>
+          data['names'] = {..._listed(data), for (final n in names) n: pid},
+    );
+  }
 
-  Future<void> _untrack(List<String> names) => _changeList(
-    names,
-    (data) => data['names'] = [
-      for (final n in _listed(data))
-        if (!names.contains(n)) n,
-    ],
-  );
-
-  /// The list is best effort: a failure to change it is only logged.
-  Future<void> _changeList(
-    List<String> names,
-    void Function(Map<String, Object?> data) change,
-  ) async {
+  /// Takes [names] off the list; with [owners], each only while it still
+  /// has the owner it had there. A failure is only logged: the next start
+  /// sorts out a name left on it.
+  Future<void> _untrack(List<String> names, {Map<String, int>? owners}) async {
     final left = _left;
     if (left == null || names.isEmpty) return;
     try {
-      await left.update(change);
+      await left.update((data) {
+        final listed = _listed(data);
+        for (final name in names) {
+          if (owners == null || listed[name] == owners[name]) {
+            listed.remove(name);
+          }
+        }
+        data['names'] = listed;
+      });
     } catch (e) {
       debugPrint('shellherd: cannot update the list of keys to delete: $e');
     }
   }
 
-  static List<String> _listed(Map<String, Object?> data) =>
-      (data['names'] as List<Object?>? ?? const []).cast<String>();
+  static Map<String, int> _listed(Map<String, Object?> data) => {
+    ...?(data['names'] as Map<String, Object?>?)?.cast<String, int>(),
+  };
 
-  /// The names on the list now, for [deleteLeft].
-  Future<List<String>> leftNames() async {
+  /// The list now, each name with the pid that put it there, for
+  /// [deleteLeft].
+  Future<Map<String, int>> leftNames() async {
     final left = _left;
-    return left == null ? const [] : _listed(await left.read());
+    return left == null ? const {} : _listed(await left.read());
   }
 
   /// Deletes those of [names], read with [leftNames], that none of [hosts],
   /// the saved hosts, uses; a used one only leaves the list. One whose
-  /// delete fails again stays on it. [names] must be read before this run
-  /// stores anything: a key or password stored since is on the list until
-  /// its host is saved.
-  Future<void> deleteLeft(List<String> names, List<Host> hosts) async {
+  /// process still runs stays: another instance of the desktop app may be
+  /// about to save a host with it. One whose delete fails again stays too.
+  /// [names] must be read before this run stores anything.
+  Future<void> deleteLeft(Map<String, int> names, List<Host> hosts) async {
     final used = {
       for (final host in hosts) ..._namesOf(host.keyId, host.passwordSlot),
     };
-    for (final name in names) {
+    for (final MapEntry(key: name, value: owner) in names.entries) {
+      if (_running(owner)) continue;
       if (used.contains(name)) {
-        await _untrack([name]);
+        // Only as read: a save of this run may have put it back on since.
+        await _untrack([name], owners: {name: owner});
         continue;
       }
       try {
