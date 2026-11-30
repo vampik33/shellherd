@@ -1,10 +1,11 @@
 import 'dart:async';
 
+import 'agent_kind.dart';
 import 'api/hc_client.dart';
 import 'api/herdr_client.dart';
 import 'hc_snapshot.dart';
 import 'server_api.dart';
-import 'transcript/claude_sessions.dart';
+import 'transcript/agent_sessions.dart';
 
 /// Keeps a copy of the Herdr app's session current, over one link.
 ///
@@ -16,25 +17,31 @@ import 'transcript/claude_sessions.dart';
 /// herdr-core sends a heartbeat every 15 s. A stalled network ends no
 /// connection, so silence for [stallAfter] counts as a lost link.
 ///
-/// With [claudeSessions], the panes of Claude Code agents get their
-/// sessions, which herdr-core does not know: see [ClaudeSessions]. A
-/// session found or changed later marks the copy as old.
+/// With [claudeSessions] and [codexSessions], the panes of Claude Code
+/// and Codex agents get their sessions, which herdr-core does not know:
+/// see [AgentSessions]. A session found or changed later marks the copy as
+/// old.
 class HcCache extends DebouncedCache {
   HcCache(
     this._client, {
     required super.onSnapshot,
     super.debounce = const Duration(milliseconds: 150),
     this.stallAfter = defaultStallAfter,
-    ClaudeSessionLookup? claudeSessions,
+    AgentSessionLookup? claudeSessions,
+    AgentSessionLookup? codexSessions,
     Duration sessionRefresh = const Duration(seconds: 15),
   }) {
-    if (claudeSessions != null) {
-      _sessions = ClaudeSessions(
-        claudeSessions,
-        onChange: markStale,
-        refreshEvery: sessionRefresh,
-      );
-    }
+    AgentSessions? sessions(AgentSessionLookup? lookup, String name) =>
+        lookup == null
+        ? null
+        : AgentSessions(
+            lookup,
+            name: name,
+            onChange: markStale,
+            refreshEvery: sessionRefresh,
+          );
+    _claude = sessions(claudeSessions, 'Claude Code');
+    _codex = sessions(codexSessions, 'Codex');
   }
 
   /// Two heartbeats missed, and some slack.
@@ -46,7 +53,8 @@ class HcCache extends DebouncedCache {
 
   HcSubscription? _subscription;
   Timer? _stall;
-  ClaudeSessions? _sessions;
+  AgentSessions? _claude;
+  AgentSessions? _codex;
 
   @override
   Future<void> start() async {
@@ -93,14 +101,20 @@ class HcCache extends DebouncedCache {
     final terminals = await _client.terminals();
     final layout = await layoutRead;
     if (closed) return;
-    final sessions = _sessions;
-    sessions?.want({...terminals.map(claudePid).nonNulls});
+    final agents = terminals.map(agentPid).nonNulls;
+    Set<int> pids(AgentKind kind) => {
+      for (final a in agents)
+        if (a.kind == kind) a.pid,
+    };
+    _claude?.want(pids(AgentKind.claude));
+    _codex?.want(pids(AgentKind.codex));
     onSnapshot(
       hcSnapshot(
         _client.hello,
         terminals,
         layout,
-        claudeSessions: sessions?.known ?? const {},
+        claudeSessions: _claude?.known ?? const {},
+        codexSessions: _codex?.known ?? const {},
       ),
     );
   }
@@ -109,7 +123,8 @@ class HcCache extends DebouncedCache {
   Future<void> close() async {
     await super.close();
     _stall?.cancel();
-    _sessions?.close();
+    _claude?.close();
+    _codex?.close();
     await _subscription?.close();
   }
 }

@@ -12,16 +12,22 @@ import 'api/herdr_client.dart';
 /// parent, after the tab's own panes; one with no such place is left out,
 /// as the app leaves it out.
 ///
-/// A Claude Code agent's pane has its session from [claudeSessions], by
-/// the pid of the process in front of its terminal.
+/// A Claude Code or Codex agent's pane has its session from
+/// [claudeSessions] or [codexSessions], by the pid of the process in front
+/// of its terminal ([agentPid]).
 HerdrSnapshot hcSnapshot(
   HcHello hello,
   List<HcTerminal> terminals,
   HcLayout layout, {
   Map<int, String> claudeSessions = const {},
+  Map<int, String> codexSessions = const {},
 }) {
   Pane pane(HcTerminal t, String space, String tab) =>
-      _pane(t, space, tab, claudeSessions);
+      _pane(t, space, tab, switch (agentPid(t)) {
+        (kind: AgentKind.claude, :final pid) => claudeSessions[pid],
+        (kind: AgentKind.codex, :final pid) => codexSessions[pid],
+        null => null,
+      });
 
   final live = {
     for (final t in terminals)
@@ -112,12 +118,8 @@ HerdrSnapshot hcSnapshot(
   );
 }
 
-Pane _pane(
-  HcTerminal t,
-  String space,
-  String tab,
-  Map<int, String> claudeSessions,
-) => Pane(
+/// The pane of [t], with [session] its agent's session.
+Pane _pane(HcTerminal t, String space, String tab, String? session) => Pane(
   id: t.address,
   workspaceId: space,
   tabId: tab,
@@ -128,34 +130,29 @@ Pane _pane(
   title: t.title.isEmpty ? null : t.title,
   cwd: t.cwd,
   turn: t.turn,
-  agentSession: switch (claudeSessionOf(t, claudeSessions)) {
-    final session? => AgentSession(
-      agent: 'claude',
+  agentSession: switch ((AgentKind.of(t.status?.app), session)) {
+    (final AgentKind kind, final String session) => AgentSession(
+      agent: kind.name,
       kind: AgentSessionKind.id,
       value: session,
     ),
-    null => null,
+    _ => null,
   },
 );
 
-/// The pid whose Claude Code session the pane of [t] shows: the process in
-/// front of a live terminal of this machine whose agent reports as Claude
-/// Code. A terminal of another machine the core connects to (`machine/t7`)
-/// has its pid there, and its transcript too. A pid that is not a process
-/// id has none: one such pid must not stop the lookup of the others.
-int? claudePid(HcTerminal t) => switch (t.foregroundPid) {
-  final pid?
-      when pid > 0 &&
-          t.live &&
-          t.status?.app == claudeCodeApp &&
-          !t.address.contains('/') =>
-    pid,
-  _ => null,
-};
-
-/// The Claude Code session of [t] in [claudeSessions]; null without one.
-String? claudeSessionOf(HcTerminal t, Map<int, String> claudeSessions) =>
-    claudeSessions[claudePid(t)];
+/// The agent and the pid whose session the pane of [t] shows: the process
+/// in front of a live terminal of this machine whose agent reports as
+/// Claude Code or Codex. A terminal of another machine the core connects
+/// to (`machine/t7`) has its pid there, and its transcript too. A pid
+/// that is not a process id has none: one such pid must not stop the
+/// lookup of the others.
+({AgentKind kind, int pid})? agentPid(HcTerminal t) =>
+    switch ((AgentKind.of(t.status?.app), t.foregroundPid)) {
+      (final AgentKind kind, final int pid)
+          when pid > 0 && t.live && !t.address.contains('/') =>
+        (kind: kind, pid: pid),
+      _ => null,
+    };
 
 /// The state of [t] as herdr names it.
 ///

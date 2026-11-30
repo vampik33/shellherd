@@ -31,9 +31,16 @@ paths:
   reads only to find the start of a longer line), until about 18 MiB more
   have come.
 - herdr-core knows no session: `HcCache` looks it up by the terminal's
-  foreground pid in Claude Code's `~/.claude/sessions/<pid>.json`
-  (lib/herdr/transcript/claude_sessions.dart), again every 15 s for
-  `/clear`. That file is internal to Claude Code; without it the pane
+  foreground pid, again every 15 s for `/clear`, `/new` and `/resume`
+  (lib/herdr/transcript/agent_sessions.dart): for Claude Code in its
+  `~/.claude/sessions/<pid>.json` (claude_sessions.dart); for Codex by
+  the thread locks and rollouts that pid and the processes under it hold
+  open, from `/proc/<pid>/fd` or `lsof` (codex_sessions.dart). Codex
+  keeps earlier threads open after `/new` and `/resume` and opens one
+  per subagent, so the most recently active thread that is no subagent
+  counts. By default Codex runs its threads in a shared background
+  server, which no pid ties to a terminal: only `codex --no-daemon` (or
+  `daemon_auto_start` off) holds them itself. Without a session the pane
   shows its text.
 - The composer's slash commands come from one SSH exec
   (`slashCommandsCommand` in lib/herdr/transcript/slash_commands.dart)

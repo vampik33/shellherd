@@ -1,0 +1,102 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+
+/// Finds the session of an agent's process for each process in [pids] on
+/// the remote host, by pid; a process without one is left out.
+typedef AgentSessionLookup = Future<Map<int, String>> Function(List<int> pids);
+
+/// The sessions of one kind of agent (see [AgentSessionLookup]) of one link
+/// to the Herdr app, by the pid of the process in front of their terminal.
+///
+/// [want] names the pids to know. A pid is looked up when it first comes,
+/// then again every [refreshEvery] while it stays wanted: `/clear`,
+/// `/new` and `/resume` change the session in the same process, and
+/// nothing tells of that. [onChange] runs when [known] changed by a lookup. A failed lookup
+/// keeps what was known and tries again at the next refresh.
+class AgentSessions {
+  AgentSessions(
+    this._lookup, {
+    required this.name,
+    required this.onChange,
+    this.refreshEvery = const Duration(seconds: 15),
+  }) {
+    _timer = Timer.periodic(refreshEvery, (_) => unawaited(_run(all: true)));
+  }
+
+  final AgentSessionLookup _lookup;
+
+  /// The agent's name, for the log.
+  final String name;
+  final void Function() onChange;
+  final Duration refreshEvery;
+
+  late final Timer _timer;
+  final _known = <int, String>{};
+  var _wanted = <int>{};
+
+  /// Pids looked up, or being looked up, since they became wanted.
+  final _asked = <int>{};
+  var _busy = false;
+  var _closed = false;
+
+  /// The session of each wanted pid that has one.
+  Map<int, String> get known => UnmodifiableMapView(_known);
+
+  /// Sets the pids to know; drops the others, and looks up new ones.
+  void want(Set<int> pids) {
+    if (_closed) return;
+    _wanted = {...pids};
+    _known.removeWhere((pid, _) => !_wanted.contains(pid));
+    _asked.removeWhere((pid) => !_wanted.contains(pid));
+    if (_wanted.any((pid) => !_asked.contains(pid))) unawaited(_run());
+  }
+
+  /// Looks up the wanted pids not asked yet, or with [all] every wanted
+  /// pid; then the pids that became wanted meanwhile. One lookup at a time:
+  /// a refresh that comes during one waits for the next.
+  Future<void> _run({bool all = false}) async {
+    if (_busy || _closed) return;
+    _busy = true;
+    try {
+      while (!_closed) {
+        final pids = [
+          for (final pid in _wanted)
+            if (all || !_asked.contains(pid)) pid,
+        ]..sort();
+        all = false;
+        if (pids.isEmpty) return;
+        _asked.addAll(pids);
+        final Map<int, String> found;
+        try {
+          found = await _lookup(pids);
+        } catch (e) {
+          debugPrint('shellherd: $name session lookup failed: $e');
+          return;
+        }
+        if (_closed) return;
+        var changed = false;
+        for (final pid in pids) {
+          if (!_wanted.contains(pid)) continue;
+          final session = found[pid];
+          if (_known[pid] == session) continue;
+          changed = true;
+          if (session == null) {
+            _known.remove(pid);
+          } else {
+            _known[pid] = session;
+          }
+        }
+        if (changed) onChange();
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  void close() {
+    _closed = true;
+    _timer.cancel();
+  }
+}
