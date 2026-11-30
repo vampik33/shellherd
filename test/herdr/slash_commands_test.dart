@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
 
@@ -754,7 +755,184 @@ void main() {
     });
   });
 
-  group('slashQuery', () {
+  group('codexSkillsCommand', () {
+    test('passes an absolute cwd as one argument, and no other', () {
+      expect(
+        codexSkillsCommand("/w/it's here"),
+        endsWith(r" sh '/w/it'\''s here'"),
+      );
+      for (final cwd in [null, 'rel/dir', r'/w/back\slash', '/w/new\nline']) {
+        expect(codexSkillsCommand(cwd), endsWith("' sh"), reason: '$cwd');
+      }
+    });
+
+    test('the script has no backslash inside quotes, where fish reads it', () {
+      expect(
+        codexSkillsCommand(null).replaceAll(r"'\''", ''),
+        isNot(contains(r'\')),
+      );
+    });
+
+    group('run by sh', () {
+      late Directory root;
+      late Directory codex;
+      late Directory home;
+
+      void put(String path, String content) => File(path)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(content);
+      void skill(String dir, {String? name, String? description = 'd'}) => put(
+        '$dir/SKILL.md',
+        [
+          '---',
+          if (name != null) 'name: $name',
+          if (description != null) 'description: $description',
+          '---',
+          'body',
+        ].join('\n'),
+      );
+
+      setUp(() async {
+        root = await Directory.systemTemp.createTemp('shellherd-skills-');
+        codex = Directory('${root.path}/codex')..createSync();
+        home = Directory('${root.path}/home')..createSync();
+      });
+      tearDown(() => root.delete(recursive: true));
+
+      Future<List<SlashCommand>> run(String? cwd) async {
+        final r = await Process.run(
+          'sh',
+          ['-c', codexSkillsCommand(cwd)],
+          environment: {'CODEX_HOME': codex.path, 'HOME': home.path},
+        );
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        return parseCodexSkills(r.stdout as String);
+      }
+
+      test('finds the user\'s, the system\'s and the project\'s skills up to '
+          'the root of its repository, as Codex does', () async {
+        final c = codex.path;
+        skill('$c/skills/mine', name: 'mine', description: 'Mine');
+        skill('$c/skills/.system/imagegen', name: '"imagegen"');
+        skill('$c/skills/nested/deep', name: 'deep');
+        skill('$c/skills/unnamed');
+        skill('$c/skills/nodesc', name: 'nodesc', description: null);
+        skill('$c/skills/spaced', name: 'has space');
+        skill('${root.path}/elsewhere/linked', name: 'linked');
+        Link('$c/skills/linked').createSync('${root.path}/elsewhere/linked');
+        skill('${home.path}/.agents/skills/agents', name: 'agents');
+        final repo = "${root.path}/top/my repo's";
+        Directory('$repo/.git').createSync(recursive: true);
+        skill('${root.path}/top/.agents/skills/above', name: 'above');
+        skill('$repo/.agents/skills/atroot', name: 'atroot');
+        skill('$repo/.codex/skills/codexdir', name: 'codexdir');
+        skill('$repo/sub/.agents/skills/here', name: 'here');
+        // The project's skill comes first: it is nearer.
+        skill('$repo/sub/.agents/skills/mine2', name: 'mine', description: 'P');
+        final cwd = '$repo/sub/deeper';
+        Directory(cwd).createSync(recursive: true);
+
+        final skills = await run(cwd);
+        expect(_names(skills), [
+          'agents',
+          'atroot',
+          'codexdir',
+          'deep',
+          'here',
+          'imagegen',
+          'linked',
+          'mine',
+          'unnamed',
+        ]);
+        expect(
+          skills.firstWhere((s) => s.name == 'mine'),
+          const SlashCommand('mine', description: 'P', sign: r'$'),
+        );
+        expect(_names(await run(null)), [
+          'agents',
+          'deep',
+          'imagegen',
+          'linked',
+          'mine',
+          'unnamed',
+        ]);
+      });
+
+      test('outside a repository, only the directory itself', () async {
+        skill('${root.path}/a/.agents/skills/up', name: 'up');
+        skill('${root.path}/a/b/.agents/skills/here', name: 'here');
+        expect(_names(await run('${root.path}/a/b')), ['here']);
+      });
+
+      test('no skills, or a directory that is gone', () async {
+        expect(await run('/'), isEmpty);
+        expect(await run('${root.path}/missing'), isEmpty);
+      });
+    });
+  });
+
+  group('parseCodexSkills', () {
+    test('skills only, typed after a dollar sign; the first of a name', () {
+      final out = [
+        _rec('codex-skill', '/c/skills/b/SKILL.md', 'name: b\ndescription: B'),
+        _rec('codex-skill', '/p/skills/x/SKILL.md', 'description: dir'),
+        _rec('codex-skill', '/c/skills/a/SKILL.md', 'name: a\ndescription: 1'),
+        _rec('codex-skill', '/d/skills/a/SKILL.md', 'name: a\ndescription: 2'),
+        _rec('codex-skill', '/c/skills/n/SKILL.md', 'name: n'),
+        _rec(
+          'codex-skill',
+          '/c/skills/s/SKILL.md',
+          'name: a b\ndescription: s',
+        ),
+        _rec('codex-skill', '/c/skills/o/other.md', 'name: o\ndescription: o'),
+        _rec('user-skill', '/c/skills/u/SKILL.md', 'name: u\ndescription: u'),
+      ].join('\n');
+      expect(parseCodexSkills(out), const [
+        SlashCommand('a', description: '1', sign: r'$'),
+        SlashCommand('b', description: 'B', sign: r'$'),
+        SlashCommand('x', description: 'dir', sign: r'$'),
+      ]);
+    });
+
+    test('random output: every skill can be typed, once each', () {
+      final random = Random(9);
+      const pieces = [
+        'shellherd-slash codex-skill /c/skills/a/SKILL.md\n',
+        'shellherd-slash codex-skill /c/SKILL.md\n',
+        'shellherd-slash codex-skill SKILL.md\n',
+        'shellherd-slash codex-skill /x y/SKILL.md\n',
+        '| name: ',
+        '| description: ',
+        '| name: "',
+        'a',
+        ' ',
+        ':',
+        '\$',
+        '/',
+        '\n',
+        '---',
+        'é',
+        '\u0000',
+      ];
+      for (var round = 0; round < 2000; round++) {
+        final out = StringBuffer();
+        for (var i = random.nextInt(40); i > 0; i--) {
+          out.write(pieces[random.nextInt(pieces.length)]);
+        }
+        final skills = parseCodexSkills('$out');
+        for (final s in skills) {
+          expect(slashCommandName.hasMatch(s.name), isTrue, reason: '$out');
+          expect(s.sign, r'$');
+          expect(s.description.trim(), isNotEmpty);
+          expect(s.description, isNot(contains('\n')));
+        }
+        expect(_names(skills).toSet().length, skills.length);
+      }
+    });
+  });
+
+  group('menuQuery', () {
+    String? slashQuery(String text) => menuQuery(text, AgentKind.claude)?.query;
     test('a slash and a name being typed', () {
       expect(slashQuery('/'), '');
       expect(slashQuery('/comp'), 'comp');
@@ -773,6 +951,15 @@ void main() {
         expect(slashQuery(text), isNull, reason: text);
       }
     });
+    test('for Codex, also a dollar sign and a skill\'s name', () {
+      expect(menuQuery('/', AgentKind.codex), (sign: '/', query: ''));
+      expect(menuQuery(r'$', AgentKind.codex), (sign: r'$', query: ''));
+      expect(menuQuery(r'$ima', AgentKind.codex), (sign: r'$', query: 'ima'));
+      for (final text in [r'$ima ', r'$a b', r' $a', r'$a/b']) {
+        expect(menuQuery(text, AgentKind.codex), isNull, reason: text);
+      }
+      expect(menuQuery(r'$ima', AgentKind.claude), isNull);
+    });
   });
 
   test('recentSlashCommands: the latest first, once each, only prompts', () {
@@ -784,9 +971,18 @@ void main() {
       const ChatPrompt('plain'),
       const ChatPrompt('/compact'),
     ];
-    expect(recentSlashCommands(items), ['compact', 'review']);
-    expect(recentSlashCommands(items, max: 1), ['compact']);
+    expect(recentSlashCommands(items), ['/compact', '/review']);
+    expect(recentSlashCommands(items, max: 1), ['/compact']);
     expect(recentSlashCommands(const []), isEmpty);
+    expect(
+      recentSlashCommands(const [
+        ChatPrompt(r'$imagegen a cat'),
+        ChatPrompt(r'$5 is the price'),
+        ChatPrompt('/compact'),
+        ChatPrompt(r'$ no name'),
+      ]),
+      ['/compact', r'$5', r'$imagegen'],
+    );
   });
 
   group('slashMatches', () {
@@ -798,7 +994,7 @@ void main() {
     ];
 
     test('all: found first, then the built-ins; one per name', () {
-      final all = slashMatches('', found);
+      final all = slashMatches('', found, agent: AgentKind.claude);
       expect(_names(all), [
         'mine',
         'codex:review',
@@ -815,24 +1011,31 @@ void main() {
 
     test('starts with, then a part after a colon, then contains; any '
         'case', () {
-      expect(_names(slashMatches('REV', found)), [
+      expect(_names(slashMatches('REV', found, agent: AgentKind.claude)), [
         'review',
         'codex:review',
         'security-review',
       ]);
-      expect(_names(slashMatches('re', found)), [
+      expect(_names(slashMatches('re', found, agent: AgentKind.claude)), [
         'review',
         'codex:review',
         'compare',
         'security-review',
       ]);
-      expect(slashMatches('zzz', found), isEmpty);
+      expect(slashMatches('zzz', found, agent: AgentKind.claude), isEmpty);
     });
 
     test('recent ones first in each group; unknown recent ones do not '
         'show', () {
       expect(
-        _names(slashMatches('c', found, recent: ['model', 'compact', 'clear'])),
+        _names(
+          slashMatches(
+            'c',
+            found,
+            agent: AgentKind.claude,
+            recent: ['/model', '/compact', '/clear'],
+          ),
+        ),
         [
           'compact',
           'clear',
@@ -845,13 +1048,68 @@ void main() {
     });
   });
 
+  group('slashMatches for Codex', () {
+    const skills = [
+      SlashCommand('imagegen', description: 'images', sign: r'$'),
+      SlashCommand('review', description: 'a skill', sign: r'$'),
+      SlashCommand('compact-notes', sign: r'$'),
+    ];
+    List<String> typed(List<SlashCommand> commands) => [
+      for (final c in commands) c.typed,
+    ];
+
+    test('after a slash: the built-ins, then the skills; a skill does not '
+        'hide a command of its name', () {
+      expect(typed(slashMatches('', skills, agent: AgentKind.codex)), [
+        '/clear',
+        '/compact',
+        '/init',
+        '/review',
+        r'$imagegen',
+        r'$review',
+        r'$compact-notes',
+      ]);
+      expect(typed(slashMatches('comp', skills, agent: AgentKind.codex)), [
+        '/compact',
+        r'$compact-notes',
+      ]);
+    });
+
+    test('after a dollar sign: only the skills, the recent first', () {
+      expect(
+        typed(
+          slashMatches(
+            '',
+            skills,
+            agent: AgentKind.codex,
+            sign: r'$',
+            recent: [r'$review', '/compact'],
+          ),
+        ),
+        [r'$review', r'$imagegen', r'$compact-notes'],
+      );
+      expect(
+        slashMatches('zzz', skills, agent: AgentKind.codex, sign: r'$'),
+        isEmpty,
+      );
+    });
+
+    test('Codex has no /goal, /plan, /side nor /new, and no Claude Code '
+        'commands', () {
+      final names = _names(slashMatches('', const [], agent: AgentKind.codex));
+      for (final name in ['goal', 'plan', 'side', 'new', 'context', 'model']) {
+        expect(names, isNot(contains(name)));
+      }
+    });
+  });
+
   group('SlashCommands', () {
     late DateTime now;
     late List<String?> asked;
     late Completer<List<SlashCommand>> answer;
     late SlashCommands commands;
 
-    Future<List<SlashCommand>> lookup(String? cwd) {
+    Future<List<SlashCommand>> lookup(AgentKind agent, String? cwd) {
       asked.add(cwd);
       return answer.future;
     }
@@ -870,30 +1128,32 @@ void main() {
         'directory', () async {
       var notified = 0;
       commands.addListener(() => notified++);
-      commands.want(null, '/p');
+      commands.want(null, AgentKind.claude, '/p');
       expect(asked, isEmpty);
-      commands.want(lookup, '/p');
-      commands.want(lookup, '/p');
+      commands.want(lookup, AgentKind.claude, '/p');
+      commands.want(lookup, AgentKind.claude, '/p');
       expect(asked, ['/p']);
       expect(commands.loading, isTrue);
       answer.complete(const [SlashCommand('a')]);
       await settle();
       expect(commands.loading, isFalse);
-      expect(commands.found, const [SlashCommand('a')]);
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
       expect(notified, 2);
 
-      commands.want(lookup, '/p');
+      commands.want(lookup, AgentKind.claude, '/p');
       now = now.add(const Duration(seconds: 59));
-      commands.want(lookup, '/p');
+      commands.want(lookup, AgentKind.claude, '/p');
       expect(asked, ['/p']);
       now = now.add(const Duration(seconds: 1));
       answer = Completer();
-      commands.want(lookup, '/p');
+      commands.want(lookup, AgentKind.claude, '/p');
       expect(asked, ['/p', '/p']);
       answer.complete(const []);
       await settle();
       answer = Completer();
-      commands.want(lookup, '/q');
+      commands.want(lookup, AgentKind.claude, '/q');
       expect(asked, ['/p', '/p', '/q']);
       answer.complete(const []);
       await settle();
@@ -901,41 +1161,188 @@ void main() {
 
     test('a failed read keeps what was found for the same directory, not '
         'for another, and is tried again when old', () async {
-      commands.want(lookup, '/p');
+      commands.want(lookup, AgentKind.claude, '/p');
       answer.complete(const [SlashCommand('a')]);
       await settle();
       now = now.add(const Duration(minutes: 1));
       answer = Completer()..completeError(StateError('down'));
-      commands.want(lookup, '/p');
+      commands.want(lookup, AgentKind.claude, '/p');
       await settle();
       expect(commands.failed, isTrue);
-      expect(commands.found, const [SlashCommand('a')]);
-      commands.want(lookup, '/p');
+      expect(commands.foundFor(AgentKind.claude, '/p'), const [
+        SlashCommand('a'),
+      ]);
+      commands.want(lookup, AgentKind.claude, '/p');
       expect(asked.length, 2);
 
       answer = Completer();
-      commands.want(lookup, '/q');
-      expect(commands.found, isEmpty, reason: 'not the commands of /p');
+      commands.want(lookup, AgentKind.claude, '/q');
+      expect(
+        commands.foundFor(AgentKind.claude, '/q'),
+        isEmpty,
+        reason: 'not the commands of /p',
+      );
       answer.completeError(StateError('down'));
       await settle();
-      expect(commands.found, isEmpty);
+      expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
       expect(commands.failed, isTrue);
 
       now = now.add(const Duration(minutes: 1));
       answer = Completer()..complete(const [SlashCommand('b')]);
-      commands.want(lookup, '/q');
+      commands.want(lookup, AgentKind.claude, '/q');
       await settle();
       expect(commands.failed, isFalse);
-      expect(commands.found, const [SlashCommand('b')]);
+      expect(commands.foundFor(AgentKind.claude, '/q'), const [
+        SlashCommand('b'),
+      ]);
+    });
+
+    test('another agent in the same directory reads again, and starts with '
+        'none found', () async {
+      final agents = <AgentKind>[];
+      Future<List<SlashCommand>> byAgent(AgentKind agent, String? cwd) {
+        agents.add(agent);
+        return answer.future;
+      }
+
+      commands.want(byAgent, AgentKind.claude, '/p');
+      answer.complete(const [SlashCommand('a')]);
+      await settle();
+      answer = Completer();
+      commands.want(byAgent, AgentKind.codex, '/p');
+      expect(agents, [AgentKind.claude, AgentKind.codex]);
+      expect(commands.foundFor(AgentKind.codex, '/p'), isEmpty);
+      answer.complete(const [SlashCommand('s', sign: r'$')]);
+      await settle();
+      expect(commands.foundFor(AgentKind.codex, '/p'), const [
+        SlashCommand('s', sign: r'$'),
+      ]);
+      commands.want(byAgent, AgentKind.codex, '/p');
+      expect(agents, hasLength(2), reason: 'still current');
     });
 
     test('a read that ends after dispose changes nothing', () async {
       final other = SlashCommands();
-      other.want(lookup, '/p');
+      other.want(lookup, AgentKind.claude, '/p');
       other.dispose();
       answer.complete(const [SlashCommand('a')]);
       await settle();
-      expect(other.found, isEmpty);
+      expect(other.foundFor(AgentKind.claude, '/p'), isEmpty);
+    });
+
+    group('asked for another agent or directory during a read', () {
+      late List<(AgentKind, String?)> asks;
+      late List<Completer<List<SlashCommand>>> answers;
+
+      Future<List<SlashCommand>> queued(AgentKind agent, String? cwd) {
+        asks.add((agent, cwd));
+        answers.add(Completer());
+        return answers.last.future;
+      }
+
+      setUp(() {
+        asks = [];
+        answers = [];
+      });
+
+      test('shows none of what is read, and reads it after', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        now = now.add(const Duration(minutes: 1));
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.codex, '/p');
+        expect(asks, hasLength(2), reason: 'one read at a time');
+        expect(commands.foundFor(AgentKind.codex, '/p'), isEmpty);
+        expect(commands.loading, isTrue);
+
+        answers[1].complete(const [SlashCommand('b')]);
+        await settle();
+        expect(
+          commands.foundFor(AgentKind.codex, '/p'),
+          isEmpty,
+          reason: "Claude Code's",
+        );
+        expect(commands.foundFor(AgentKind.claude, '/p'), const [
+          SlashCommand('b'),
+        ]);
+        expect(asks, [
+          (AgentKind.claude, '/p'),
+          (AgentKind.claude, '/p'),
+          (AgentKind.codex, '/p'),
+        ]);
+        expect(commands.loading, isTrue);
+
+        answers[2].complete(const [SlashCommand('s', sign: r'$')]);
+        await settle();
+        expect(commands.loading, isFalse);
+        expect(commands.foundFor(AgentKind.codex, '/p'), const [
+          SlashCommand('s', sign: r'$'),
+        ]);
+      });
+
+      test('the read that ends is not shown for the one asked for', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.claude, '/q');
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+        expect(asks.last, (AgentKind.claude, '/q'));
+        answers[1].complete(const []);
+        await settle();
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+      });
+
+      test('only the last asked for is read after, and none when it is the '
+          'one being read', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.claude, '/q');
+        commands.want(queued, AgentKind.claude, '/r');
+        answers[0].complete(const []);
+        await settle();
+        expect(asks, [(AgentKind.claude, '/p'), (AgentKind.claude, '/r')]);
+
+        answers[1].complete(const []);
+        await settle();
+        commands.want(queued, AgentKind.claude, '/q');
+        commands.want(queued, AgentKind.claude, '/r');
+        commands.want(queued, AgentKind.claude, '/q');
+        answers[2].complete(const []);
+        await settle();
+        expect(asks, hasLength(3));
+        expect(commands.loading, isFalse);
+      });
+
+      test('a failed read of another leaves it with none found', () async {
+        commands.want(queued, AgentKind.claude, '/p');
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        now = now.add(const Duration(minutes: 1));
+        commands.want(queued, AgentKind.claude, '/p');
+        commands.want(queued, AgentKind.claude, '/q');
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+        answers[1].completeError(StateError('down'));
+        await settle();
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+        expect(commands.foundFor(AgentKind.claude, '/p'), const [
+          SlashCommand('a'),
+        ]);
+        expect(asks.last, (AgentKind.claude, '/q'));
+        answers[2].completeError(StateError('down'));
+        await settle();
+        expect(commands.failed, isTrue);
+        expect(commands.foundFor(AgentKind.claude, '/q'), isEmpty);
+      });
+
+      test('none is read after dispose', () async {
+        final other = SlashCommands();
+        other.want(queued, AgentKind.claude, '/p');
+        other.want(queued, AgentKind.claude, '/q');
+        other.dispose();
+        answers[0].complete(const [SlashCommand('a')]);
+        await settle();
+        expect(asks, hasLength(1));
+      });
     });
   });
 }

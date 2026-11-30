@@ -167,8 +167,8 @@ class OpenLink {
   /// Reads earlier parts of agent transcripts; null where the link cannot.
   final TranscriptRangeReader? transcriptRanges;
 
-  /// Finds Claude Code's slash commands on the host; null where the link
-  /// cannot.
+  /// Finds an agent's slash commands, and Codex's skills, on the host;
+  /// null where the link cannot.
   final SlashCommandLookup? slashCommands;
 
   final CacheFactory cache;

@@ -76,7 +76,7 @@ class SlashMenu extends StatelessWidget {
             TextSpan(
               children: [
                 TextSpan(
-                  text: '/${c.name}',
+                  text: c.typed,
                   style: const TextStyle(
                     fontFamily: monoFont,
                     fontWeight: FontWeight.w600,
