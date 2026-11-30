@@ -148,13 +148,31 @@ need() { # $1 = step, rest = programs
 
 # ---------------------------------------------------------------- the sandbox
 
+# The listening Unix sockets of the host that the box would still show: those with a path,
+# resolved, outside /tmp, /run and the masks (which the box replaces), and reachable by
+# this user, such as a herdr-core whose config moves its socket. A socket with a path
+# crosses a network namespace. One per line.
+host_sockets() {
+  local p r m
+  awk '$4 == "00010000" && $8 ~ "^/" {
+    p = $0; for (i = 0; i < 7; i++) sub(/^ *[^ ]+ +/, "", p); print p }' /proc/net/unix |
+    while IFS= read -r p; do
+      r=$(realpath -e -- "$p" 2>/dev/null) && [ -S "$r" ] || continue
+      case "$r" in /tmp/* | /run/*) continue ;; esac
+      for m in "${masks[@]}"; do
+        case "$r" in "$m"/* | "$(realpath -m -- "$m")"/*) continue 2 ;; esac
+      done
+      printf '%s\n' "$r"
+    done | sort -u
+}
+
 # Runs a command in a bubblewrap sandbox: no network (and --tmpfs /run hides the Unix
-# sockets that cross a network namespace), own pid namespace killed with this script,
-# private /tmp, /run and /run/user/<uid>, the user's herdr, herdr-core, keyring and app
-# data hidden. The gid inside is the tty group's, so a pty from the private devpts needs
-# no chown (sshd fails without it).
+# sockets that cross a network namespace; /dev/null goes over the host's other ones),
+# own pid namespace killed with this script, private /tmp, /run and /run/user/<uid>, the
+# user's herdr, herdr-core, keyring and app data hidden. The gid inside is the tty
+# group's, so a pty from the private devpts needs no chown (sshd fails without it).
 box() {
-  local tty_gid d v
+  local tty_gid d v s sockets
   local -a args unset=(-u DBUS_SESSION_BUS_ADDRESS -u DISPLAY -u WAYLAND_DISPLAY -u SSH_AUTH_SOCK)
   tty_gid=$(getent group tty | cut -d: -f3)
   args=(--unshare-user --gid "${tty_gid:-5}" --unshare-net --unshare-pid --die-with-parent
@@ -164,10 +182,15 @@ box() {
     [ -d "$d" ] && args+=(--perms 0700 --tmpfs "$d")
   done
   args+=(--bind "$repo" "$repo" --chdir "$repo") # a checkout under /tmp stays visible
+  sockets=$(host_sockets)
+  while IFS= read -r s; do
+    [ -z "$s" ] || args+=(--ro-bind /dev/null "$s")
+  done <<<"$sockets"
   for v in $(compgen -e); do
     case "$v" in HC_*) unset+=(-u "$v") ;; esac
   done
-  exec env "${unset[@]}" XDG_RUNTIME_DIR="/run/user/$uid" bwrap "${args[@]}" -- "$@"
+  exec env "${unset[@]}" XDG_RUNTIME_DIR="/run/user/$uid" SHELLHERD_VERIFY_SOCKETS="$sockets" \
+    bwrap "${args[@]}" -- "$@"
 }
 
 # Inside the box: what must hold before anything runs there.
@@ -180,11 +203,17 @@ box_check() {
     [ -z "$(ls -A "$p")" ] || { echo "REASON: $p is visible"; exit 1; }
   done
   [ ! -e /run/docker.sock ] || { echo "REASON: /run/docker.sock is visible"; exit 1; }
+  local n=0
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ ! -S "$p" ] || { echo "REASON: the host's socket $p is visible"; exit 1; }
+    n=$((n + 1))
+  done <<<"${SHELLHERD_VERIFY_SOCKETS:-}"
   if timeout 5 bash -c 'exec 3<>/dev/tcp/192.0.2.1/80' 2>/dev/null; then
     echo "REASON: an outside address answered"
     exit 1
   fi
-  echo "box: marker, empty /run/user/$uid, ${#masks[@]} masks checked, no docker socket, no network"
+  echo "box: marker, empty /run/user/$uid, ${#masks[@]} masks checked, $n host sockets covered, no docker socket, no network"
 }
 
 # Inside the box, under xvfb-run and dbus-run-session: the run test.
