@@ -50,7 +50,7 @@ void main() {
     bool exactFirst = false,
     SlashCommandLookup? slashCommands,
     String paneId = 'w1:p1',
-    TextEditingController? draft,
+    PaneDraft? draft,
   }) async {
     link = FakeLink(session ?? _session(), screens?.open, null, slashCommands);
     herdr().paneText = '\x1b[31mred line\x1b[0m\r\nlast line';
@@ -293,7 +293,7 @@ void main() {
 
     testWidgets('a draft that starts with a slash reads the host\'s '
         'commands', (tester) async {
-      final draft = TextEditingController(text: '/mi');
+      final draft = PaneDraft(text: '/mi');
       addTearDown(draft.dispose);
       await open(
         tester,

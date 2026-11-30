@@ -1147,6 +1147,51 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a prompt that lands after its pane was left leaves no draft', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p2');
+      await untilFound(tester, find.byType(PaneScreen));
+      final hold = herdr.holdInput = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'sent late');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+      await tester.pageBack();
+      await untilGone(tester, find.byType(PaneScreen));
+      herdr.holdInput = null;
+      hold.complete();
+      await tester.tap(find.text('Codex CLI'));
+      await untilFound(tester, find.byType(PaneScreen));
+      String typed() =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+      await until(tester, () => typed().isEmpty, 'the sent text to go');
+      expect(herdr.inputs.single.$2['text'], 'sent late');
+      await close(tester);
+    });
+
+    testWidgets('a prompt that lands after the screen went clears nothing', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p2');
+      await untilFound(tester, find.byType(PaneScreen));
+      final hold = herdr.holdInput = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'sent late');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+      final channel = herdr.dialer.channels.singleWhere(
+        (c) => c.sent.firstOrNull?['method'] == 'agent.prompt',
+      );
+      // The drafts go with the screen.
+      await tester.pumpWidget(const SizedBox());
+      hold.complete();
+      await until(tester, () => channel.closed, 'the reply');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+
     testWidgets('the open pane stays when its agent quits during the dialog', (
       tester,
     ) async {

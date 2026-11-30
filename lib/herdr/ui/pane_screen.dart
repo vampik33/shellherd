@@ -42,6 +42,22 @@ const _paneKeys = [
 /// The answers to the numbered question of a blocked agent.
 const _answerKeys = [('1', '1'), ('2', '2'), ('3', '3'), ('esc', 'esc')];
 
+/// What the user typed in a pane, kept by the screen below while the pane
+/// is closed. A send that lands after the pane closed clears it, unless it
+/// is [disposed].
+class PaneDraft extends TextEditingController {
+  PaneDraft({super.text});
+
+  bool get disposed => _disposed;
+  var _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
 /// One pane of the herdr session: its text, and input to it.
 class PaneScreen extends StatefulWidget {
   const PaneScreen({
@@ -80,8 +96,9 @@ class PaneScreen extends StatefulWidget {
   final VoidCallback? onDisconnect;
 
   /// The text being typed, when the screen below keeps it while the pane
-  /// is closed. A send that herdr took empties it.
-  final TextEditingController? draft;
+  /// is closed. A send that herdr took empties it, also after the pane
+  /// closed.
+  final PaneDraft? draft;
 
   /// The server's name in messages: herdr, or the Herdr app.
   final String server;
@@ -410,8 +427,12 @@ class _PaneScreenState extends State<PaneScreen> {
       final sent = await _guarded(
         () => _sender.prompt(text, toAgent: pane?.agent != null),
       );
-      // The user may have typed on while it was on its way.
-      if (mounted && sent && _composer.text == text) _composer.clear();
+      // The user may have typed on while it was on its way. The draft of
+      // the screen below outlives this one: the text it sent must not wait
+      // there for the next visit.
+      final draft = widget.draft;
+      final kept = mounted || (draft != null && !draft.disposed);
+      if (kept && sent && _composer.text == text) _composer.clear();
     } finally {
       if (mounted) setState(() => _sending = false);
     }

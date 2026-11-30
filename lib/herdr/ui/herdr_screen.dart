@@ -77,7 +77,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
   var _paneKey = GlobalKey();
 
   /// What the user typed in each pane, kept while another one is open.
-  final _drafts = <String, TextEditingController>{};
+  final _drafts = <String, PaneDraft>{};
 
   /// A change of spaces or agents is on its way; no other starts.
   var _busy = false;
@@ -379,7 +379,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
 
   Widget _paneScreen(String paneId, {required bool wide}) => PaneScreen(
     key: _paneKey,
-    draft: _drafts.putIfAbsent(paneId, TextEditingController.new),
+    draft: _drafts.putIfAbsent(paneId, PaneDraft.new),
     connection: _link,
     paneId: paneId,
     onShown: (shown) => widget.onPaneShown?.call(paneId, shown),
