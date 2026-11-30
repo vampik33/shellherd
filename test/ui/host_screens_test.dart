@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart' show OpenSSHKeyPair, SSHKeyPair;
@@ -526,6 +527,91 @@ void main() {
     await until(tester, () => secrets.values.length == 1, 'the old key gone');
     final saved = (await services.hosts.list()).single;
     expect(await services.keys.ids(), [saved.keyId]);
+  });
+
+  group('a tapped notification during an action', () {
+    /// What openPane does to the screens open now: it pops them all, also
+    /// a form that is busy.
+    void popToList() =>
+        services.navigatorKey.currentState!.popUntil((r) => r.isFirst);
+
+    Future<void> release(WidgetTester tester, Completer<void> gate) async {
+      secrets.writeGate = null;
+      gate.complete();
+      await until(tester, () => secrets.waitingWrites == 0, 'the write');
+    }
+
+    testWidgets('leaves no key that Generate was storing', (tester) async {
+      await pumpApp(tester);
+      await openAddForm(tester);
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Generate key');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      popToList();
+      await untilGone(tester, hostField('Label'));
+      await release(tester, gate);
+      await until(tester, () => secrets.values.isEmpty, 'the key deleted');
+    });
+
+    testWidgets('leaves no key that Import was storing', (tester) async {
+      final id = await services.keys.generate();
+      final pem = pemOf(id);
+      await services.keys.delete(id);
+      await pumpApp(tester);
+      await openAddForm(tester);
+      await tapText(tester, 'Import key');
+      await untilFound(tester, find.text('Private key (PEM text)'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Private key (PEM text)'),
+        pem,
+      );
+      final gate = secrets.writeGate = Completer<void>();
+      await tapText(tester, 'Import');
+      await until(tester, () => secrets.waitingWrites == 1, 'the key write');
+      popToList();
+      await untilGone(tester, hostField('Label'));
+      await release(tester, gate);
+      await until(tester, () => secrets.values.isEmpty, 'the key deleted');
+    });
+
+    testWidgets(
+      'keeps the new key of a host that Save was saving',
+      skip: Process.runSync('sh', ['-c', 'command -v python3']).exitCode != 0,
+      (tester) async {
+        final host = await savedHost();
+        await pumpApp(tester);
+        await openEdit(tester, host);
+        await tapText(tester, 'Generate key');
+        await untilFound(tester, find.text('Replace'));
+        await tapText(tester, 'Replace');
+        await until(tester, () => secrets.values.length == 2, 'the new key');
+        await untilGone(tester, find.text('Replace'));
+        final newKey = (await services.keys.ids()).singleWhere(
+          (id) => id != host.keyId,
+        );
+
+        final holder = await _holdHostsFile(dir);
+        addTearDown(holder.kill);
+        await tapText(tester, 'Save');
+        await until(
+          tester,
+          () => tester.widget<TextButton>(saveButton()).onPressed == null,
+          'the save to start',
+        );
+        popToList();
+        await untilGone(tester, hostField('Label'));
+        holder.kill();
+        await holder.exitCode;
+        await until(
+          tester,
+          () =>
+              secrets.values.keys.toSet().containsAll({'ssh-key.$newKey'}) &&
+              secrets.values.length == 1,
+          'only the new key left',
+        );
+        expect((await services.hosts.list()).single.keyId, newKey);
+      },
+    );
   });
 
   group('import', () {
@@ -1399,13 +1485,25 @@ void main() {
   });
 }
 
-/// An in-memory store whose reads can wait or fail, and whose deletes can
-/// fail.
+/// An in-memory store whose reads and writes can wait, whose reads can
+/// fail, and whose deletes can fail.
 class _ControlledSecrets extends MemorySecretStore {
   Completer<void>? readGate;
   bool failReads = false;
   Object readError = StateError('read failed');
   bool failDeletes = false;
+  Completer<void>? writeGate;
+
+  /// Writes that have not reached the store yet.
+  int waitingWrites = 0;
+
+  @override
+  Future<void> write(String key, String value) async {
+    waitingWrites++;
+    await writeGate?.future;
+    await super.write(key, value);
+    waitingWrites--;
+  }
 
   @override
   Future<String?> read(String key) async {
@@ -1419,6 +1517,24 @@ class _ControlledSecrets extends MemorySecretStore {
     if (failDeletes) throw StateError('delete failed');
     await super.delete(key);
   }
+}
+
+/// Holds the lock of hosts.json in [dir] from another process, as a second
+/// instance of the desktop app can: a save waits until the process ends.
+Future<Process> _holdHostsFile(Directory dir) async {
+  final holder = await Process.start('python3', [
+    '-c',
+    'import fcntl, sys\n'
+        'f = open(sys.argv[1], "a")\n'
+        'fcntl.lockf(f, fcntl.LOCK_EX)\n'
+        'print("locked", flush=True)\n'
+        'sys.stdin.read()\n',
+    '${dir.path}/hosts.json.lock',
+  ]);
+  await holder.stdout
+      .transform(utf8.decoder)
+      .firstWhere((s) => s.contains('locked'));
+  return holder;
 }
 
 /// Makes the next write of hosts.json in [dir] fail: a directory takes the

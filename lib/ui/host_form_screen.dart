@@ -126,9 +126,10 @@ class _HostFormScreenState extends State<HostFormScreen> {
 
   @override
   void dispose() {
-    for (final key in _unsavedKeys) {
-      _services.keys.delete(key).ignore();
-    }
+    // A tapped notification closes the form also while an action runs; the
+    // action may still store a key or give one to the host. Its end then
+    // deletes what is left.
+    if (!_busy) _deleteUnsavedKeys();
     _label.dispose();
     _address.dispose();
     _port.dispose();
@@ -136,6 +137,12 @@ class _HostFormScreenState extends State<HostFormScreen> {
     _moshServer.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  void _deleteUnsavedKeys() {
+    for (final key in _unsavedKeys) {
+      _services.keys.delete(key).ignore();
+    }
   }
 
   /// Runs [action] with the screen locked and shows a failure.
@@ -146,7 +153,11 @@ class _HostFormScreenState extends State<HostFormScreen> {
     } catch (e) {
       if (mounted) _snack('$failure: $e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+      } else {
+        _deleteUnsavedKeys();
+      }
     }
   }
 
@@ -170,6 +181,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
   Future<void> _useKey(String id) async {
     _unsavedKeys.add(id); // first, so that leaving the form deletes it
     final line = await _services.keys.publicLine(id);
+    if (!mounted) return; // the end of _run deletes it
     setState(() {
       _key = (id: id, line: line);
       _keyError = null;
@@ -195,7 +207,9 @@ class _HostFormScreenState extends State<HostFormScreen> {
       barrierDismissible: false,
       builder: (_) => _ImportKeyDialog(_services.keys),
     );
-    if (id != null) await _run('Cannot read the key', () => _useKey(id));
+    if (id == null) return;
+    if (!mounted) return _services.keys.delete(id).ignore();
+    await _run('Cannot read the key', () => _useKey(id));
   }
 
   Future<void> _copyPublicLine() async {
@@ -574,7 +588,9 @@ class _ImportKeyDialogState extends State<_ImportKeyDialog> {
         _pem.text.trim(),
         passphrase: passphrase.isEmpty ? null : passphrase,
       );
-      if (mounted) Navigator.pop(context, id);
+      // A tapped notification closes the dialog also while it stores.
+      if (!mounted) return widget.keys.delete(id).ignore();
+      Navigator.pop(context, id);
     } on KeyImportException catch (e) {
       // Not the parser's message: it can quote the pasted key.
       _fail(switch (e.problem) {
