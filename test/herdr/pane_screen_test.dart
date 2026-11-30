@@ -50,7 +50,7 @@ void main() {
     bool exactFirst = false,
     SlashCommandLookup? slashCommands,
     String paneId = 'w1:p1',
-    TextEditingController? draft,
+    PaneDraft? draft,
   }) async {
     link = FakeLink(session ?? _session(), screens?.open, null, slashCommands);
     herdr().paneText = '\x1b[31mred line\x1b[0m\r\nlast line';
@@ -184,6 +184,53 @@ void main() {
     await close(tester);
   });
 
+  for (final (what, after, changed)
+      in <(String, Map<String, Object?>, bool Function(Pane?))>[
+        (
+          'an agent starts in it',
+          _session(names: const {'agent': 'claude'}),
+          (p) => p?.agent == 'claude',
+        ),
+        (
+          'it closes',
+          _session(names: const {})..['panes'] = const [],
+          (p) => p == null,
+        ),
+      ]) {
+    testWidgets('text queued behind a key is not sent when $what', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        session: _session(status: 'idle', names: const {}),
+      );
+      final hold = herdr().holdInput = Completer<void>();
+      await tester.tap(find.text('esc'));
+      await until(tester, () => herdr().inputs.length == 1, 'the key');
+      await type(tester, 'ls');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      herdr().snapshotJson = after;
+      herdr().push();
+      await until(
+        tester,
+        () => changed(connection.snapshot.value?.pane('w1:p1')),
+        'the new snapshot',
+      );
+      herdr().holdInput = null;
+      hold.complete();
+      await untilFound(
+        tester,
+        find.text(
+          'This pane changed before your text went out. Nothing was sent.',
+        ),
+      );
+      expect(herdr().inputs.map((i) => i.$1), ['pane.send_keys']);
+      expect(typed(tester), 'ls');
+      await close(tester);
+    });
+  }
+
   testWidgets('a pane without an agent gets the text and Enter', (
     tester,
   ) async {
@@ -293,7 +340,7 @@ void main() {
 
     testWidgets('a draft that starts with a slash reads the host\'s '
         'commands', (tester) async {
-      final draft = TextEditingController(text: '/mi');
+      final draft = PaneDraft(text: '/mi');
       addTearDown(draft.dispose);
       await open(
         tester,
@@ -339,6 +386,27 @@ void main() {
       addTearDown(tester.view.reset);
       await type(tester, '/');
       await untilFound(tester, row('/compact'));
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(menu()).height,
+        lessThanOrEqualTo(260 / 3 + 2),
+        reason: 'a third of 260, and the margin',
+      );
+      expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('a menu opened before the keyboard comes up shrinks when it '
+        'does', (tester) async {
+      await open(tester, slashCommands: (_, _) async => const []);
+      tester.view.physicalSize = const Size(900, 420);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Commands'));
+      await untilFound(tester, row('/compact'));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 160);
+      await tester.pump();
       expect(tester.takeException(), isNull);
       expect(
         tester.getSize(menu()).height,
@@ -854,28 +922,41 @@ void main() {
     await close(tester);
   });
 
-  for (final (label, error) in <(String, Object)>[
-    ('no herdr', HerdrConnectException('ping', SSHChannelOpenError(2, 'x'))),
-    ('failed', const HerdrProtocolException('bad')),
+  for (final (label, error, message) in <(String, Object, String)>[
+    (
+      'no herdr',
+      HerdrConnectException('ping', SSHChannelOpenError(2, 'x')),
+      'herdr is not running on box.',
+    ),
+    (
+      'failed',
+      const HerdrProtocolException('bad'),
+      'herdr on box sent something this app cannot read.',
+    ),
   ]) {
-    testWidgets('a first connect that ends $label shows no loading', (
-      tester,
-    ) async {
+    testWidgets('a first connect that ends $label says why, offers a retry '
+        'and shows no loading', (tester) async {
+      var opens = 0;
       connection = HerdrConnection(
-        () async => throw error,
+        () async {
+          opens++;
+          throw error;
+        },
         backoff: (_) => const Duration(minutes: 1),
         debounce: const Duration(milliseconds: 1),
       )..connect();
       await tester.pumpWidget(
         MaterialApp(
-          home: PaneScreen(connection: connection, paneId: 'w1:p1'),
+          home: PaneScreen(connection: connection, paneId: 'w1:p1', pc: 'box'),
         ),
       );
       await untilFound(tester, chip(label));
-      expect(
-        find.text('No link to herdr. This text may be old.'),
-        findsOneWidget,
-      );
+      expect(find.text(message), findsOneWidget);
+      expect(find.textContaining('$error'), findsOneWidget);
+      expect(find.textContaining('No link'), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await until(tester, () => opens == 2, 'another attempt');
+      await untilFound(tester, chip(label));
       expect(find.text('Loading the pane…'), findsNothing);
       expect(find.text('Connecting to herdr…'), findsNothing);
       expect(find.byType(CircularProgressIndicator), findsNothing);

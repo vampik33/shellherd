@@ -64,9 +64,10 @@ class LinkNoServer extends LinkState {
   final Object cause;
 }
 
-/// Trying again cannot help: the login or the host key was refused, or
-/// herdr speaks something this build cannot read. Only
-/// [HerdrConnection.connect] tries again.
+/// Trying again cannot help: the login or the host key was refused, the
+/// host's session name is not one the server can have, or herdr speaks
+/// something this build cannot read. Only [HerdrConnection.connect] tries
+/// again.
 class LinkFailed extends LinkState {
   const LinkFailed(this.cause);
   final Object cause;
@@ -401,8 +402,12 @@ class HerdrConnection {
     SshHostKeyRejected() ||
     SshAuthFailed() ||
     SshSecretsUnreadable() ||
+    SshSecretsMissing() ||
+    SshKnownHostsError() ||
     SshTailscaleCheckNeeded() => LinkFailed(error),
     HerdrProtocolException() => LinkFailed(error),
+    // A session name that the server cannot have.
+    ArgumentError() => LinkFailed(error),
     HerdrConnectException(cause: SSHChannelOpenError()) => LinkNoServer(error),
     _ => null,
   };

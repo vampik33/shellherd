@@ -1,16 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/ssh/host.dart';
+import 'package:shellherd/ssh/json_file.dart';
+import 'package:shellherd/ssh/key_store.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
 import 'package:shellherd/ssh/secret_store.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
 
 import '../support/fake_herdr.dart';
+import '../support/memory_secret_store.dart';
 import '../support/poll.dart';
 
 const _settle = Duration(milliseconds: 30);
@@ -284,11 +288,17 @@ void main() {
         'unreadable key store',
         SshSecretsUnreadable(_host, const SecretStoreException('locked')),
       ),
+      ('missing key', SshSecretsMissing(_host)),
+      ('unreadable known hosts', SshKnownHostsError(_host, 'not JSON')),
       (
         'unapproved Tailscale check',
         SshTailscaleCheckNeeded(_host, Uri.parse('https://login.example/a')),
       ),
       ('unreadable reply', const HerdrProtocolException('bad')),
+      (
+        'session name the server cannot have',
+        ArgumentError.value('a/b', 'session', 'not an hc session name'),
+      ),
     ]) {
       test('$name stops and does not retry', () async {
         script.add(fails(error));
@@ -299,6 +309,29 @@ void main() {
         expect(opens, 1);
       });
     }
+
+    test('known hosts that do not read stop after one attempt', () async {
+      final dir = await Directory.systemTemp.createTemp('shellherd-');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/known_hosts.json')..writeAsStringSync('x');
+      final open = sshLinkOpener(
+        SshConnector(
+          knownHosts: KnownHosts(JsonFile(file)),
+          keys: KeyStore(MemorySecretStore()),
+          askTrust: (_, _) async => fail('a store that does not read asks'),
+        ),
+        _host,
+      );
+      link = HerdrConnection(() {
+        opens++;
+        return open();
+      }, backoff: (_) => const Duration(milliseconds: 1));
+      link.connect();
+      await until(() => link.state.value is LinkFailed, 'failed');
+      expect((link.state.value as LinkFailed).cause, isA<SshKnownHostsError>());
+      await Future<void>.delayed(_settle);
+      expect(opens, 1);
+    });
 
     test('connect after a failure tries again', () async {
       script.add(fails(SshAuthFailed(_host, 'no')));

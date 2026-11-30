@@ -26,7 +26,8 @@ class HerdrApiException extends HerdrException {
 }
 
 /// herdr sent something this client cannot read: bad JSON, a wrong id, a
-/// missing field, or a reply type that does not fit the request.
+/// missing field, or a reply type that does not fit the request. Also a
+/// lookup in the remote shell that gave no value this client can use.
 class HerdrProtocolException extends HerdrException {
   const HerdrProtocolException(this.message);
   final String message;

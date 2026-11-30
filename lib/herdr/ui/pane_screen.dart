@@ -42,6 +42,42 @@ const _paneKeys = [
 /// The answers to the numbered question of a blocked agent.
 const _answerKeys = [('1', '1'), ('2', '2'), ('3', '3'), ('esc', 'esc')];
 
+/// What the user typed in a pane, kept by the screen below while the pane
+/// is closed. A send that lands after the pane closed clears it, unless it
+/// is [disposed].
+class PaneDraft extends TextEditingController {
+  PaneDraft({super.text});
+
+  /// A send of this draft is on its way, from this view of the pane or an
+  /// earlier one: no other starts until it ends.
+  bool get sending => _sending;
+  var _sending = false;
+  set sending(bool value) {
+    if (value == _sending) return;
+    _sending = value;
+    notifyListeners();
+  }
+
+  /// How a send of this draft failed after the view that sent it closed:
+  /// the next view of the pane shows it.
+  (String, String?)? get failure => _failure;
+  (String, String?)? _failure;
+  set failure((String, String?)? value) {
+    if (value == _failure) return;
+    _failure = value;
+    notifyListeners();
+  }
+
+  bool get disposed => _disposed;
+  var _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
 /// One pane of the herdr session: its text, and input to it.
 class PaneScreen extends StatefulWidget {
   const PaneScreen({
@@ -54,9 +90,11 @@ class PaneScreen extends StatefulWidget {
     this.onDisconnect,
     this.draft,
     this.server = 'herdr',
+    this.pc = 'the PC',
     this.exactFirst = false,
     this.chatDetails,
     this.onCloseAgent,
+    this.busy = false,
   });
 
   /// Owned by the screen below this one.
@@ -71,19 +109,23 @@ class PaneScreen extends StatefulWidget {
   /// herdr screen.
   final VoidCallback? onClose;
 
-  /// The chip of the link and the Disconnect button; off where the herdr
-  /// screen shows them already.
+  /// The chip of the link, the Disconnect button and why a link stopped;
+  /// off where the herdr screen shows them already.
   final bool showLink;
 
   /// The user pressed Disconnect; the screen goes back to the host list.
   final VoidCallback? onDisconnect;
 
   /// The text being typed, when the screen below keeps it while the pane
-  /// is closed. A send that herdr took empties it.
-  final TextEditingController? draft;
+  /// is closed. A send that herdr took empties it, also after the pane
+  /// closed.
+  final PaneDraft? draft;
 
   /// The server's name in messages: herdr, or the Herdr app.
   final String server;
+
+  /// The PC's name in messages.
+  final String pc;
 
   /// Opens a pane without an agent session on the exact screen
   /// instead of the text view: where the server streams it, that view is
@@ -98,6 +140,10 @@ class PaneScreen extends StatefulWidget {
   /// it shows while an agent runs there and the link is live.
   final void Function(String paneId, String name)? onCloseAgent;
 
+  /// A change of spaces or agents is on its way: the button to close the
+  /// agent waits.
+  final bool busy;
+
   @override
   State<PaneScreen> createState() => _PaneScreenState();
 }
@@ -109,9 +155,8 @@ class _PaneScreenState extends State<PaneScreen> {
   late final PaneSender _sender;
   late final AppLifecycleListener _lifecycle;
   late final Listenable _changes;
-  late final _composer = widget.draft ?? TextEditingController();
+  late final _composer = widget.draft ?? PaneDraft();
   final _composerFocus = FocusNode();
-  var _sending = false;
 
   /// The agent's slash commands and skills on the host, for the menu.
   final _slash = SlashCommands();
@@ -178,6 +223,9 @@ class _PaneScreenState extends State<PaneScreen> {
       _details,
     ])..addListener(_applySource);
     widget.connection.state.addListener(_clearNoLinkFailure);
+    _failure = _composer.failure;
+    _composer.failure = null;
+    _composer.addListener(_takeDraftFailure);
     _changes.addListener(_wantSlashCommands);
     _composer.addListener(_wantSlashCommands);
     // A read that ends can be for a directory the pane has left.
@@ -325,6 +373,7 @@ class _PaneScreenState extends State<PaneScreen> {
     _changes.removeListener(_applySource);
     _changes.removeListener(_wantSlashCommands);
     _composer.removeListener(_wantSlashCommands);
+    _composer.removeListener(_takeDraftFailure);
     _slash.removeListener(_wantSlashCommands);
     _slash.dispose();
     _composerFocus.dispose();
@@ -361,6 +410,25 @@ class _PaneScreenState extends State<PaneScreen> {
     _applySource();
   });
 
+  /// Shows [failure], or leaves it with the draft for the next view of the
+  /// pane when this one has closed.
+  void _fail((String, String?) failure) {
+    if (mounted) {
+      setState(() => _failure = failure);
+    } else if (!_composer.disposed) {
+      _composer.failure = failure;
+    }
+  }
+
+  /// A send from an earlier view of the pane failed after that view
+  /// closed.
+  void _takeDraftFailure() {
+    final failure = _composer.failure;
+    if (failure == null) return;
+    _composer.failure = null;
+    setState(() => _failure = failure);
+  }
+
   /// Runs [send] and reports its failure. True if it worked.
   Future<bool> _guarded(Future<void> Function() send) async {
     try {
@@ -368,11 +436,15 @@ class _PaneScreenState extends State<PaneScreen> {
       if (mounted) setState(() => _failure = null);
       return true;
     } on PaneInputNotSent catch (e) {
-      if (e.noLink && mounted) {
-        setState(() => _failure = (_noLinkFailure, null));
+      if (e.noLink) _fail((_noLinkFailure, null));
+      if (e.paneChanged) {
+        _fail((
+          'This pane changed before your text went out. Nothing was sent.',
+          null,
+        ));
       }
     } on HerdrException catch (e) {
-      if (mounted) setState(() => _failure = _sendFailure(e));
+      _fail(_sendFailure(e));
     }
     return false;
   }
@@ -399,16 +471,30 @@ class _PaneScreenState extends State<PaneScreen> {
 
   Future<void> _submit(Pane? pane) async {
     final text = _composer.text;
-    if (_sending || text.trim().isEmpty) return;
-    setState(() => _sending = true);
+    if (_composer.sending || text.trim().isEmpty) return;
+    _composer.sending = true;
     try {
+      final toAgent = pane?.agent != null;
       final sent = await _guarded(
-        () => _sender.prompt(text, toAgent: pane?.agent != null),
+        () => _sender.prompt(
+          text,
+          toAgent: toAgent,
+          // Input before this one can take a while: the pane may have
+          // closed, or an agent started or quit in it, since.
+          unchanged: () => switch (_pane) {
+            final now? => (now.agent != null) == toAgent,
+            null => false,
+          },
+        ),
       );
-      // The user may have typed on while it was on its way.
-      if (mounted && sent && _composer.text == text) _composer.clear();
+      // The user may have typed on while it was on its way. The draft of
+      // the screen below outlives this one: the text it sent must not wait
+      // there for the next visit.
+      if (!_composer.disposed && sent && _composer.text == text) {
+        _composer.clear();
+      }
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (!_composer.disposed) _composer.sending = false;
     }
   }
 
@@ -455,7 +541,9 @@ class _PaneScreenState extends State<PaneScreen> {
               IconButton(
                 tooltip: 'Close agent',
                 icon: const Icon(Icons.stop_circle_outlined),
-                onPressed: () => close(widget.paneId, pane.displayName),
+                onPressed: widget.busy
+                    ? null
+                    : () => close(widget.paneId, pane.displayName),
               ),
             if (widget.showLink)
               ...linkActions(
@@ -541,7 +629,18 @@ class _PaneScreenState extends State<PaneScreen> {
       LinkOffline() || LinkConnecting() || LinkSyncing() || LinkLive() => false,
     };
     if (lost) {
-      return StatusBanner('No link to ${widget.server}. This text may be old.');
+      // On a phone no herdr screen says why the link stopped: the pane
+      // does, with its Retry.
+      final stopped = widget.showLink
+          ? linkStoppedBanner(
+              state,
+              server: widget.server,
+              pc: widget.pc,
+              retry: widget.connection.connect,
+            )
+          : null;
+      return stopped ??
+          StatusBanner('No link to ${widget.server}. This text may be old.');
     }
     if (view.error case final error?) {
       return StatusBanner('Cannot read this pane.', detail: '$error');
@@ -713,7 +812,7 @@ class _PaneScreenState extends State<PaneScreen> {
           listenable: _composer,
           builder: (context, _) => IconButton.filled(
             tooltip: 'Send',
-            onPressed: _sending || _composer.text.trim().isEmpty
+            onPressed: _composer.sending || _composer.text.trim().isEmpty
                 ? null
                 : () => unawaited(_submit(pane)),
             icon: const Icon(Icons.arrow_upward),

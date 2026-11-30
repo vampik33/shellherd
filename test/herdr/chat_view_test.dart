@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/earlier_load.dart';
@@ -221,6 +222,33 @@ void main() {
       ),
     ),
   );
+
+  testWidgets('a tap on a link opens only a web link', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final launched = <Object?>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launched.add((call.arguments as Map)['url']);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pumpChat(tester, const [
+      ChatReply('[a file](file:///etc/passwd)'),
+      ChatReply('[an app](intent://scan/#Intent;scheme=zxing;end)'),
+      ChatReply('[a script](javascript:alert(1))'),
+      ChatReply('[the web](https://example.com/a)'),
+    ]);
+    for (final label in ['a file', 'an app', 'a script']) {
+      await tester.tap(find.textContaining(label, findRichText: true));
+      await tester.pump();
+    }
+    expect(launched, isEmpty);
+    // The web link opens: the taps above reached their links too.
+    await tester.tap(find.textContaining('the web', findRichText: true));
+    await until(tester, () => launched.isNotEmpty, 'the web link');
+    expect(launched, ['https://example.com/a']);
+  });
 
   testWidgets('without details a turn keeps its order and new replies come', (
     tester,

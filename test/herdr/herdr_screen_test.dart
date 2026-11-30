@@ -295,6 +295,24 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('while the next attempt runs, it says it retries', (
+    tester,
+  ) async {
+    final attempt = Completer<FakeLink>();
+    script
+      ..add(failing(SshNetworkException(host, 'no route')))
+      ..add(() => attempt.future);
+    await pumpScreen(tester);
+    await untilFound(tester, find.text('No link. Retrying in 60 s.'));
+    await tester.tap(find.text('Now'));
+    await untilFound(tester, find.text('No link. Retrying…'));
+    expect(find.textContaining('no route'), findsOneWidget);
+    expect(find.text('Now'), findsNothing);
+    attempt.complete(FakeLink(_busySession()));
+    await live(tester);
+    await close(tester);
+  });
+
   testWidgets('the countdown goes down', (tester) async {
     script.add(failing(SshNetworkException(host, 'no route')));
     await pumpScreen(tester);
@@ -393,6 +411,25 @@ void main() {
       find.text('herdr on box sent something this app cannot read.'),
     );
     expect(find.textContaining('bad field'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a session name the server cannot have says so, with no retry', (
+    tester,
+  ) async {
+    script.add(
+      failing(
+        ArgumentError.value('a/b', 'session', 'not a herdr session name'),
+      ),
+    );
+    await pumpScreen(tester);
+    await untilFound(
+      tester,
+      find.text('The session set for box is not a valid herdr session name.'),
+    );
+    expect(find.textContaining('not a herdr session name'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(chip('failed'), findsOneWidget);
     await close(tester);
   });
 
@@ -1106,6 +1143,158 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('the pane\'s close button waits while a change is on its way', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p1');
+      final hold = herdr.holdChanges = Completer<void>();
+      await untilFound(tester, find.byTooltip('Close agent'));
+      await tester.tap(find.byTooltip('Close agent'));
+      await confirm(tester, 'Close agent');
+      await until(tester, () => herdr.changes.isNotEmpty, 'the change');
+      await untilGone(tester, find.text('Close claude?'));
+      final button = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Close agent'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(button.onPressed, isNull);
+      hold.complete();
+      await untilGone(tester, find.byType(PaneScreen));
+      await close(tester);
+    });
+
+    testWidgets('a change with no answer says it may have happened anyway', (
+      tester,
+    ) async {
+      script.add(
+        () => FakeLink(_busySession(), null, null, null, null, _Silent()),
+      );
+      await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text(
+          'reviewer was not closed: no answer from herdr. It may have '
+          'happened anyway.',
+        ),
+      );
+      await close(tester);
+    });
+
+    testWidgets('a prompt that lands after its pane was left leaves no draft', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p2');
+      await untilFound(tester, find.byType(PaneScreen));
+      final hold = herdr.holdInput = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'sent late');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+      await tester.pageBack();
+      await untilGone(tester, find.byType(PaneScreen));
+      herdr.holdInput = null;
+      hold.complete();
+      await tester.tap(find.text('Codex CLI'));
+      await untilFound(tester, find.byType(PaneScreen));
+      String typed() =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+      await until(tester, () => typed().isEmpty, 'the sent text to go');
+      expect(herdr.inputs.single.$2['text'], 'sent late');
+      await close(tester);
+    });
+
+    testWidgets('a pane opened again while its prompt is on its way cannot '
+        'send it twice', (tester) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p2');
+      await untilFound(tester, find.byType(PaneScreen));
+      final hold = herdr.holdInput = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'sent once');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+      await tester.pageBack();
+      await untilGone(tester, find.byType(PaneScreen));
+      await tester.tap(find.text('Codex CLI'));
+      await untilFound(tester, find.byType(PaneScreen));
+      String typed() =>
+          tester.widget<TextField>(find.byType(TextField)).controller!.text;
+      IconButton send() => tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Send'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(typed(), 'sent once');
+      expect(send().onPressed, isNull, reason: 'the first is on its way');
+
+      herdr.holdInput = null;
+      hold.complete();
+      await until(tester, () => typed().isEmpty, 'the sent text to go');
+      expect(herdr.inputs, hasLength(1));
+      await tester.enterText(find.byType(TextField), 'next one');
+      await tester.pump();
+      expect(send().onPressed, isNotNull);
+      await close(tester);
+    });
+
+    for (final reopenFirst in [true, false]) {
+      testWidgets('a send with no answer after its pane was left says so in '
+          'the pane opened ${reopenFirst ? 'before' : 'after'} it ends', (
+        tester,
+      ) async {
+        final herdr = await livePhone(tester, openPane: 'w1:p2');
+        await untilFound(tester, find.byType(PaneScreen));
+        final hold = herdr.holdInput = Completer<void>();
+        addTearDown(() {
+          if (!hold.isCompleted) hold.complete();
+        });
+        await tester.enterText(find.byType(TextField), 'maybe sent');
+        await tester.pump();
+        await tester.tap(find.byTooltip('Send'));
+        await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+        final channel = herdr.dialer.channels.singleWhere(
+          (c) => c.sent.firstOrNull?['method'] == 'agent.prompt',
+        );
+        await tester.pageBack();
+        await untilGone(tester, find.byType(PaneScreen));
+        // The client gives up after its timeout and closes the channel.
+        if (!reopenFirst) await until(tester, () => channel.closed, 'the end');
+        await tester.tap(find.text('Codex CLI'));
+        await untilFound(tester, find.byType(PaneScreen));
+        await untilFound(
+          tester,
+          find.text('No answer from herdr. The input may have arrived anyway.'),
+        );
+        await close(tester);
+      });
+    }
+
+    testWidgets('a prompt that lands after the screen went clears nothing', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p2');
+      await untilFound(tester, find.byType(PaneScreen));
+      final hold = herdr.holdInput = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'sent late');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await until(tester, () => herdr.inputs.isNotEmpty, 'the send');
+      final channel = herdr.dialer.channels.singleWhere(
+        (c) => c.sent.firstOrNull?['method'] == 'agent.prompt',
+      );
+      // The drafts go with the screen.
+      await tester.pumpWidget(const SizedBox());
+      hold.complete();
+      await until(tester, () => channel.closed, 'the reply');
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await close(tester);
+    });
+
     testWidgets('the open pane stays when its agent quits during the dialog', (
       tester,
     ) async {
@@ -1123,6 +1312,21 @@ void main() {
         find.text('claude is no longer running there. Nothing was closed.'),
       );
       expect(herdr.changes, isEmpty);
+      expect(find.byType(PaneScreen), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('a phone pane says why the link stopped and offers a retry', (
+      tester,
+    ) async {
+      script.add(
+        failing(HerdrConnectException('ping', SSHChannelOpenError(2, 'x'))),
+      );
+      await pumpScreen(tester, openPane: 'w1:p1');
+      await untilFound(tester, find.text('herdr is not running on box.'));
+      expect(find.byType(PaneScreen), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await live(tester);
       expect(find.byType(PaneScreen), findsOneWidget);
       await close(tester);
     });
@@ -1201,4 +1405,11 @@ class _Refusing implements SessionControl {
   @override
   Future<void> startAgent(String spaceId, AgentKind agent) =>
       throw UnimplementedError();
+}
+
+/// Gets no answer when it closes an agent.
+class _Silent extends _Refusing {
+  @override
+  Future<void> closeAgent(String paneId) async =>
+      throw const HerdrTimeoutException('pane.close', Duration(seconds: 15));
 }

@@ -97,6 +97,18 @@ StatusBanner sshFailureBanner(
       detail: 'Nothing was deleted.\n${cause.cause}',
       action: retry,
     ),
+    SshSecretsMissing() => StatusBanner(
+      'The saved ${switch (host.auth) {
+        SshAuth.password => 'password',
+        SshAuth.key || SshAuth.tailscale => 'key',
+      }} for ${host.user}@${host.address} is missing or does not read on '
+      'this phone. Edit the host.',
+    ),
+    SshKnownHostsError(:final cause) => StatusBanner(
+      'The phone could not read or save its trusted host keys.',
+      detail: '$cause',
+      action: retry,
+    ),
     SshTailscaleCheckNeeded(:final url) => StatusBanner(
       'Tailscale wants you to approve this login in a browser.',
       detail: '$url',

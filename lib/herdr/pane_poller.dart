@@ -160,11 +160,15 @@ class PanePoller {
 
 /// Input that was never sent.
 class PaneInputNotSent implements Exception {
-  const PaneInputNotSent({required this.noLink});
+  const PaneInputNotSent({required this.noLink, this.paneChanged = false});
 
   /// True without a link. False when the input behind a failed one is
   /// dropped; that failure has already been reported.
   final bool noLink;
+
+  /// The pane closed, or runs another kind of program, since the input
+  /// was given.
+  final bool paneChanged;
 }
 
 /// Sends input to one pane, one request at a time and in the order given,
@@ -188,9 +192,19 @@ class PaneSender {
       _enqueue((api) => api.keys(paneId, keys));
 
   /// Submits [text]. An agent gets it through its prompt, a plain shell as
-  /// typed text and Enter. Throws a [HerdrException] or [PaneInputNotSent].
-  Future<void> prompt(String text, {required bool toAgent}) =>
-      _enqueue((api) => api.submit(paneId, text, toAgent: toAgent));
+  /// typed text and Enter. [unchanged], asked right before it goes, says
+  /// whether the pane still runs what [toAgent] was decided for; if not,
+  /// nothing goes. Throws a [HerdrException] or [PaneInputNotSent].
+  Future<void> prompt(
+    String text, {
+    required bool toAgent,
+    bool Function()? unchanged,
+  }) => _enqueue((api) {
+    if (unchanged != null && !unchanged()) {
+      throw const PaneInputNotSent(noLink: false, paneChanged: true);
+    }
+    return api.submit(paneId, text, toAgent: toAgent);
+  });
 
   /// Drops all queued input, for when the user leaves the pane. A request
   /// that is already on its way cannot be called back.

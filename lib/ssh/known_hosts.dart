@@ -54,12 +54,20 @@ class KnownHosts {
   }
 
   Future<HostKey?> lookup(String address, int port) async =>
-      _keyOf((await _file.read())[entryOf(address, port)]);
+      _keyIn(await _file.read(), entryOf(address, port));
 
-  static HostKey? _keyOf(Object? e) => e is Map<String, Object?>
+  /// The key trusted for [entry] in [data]; null when it has none. An
+  /// entry that does not read throws [FormatException]: it is no first
+  /// use, whose trust would replace it.
+  static HostKey? _keyIn(Map<String, Object?> data, String entry) {
+    if (!data.containsKey(entry)) return null;
+    return switch (data[entry]) {
       // Entries saved before keyTypeOf may hold an RSA algorithm.
-      ? HostKey.signedWith(e['type']! as String, e['fingerprint']! as String)
-      : null;
+      {'type': final String type, 'fingerprint': final String fingerprint} =>
+        HostKey.signedWith(type, fingerprint),
+      _ => throw FormatException('known hosts: the entry $entry does not read'),
+    };
+  }
 
   /// Trusts [key] only if no key is trusted yet for this address and port,
   /// in one serialized update. Returns the key trusted afterwards: [key],
@@ -69,7 +77,7 @@ class KnownHosts {
     late HostKey trusted;
     await _file.update((data) {
       final entry = entryOf(address, port);
-      trusted = _keyOf(data[entry]) ?? key;
+      trusted = _keyIn(data, entry) ?? key;
       data[entry] = {'type': trusted.type, 'fingerprint': trusted.fingerprint};
     });
     return trusted;

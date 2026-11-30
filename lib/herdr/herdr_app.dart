@@ -24,7 +24,8 @@ class HerdrAppException implements Exception {
 }
 
 /// A [HerdrAppRunner] over an SSH exec on the PC. The window must be open
-/// there: `herdr-app do` talks to it, not to herdr-core.
+/// there: `herdr-app do` talks to it, not to herdr-core. A link that fails
+/// or does not answer is a [HerdrAppException] too.
 HerdrAppRunner sshHerdrApp(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 30),
@@ -41,7 +42,12 @@ HerdrAppRunner sshHerdrApp(
     );
   } on TimeoutException {
     throw HerdrAppException(
-      'The Herdr app did not answer within ${timeout.inSeconds} s.',
+      'The Herdr app did not answer within ${timeout.inSeconds} s. It may '
+      'have happened anyway.',
+    );
+  } on SSHError catch (e) {
+    throw HerdrAppException(
+      'The link to the PC failed: $e. It may have happened anyway.',
     );
   }
   checkHerdrAppReply(out, code);
@@ -55,15 +61,20 @@ final _command = RegExp(r'^[a-z_]+(\.[a-z_]+)*$');
 /// `~/.local/bin`, where its installer puts it. Its errors go to stdout,
 /// so their text comes back.
 ///
-/// The JSON travels as base64, so no quote or backslash of a name the
-/// user typed reaches the shell: fish reads both inside single quotes.
+/// The JSON travels as printf's octal escapes, one per byte, so no quote
+/// or backslash of a name the user typed reaches the shell: fish reads
+/// `\'` and `\\` inside single quotes, but keeps a backslash before a
+/// digit. Not base64: older macOS decodes it with -D, not -d.
 String herdrAppCommand(String command, Map<String, Object?> args) {
   if (!_command.hasMatch(command)) {
     throw ArgumentError.value(command, 'command', 'not a Herdr app command');
   }
-  final json = base64Encode(utf8.encode(jsonEncode(args)));
+  final json = [
+    for (final byte in utf8.encode(jsonEncode(args)))
+      '\\${byte.toRadixString(8).padLeft(3, '0')}',
+  ].join();
   final inner = [
-    'a=\$(printf %s $json | base64 -d) || exit 1',
+    'a=\$(printf "$json")',
     'for h in herdr-app "\$HOME/.local/bin/herdr-app"; do',
     '  command -v "\$h" >/dev/null 2>&1 || continue',
     '  exec "\$h" do $command "\$a" 2>&1',
@@ -95,9 +106,16 @@ void checkHerdrAppReply(String out, int? code) {
     reply = null;
   }
   if (reply case {'error': final String error}) throw HerdrAppException(error);
+  // No exit status: the link can have dropped after the command started.
+  if (code == null) {
+    throw HerdrAppException(
+      'herdr-app gave no exit status${text.isEmpty ? '' : ': $text'}. It '
+      'may have happened anyway.',
+    );
+  }
   throw HerdrAppException(
     text.isEmpty
-        ? 'herdr-app ended with exit code ${code ?? 'unknown'}.'
+        ? 'herdr-app ended with exit code $code.'
         : text,
   );
 }
