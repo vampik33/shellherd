@@ -34,5 +34,29 @@ void main() {
       t.write('\x1b[?1049hqx');
       expect(t.buffer.getText(), contains('qx'));
     });
+
+    test(
+      'a cursor saved with line drawing restores ASCII, in both screens',
+      () {
+        for (final (screen, enter) in [
+          ('main', ''),
+          ('alternate', '\x1b[?1049h'),
+        ]) {
+          final t = Terminal()..resize(20, 5);
+          // ESC 7 saves the cursor with its character set, ESC 8 restores it.
+          t.write('$enter\x1b[2;3H\x1b(0\x1b7q');
+          expect(t.buffer.getText(), contains('─'), reason: screen);
+          resetTerminalModes(t);
+          t.write('$enter\x1b8');
+          expect(
+            (t.buffer.cursorX, t.buffer.cursorY),
+            (2, 1),
+            reason: '$screen: the saved position stays',
+          );
+          t.write('qx');
+          expect(t.buffer.getText(), contains('qx'), reason: screen);
+        }
+      },
+    );
   });
 }

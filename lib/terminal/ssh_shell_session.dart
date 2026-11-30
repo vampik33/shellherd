@@ -197,13 +197,16 @@ class SshShellSession implements ShellSession {
 /// turned off mouse reports or a hidden cursor. xterm.dart has no full
 /// reset (RIS), so this sets each mode that it supports. Line drawing left
 /// on would print letters as lines: G0 and G1 go back to ASCII, and G0 is
-/// in use, in both screens: xterm.dart keeps the character set of each.
+/// in use, in both screens: xterm.dart keeps the character set of each,
+/// and a copy of it for a saved cursor, which a restore (ESC 8) brings
+/// back. The saved cursor position stays.
 void resetTerminalModes(Terminal t) {
   for (final buffer in [t.mainBuffer, t.altBuffer]) {
     buffer.charset
       ..designate(0, _ascii)
       ..designate(1, _ascii)
-      ..use(0);
+      ..use(0)
+      ..save();
   }
   t
     ..useMainBuffer()
