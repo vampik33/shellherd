@@ -396,6 +396,25 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a session name the server cannot have says so, with no retry', (
+    tester,
+  ) async {
+    script.add(
+      failing(
+        ArgumentError.value('a/b', 'session', 'not a herdr session name'),
+      ),
+    );
+    await pumpScreen(tester);
+    await untilFound(
+      tester,
+      find.text('The session set for box is not a valid herdr session name.'),
+    );
+    expect(find.textContaining('not a herdr session name'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+    expect(chip('failed'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('terminal opens the terminal and keeps the tab', (tester) async {
     await pumpScreen(tester);
     await live(tester);

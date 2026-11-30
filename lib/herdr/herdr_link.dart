@@ -54,8 +54,9 @@ class HerdrLink {
   /// Finds the socket of herdr [session] (the default session if null) on
   /// the remote host and pings it. [socketPath] skips the lookup.
   ///
-  /// Throws [HerdrConnectException] when the remote shell does not give the
-  /// config directory, or when no herdr socket answers. For a missing
+  /// Throws [HerdrConnectException] when the remote shell does not answer
+  /// the config directory lookup or no herdr socket answers, and
+  /// [HerdrProtocolException] when the shell gives no config directory. For a missing
   /// socket it is a [HerdrNoSocketException], whose cause is an
   /// [SSHChannelOpenError]. Throws
   /// [HerdrTimeoutException] when the remote shell or herdr does not answer
@@ -120,8 +121,10 @@ Future<String> remoteDir(
 ///
 /// The command runs through `sh -c`, because the login shell of the user
 /// can be fish. The marker skips any text that shell startup files print.
-/// Throws [HerdrConnectException] when [parse] returns null, and
-/// [HerdrTimeoutException] when the shell does not answer within [timeout].
+/// Throws [HerdrProtocolException] when [parse] returns null for what a
+/// shell that ended gave, [HerdrConnectException] when the exec fails or
+/// ends without an exit code, and [HerdrTimeoutException] when the shell
+/// does not answer within [timeout].
 Future<T> remoteValue<T extends Object>(
   SSHClient ssh,
   String expression,
@@ -134,8 +137,9 @@ Future<T> remoteValue<T extends Object>(
   }
   final cmd = 'sh -c \'printf "\\n%s%s\\n" $_marker "$expression"\'';
   final String out;
+  final int? code;
   try {
-    (out, _) = await sshExec(ssh, cmd, timeout);
+    (out, code) = await sshExec(ssh, cmd, timeout);
   } on TimeoutException {
     throw HerdrTimeoutException(what, timeout);
   } catch (e) {
@@ -147,7 +151,12 @@ Future<T> remoteValue<T extends Object>(
       .lastOrNull;
   final parsed = value == null ? null : parse(value);
   if (parsed == null) {
-    throw HerdrConnectException(what, 'unexpected output: ${out.trim()}');
+    final message = 'unexpected output: ${out.trim()}';
+    // Without an exit code the link may have dropped before the value
+    // came: another try can get it. A shell that ended gives the same
+    // value again.
+    if (code == null) throw HerdrConnectException(what, message);
+    throw HerdrProtocolException('$what: $message');
   }
   return parsed;
 }

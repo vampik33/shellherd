@@ -419,6 +419,11 @@ class _HerdrScreenState extends State<HerdrScreen> {
         error,
         retry,
       ),
+      LinkFailed(cause: final ArgumentError cause) => StatusBanner(
+        'The session set for ${widget.host.label} is not a valid '
+        '${widget.host.herdrKind.label} session name.',
+        detail: '$cause',
+      ),
       LinkFailed(:final cause) => StatusBanner(
         '${widget.host.herdrKind.label} on ${widget.host.label} sent something '
         'this app cannot read.',

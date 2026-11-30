@@ -136,6 +136,25 @@ Future<void> main() async {
       );
     });
 
+    test('a lookup the shell answers with no usable value fails as a '
+        'protocol error, which is not retried', () async {
+      await expectLater(
+        remoteDir(
+          ssh,
+          'relative/dir',
+          what: 'test lookup',
+          timeout: const Duration(seconds: 5),
+        ),
+        throwsA(
+          isA<HerdrProtocolException>().having(
+            (e) => e.message,
+            'message',
+            'test lookup: unexpected output: SHELLHERD_DIR=relative/dir',
+          ),
+        ),
+      );
+    });
+
     test('no herdr server: connect fails with a channel open error', () async {
       await expectLater(
         HerdrLink.connect(ssh, session: 'shellherd-test-no-such-session'),

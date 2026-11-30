@@ -295,6 +295,10 @@ void main() {
         SshTailscaleCheckNeeded(_host, Uri.parse('https://login.example/a')),
       ),
       ('unreadable reply', const HerdrProtocolException('bad')),
+      (
+        'session name the server cannot have',
+        ArgumentError.value('a/b', 'session', 'not an hc session name'),
+      ),
     ]) {
       test('$name stops and does not retry', () async {
         script.add(fails(error));
