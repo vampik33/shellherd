@@ -140,8 +140,8 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('a Codex pane shows its conversation; the composer offers no '
-      'slash commands', (tester) async {
+  testWidgets('a Codex pane shows its conversation; the composer offers '
+      'its slash commands', (tester) async {
     await open(
       tester,
       session: fakeSnapshot(
@@ -177,7 +177,7 @@ void main() {
     expect(paneText('environment_context'), findsNothing);
     expect(find.text('flutter test'), findsOneWidget);
     expect(paneText('pane text line'), findsNothing);
-    expect(find.byTooltip('Commands'), findsNothing);
+    expect(find.byTooltip('Commands'), findsOneWidget);
     await close(tester);
   });
 

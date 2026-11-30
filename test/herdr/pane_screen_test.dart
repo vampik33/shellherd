@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
@@ -212,7 +213,7 @@ void main() {
       await open(
         tester,
         session: claudeIn,
-        slashCommands: (cwd) async {
+        slashCommands: (_, cwd) async {
           asked.add(cwd);
           return const [
             SlashCommand('mine', description: 'My own', argumentHint: '[x]'),
@@ -241,7 +242,7 @@ void main() {
 
     testWidgets('a name with no match shows no menu; nor does text after the '
         'name', (tester) async {
-      await open(tester, slashCommands: (_) async => const []);
+      await open(tester, slashCommands: (_, _) async => const []);
       await type(tester, '/zzz');
       await tester.pump();
       expect(menu(), findsNothing);
@@ -253,7 +254,7 @@ void main() {
     testWidgets('while the host\'s commands load, and when they cannot, the '
         'built-ins show with a note', (tester) async {
       final answer = Completer<List<SlashCommand>>();
-      await open(tester, slashCommands: (_) => answer.future);
+      await open(tester, slashCommands: (_, _) => answer.future);
       await type(tester, '/');
       expect(find.text('Reading the commands on the host…'), findsOneWidget);
       expect(row('/clear'), findsOneWidget);
@@ -269,7 +270,7 @@ void main() {
     testWidgets('the slash button starts a command in an empty field', (
       tester,
     ) async {
-      await open(tester, slashCommands: (_) async => const []);
+      await open(tester, slashCommands: (_, _) async => const []);
       IconButton button() =>
           tester.widget<IconButton>(find.widgetWithText(IconButton, '/'));
       final field = tester.widget<TextField>(find.byType(TextField));
@@ -297,7 +298,7 @@ void main() {
       await open(
         tester,
         draft: draft,
-        slashCommands: (_) async => const [SlashCommand('mine')],
+        slashCommands: (_, _) async => const [SlashCommand('mine')],
       );
       await untilFound(tester, row('/mine'));
       await close(tester);
@@ -317,7 +318,7 @@ void main() {
           ],
         ),
         paneId: 'm/p1',
-        slashCommands: (_) async {
+        slashCommands: (_, _) async {
           asked++;
           return const [SlashCommand('mine')];
         },
@@ -331,7 +332,7 @@ void main() {
 
     testWidgets('on a short screen with the keyboard up, the menu leaves room '
         'for the composer', (tester) async {
-      await open(tester, slashCommands: (_) async => const []);
+      await open(tester, slashCommands: (_, _) async => const []);
       tester.view.physicalSize = const Size(900, 420);
       tester.view.devicePixelRatio = 1;
       tester.view.viewInsets = const FakeViewPadding(bottom: 160);
@@ -348,6 +349,88 @@ void main() {
       await close(tester);
     });
 
+    final codexIn = _session(
+      names: const {'agent': 'codex', 'cwd': '/work/api'},
+    );
+
+    testWidgets('in Codex, a slash offers its built-ins and the host\'s '
+        'skills; a skill fills the field after a dollar sign', (tester) async {
+      final asked = <(AgentKind, String?)>[];
+      await open(
+        tester,
+        session: codexIn,
+        slashCommands: (agent, cwd) async {
+          asked.add((agent, cwd));
+          return const [
+            SlashCommand('imagegen', description: 'Images', sign: r'$'),
+          ];
+        },
+      );
+      expect(find.byTooltip('Commands'), findsOneWidget);
+      await type(tester, '/');
+      await untilFound(tester, row('/compact'));
+      expect(asked, [(AgentKind.codex, '/work/api')]);
+      expect(row('/context'), findsNothing, reason: "Claude Code's");
+      expect(row('/goal'), findsNothing);
+      await type(tester, '/rev');
+      expect(row('/review'), findsOneWidget);
+      expect(row('<instructions>'), findsOneWidget);
+
+      // The skills come after the built-ins: the query finds them.
+      await type(tester, '/ima');
+      await untilFound(tester, row(r'$imagegen'));
+      expect(row('Images'), findsOneWidget);
+      await tester.tap(row(r'$imagegen'));
+      await tester.pump();
+      expect(typed(tester), r'$imagegen ');
+      expect(menu(), findsNothing);
+
+      await type(tester, '/comp');
+      await tester.tap(row('/compact'));
+      await tester.pump();
+      expect(typed(tester), '/compact ');
+      await close(tester);
+    });
+
+    testWidgets('in Codex, a dollar sign offers only the skills', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        session: codexIn,
+        slashCommands: (_, _) async => const [
+          SlashCommand('imagegen', sign: r'$'),
+          SlashCommand('review', description: 'a skill', sign: r'$'),
+        ],
+      );
+      await type(tester, r'$');
+      await untilFound(tester, row(r'$imagegen'));
+      expect(row(r'$review'), findsOneWidget);
+      expect(row('/compact'), findsNothing);
+      expect(row('/review'), findsNothing);
+      await type(tester, r'$rev');
+      expect(row(r'$imagegen'), findsNothing);
+      expect(row(r'$review'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('in Claude Code, a dollar sign is only text', (tester) async {
+      var asked = 0;
+      await open(
+        tester,
+        session: claudeIn,
+        slashCommands: (_, _) async {
+          asked++;
+          return const [];
+        },
+      );
+      await type(tester, r'$HOME');
+      await tester.pump();
+      expect(menu(), findsNothing);
+      expect(asked, 0);
+      await close(tester);
+    });
+
     testWidgets('a pane without Claude Code offers no commands', (
       tester,
     ) async {
@@ -355,7 +438,7 @@ void main() {
       await open(
         tester,
         session: _session(status: 'idle', names: const {}),
-        slashCommands: (_) async {
+        slashCommands: (_, _) async {
           asked++;
           return const [];
         },

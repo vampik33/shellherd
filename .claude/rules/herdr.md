@@ -48,7 +48,14 @@ paths:
   that prints the frontmatter of Claude Code's command and skill files and
   the plugin and settings JSON; Dart decides which plugins count. Claude
   Code's own commands are a fixed list there, without the ones that open
-  a picker in the terminal.
+  a picker in the terminal. For Codex, `codexSkillsCommand` prints the
+  frontmatter of the `SKILL.md` files Codex lists: in CODEX_HOME's
+  `skills` (its own in `.system`), `~/.agents/skills`, and the
+  project's `.agents/skills` and `.codex/skills` from the pane's folder
+  up to the git root; a skill goes in as `$name`. Codex 0.171 has no
+  custom prompts (`/prompts:` is gone); `/new` in a git repository and
+  a bare `/review` open a picker, and a command Codex does not know stays
+  in its composer, in front of the next message.
 - Spaces and agents change through `SessionControl`
   (lib/herdr/server_api.dart). The Herdr app's spaces and tabs are in
   herdr-core's `herdr-app` document, which only its window writes: change
