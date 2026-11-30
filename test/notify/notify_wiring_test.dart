@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/app.dart';
 import 'package:shellherd/main.dart';
 import 'package:shellherd/notify/background_service.dart';
+import 'package:shellherd/notify/notifier.dart';
 import 'package:shellherd/notify/notify_control.dart';
 
 import '../support/memory_secret_store.dart';
@@ -23,6 +24,21 @@ void main() {
   tearDown(() async {
     debugDefaultTargetPlatformOverride = null;
     await dir.delete(recursive: true);
+  });
+
+  // Watching can start after a pane came on the screen: the notification
+  // server answered late.
+  test('a new watching learns the pane on the screen', () {
+    services.paneShown(const PaneTarget('h', 'p1'), true);
+    services.paneShown(const PaneTarget('h', 'p2'), true);
+    services.paneShown(const PaneTarget('h', 'p1'), false);
+    final control = _RecordingControl();
+    services.notify = control;
+    expect(control.panes, [(const PaneTarget('h', 'p2'), true)]);
+    services.paneShown(const PaneTarget('h', 'p2'), false);
+    final next = _RecordingControl();
+    services.notify = next;
+    expect(next.panes, isEmpty);
   });
 
   group('on Android', () {
@@ -76,4 +92,15 @@ void main() {
       expect(control, isA<InProcessNotify>());
     });
   });
+}
+
+/// A [NotifyControl] that keeps the panes it is told about.
+class _RecordingControl implements NotifyControl {
+  final panes = <(PaneTarget, bool)>[];
+
+  @override
+  Future<bool> sync({bool ask = false}) async => true;
+
+  @override
+  void paneShown(PaneTarget pane, bool shown) => panes.add((pane, shown));
 }

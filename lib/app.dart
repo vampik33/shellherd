@@ -37,8 +37,24 @@ class AppServices {
   /// Whether chats show thinking and tool calls; main loads it.
   final ChatDetails chatDetails;
 
-  /// main sets the one of the platform before the first screen.
-  NotifyControl notify = const NoNotify();
+  /// main sets the one of the platform before the first screen, and may
+  /// replace it later, when notifications come to work. A new one learns
+  /// the pane on the screen.
+  NotifyControl get notify => _notify;
+  set notify(NotifyControl control) {
+    _notify = control;
+    if (_shownPane case final pane?) control.paneShown(pane, true);
+  }
+
+  NotifyControl _notify = const NoNotify();
+  PaneTarget? _shownPane;
+
+  /// [pane] came on the screen, or went from it; kept for a later
+  /// [notify] too.
+  void paneShown(PaneTarget pane, bool shown) {
+    _shownPane = nextShown(_shownPane, pane, shown);
+    _notify.paneShown(pane, shown);
+  }
 
   /// Tells the host list when it is in view again.
   final routes = RouteObserver<ModalRoute<void>>();
