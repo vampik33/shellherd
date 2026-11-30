@@ -24,5 +24,15 @@ void main() {
         expect(t.buffer.getText(), contains('qx'));
       });
     }
+
+    test('puts back ASCII in the alternate screen too', () {
+      final t = Terminal()..resize(20, 5);
+      t.write('\x1b[?1049h\x1b(0q');
+      expect(t.buffer.getText(), contains('─'), reason: 'line drawing is on');
+      resetTerminalModes(t);
+      expect(t.isUsingAltBuffer, isFalse);
+      t.write('\x1b[?1049hqx');
+      expect(t.buffer.getText(), contains('qx'));
+    });
   });
 }

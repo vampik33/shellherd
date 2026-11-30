@@ -197,29 +197,34 @@ class SshShellSession implements ShellSession {
 /// turned off mouse reports or a hidden cursor. xterm.dart has no full
 /// reset (RIS), so this sets each mode that it supports. Line drawing left
 /// on would print letters as lines: G0 and G1 go back to ASCII, and G0 is
-/// in use.
-void resetTerminalModes(Terminal t) => t
-  ..useMainBuffer()
-  ..designateCharset(0, _ascii)
-  ..designateCharset(1, _ascii)
-  ..shiftIn()
-  ..resetCursorStyle()
-  ..setMargins(0)
-  ..setCursorKeysMode(false)
-  ..setAppKeypadMode(false)
-  ..setReverseDisplayMode(false)
-  ..setOriginMode(false)
-  ..setAutoWrapMode(true)
-  ..setMouseMode(MouseMode.none)
-  ..setMouseReportMode(MouseReportMode.normal)
-  ..setReportFocusMode(false)
-  ..setAltBufferMouseScrollMode(false)
-  ..setCursorVisibleMode(true)
-  ..setCursorBlinkMode(false)
-  ..setBracketedPasteMode(false)
-  ..setInsertMode(false)
-  ..setLineFeedMode(false)
-  ..notifyListeners();
+/// in use, in both screens: xterm.dart keeps the character set of each.
+void resetTerminalModes(Terminal t) {
+  for (final buffer in [t.mainBuffer, t.altBuffer]) {
+    buffer.charset
+      ..designate(0, _ascii)
+      ..designate(1, _ascii)
+      ..use(0);
+  }
+  t
+    ..useMainBuffer()
+    ..resetCursorStyle()
+    ..setMargins(0)
+    ..setCursorKeysMode(false)
+    ..setAppKeypadMode(false)
+    ..setReverseDisplayMode(false)
+    ..setOriginMode(false)
+    ..setAutoWrapMode(true)
+    ..setMouseMode(MouseMode.none)
+    ..setMouseReportMode(MouseReportMode.normal)
+    ..setReportFocusMode(false)
+    ..setAltBufferMouseScrollMode(false)
+    ..setCursorVisibleMode(true)
+    ..setCursorBlinkMode(false)
+    ..setBracketedPasteMode(false)
+    ..setInsertMode(false)
+    ..setLineFeedMode(false)
+    ..notifyListeners();
+}
 
 /// The name of the ASCII character set in ESC ( B.
 final _ascii = 'B'.codeUnitAt(0);
