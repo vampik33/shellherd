@@ -1498,6 +1498,19 @@ void main() {
       expect(await services.knownHosts.lookup(host.address, 22), trusted);
     });
 
+    testWidgets('saves even when the old server key cannot be forgotten', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      await pumpApp(tester);
+      await openEdit(tester, host);
+      await File('${dir.path}/known_hosts.json').writeAsString('{not json');
+      await tester.enterText(hostField('Address'), 'new.example');
+      await tapText(tester, 'Save');
+      await untilGone(tester, hostField('Label'));
+      expect((await services.hosts.list()).single.address, 'new.example');
+    });
+
     testWidgets('keeps the server key of the same server', (tester) async {
       final host = await savedHost();
       await services.knownHosts.trust(host.address, 22, trusted);

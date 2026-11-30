@@ -280,7 +280,12 @@ class _HostFormScreenState extends State<HostFormScreen> {
                 _address.text.trim(),
                 int.parse(_port.text.trim()),
               )) {
-        await _services.forgetUnusedServerKey(old.address, old.port);
+        // The host is saved already; a key left behind is only stale.
+        try {
+          await _services.forgetUnusedServerKey(old.address, old.port);
+        } catch (e) {
+          debugPrint('shellherd: cannot forget the old server key: $e');
+        }
       }
       await _syncNotify(ask: _notify);
       if (mounted) Navigator.of(context).pop();
