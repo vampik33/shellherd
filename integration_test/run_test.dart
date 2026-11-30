@@ -363,9 +363,31 @@ void main() {
         () async => (await coreTerminal(agent)).seen == seenTurn,
         'herdr.seen at turn $seenTurn',
       );
+      // The watcher, on its own link, may still be on its way to that turn.
+      // A marker agent that blocks after it comes to the watcher in a later
+      // snapshot; its Close later still. The plugin sends its calls in
+      // order, so a Notify for the turn would be in notify.log by then.
+      final marker = await hc.run(['sh', '-c', HcTestSession.agentScript]);
+      await HcPaneApi(hc).submit(
+        marker,
+        HcTestSession.report('blocked', app: 'marker'),
+        toAgent: false,
+      );
+      final markerShown = await notified(
+        (l) => l.startsWith('Notify ') && l.contains(' marker needs you'),
+        'Notify for the marker agent',
+        from: paneOpen,
+      );
+      await hc.request('terminal.kill', {'terminal': marker});
+      final markerClosed = await notified(
+        (l) => l == 'Close ${markerShown.split(' ')[1]}',
+        'Close of the marker agent\'s notification once it ended',
+        from: paneOpen,
+      );
       final whileOpen = notifyLines()
           .skip(paneOpen)
-          .where((l) => l.startsWith('Notify '));
+          .takeWhile((l) => l != markerClosed)
+          .where((l) => l.startsWith('Notify ') && l != markerShown);
       if (whileOpen.isNotEmpty) {
         fail('a turn that ended with its pane open notified: $whileOpen');
       }
@@ -528,15 +550,23 @@ void main() {
         within: const Duration(seconds: 20),
       );
       if (find
-          .textContaining('run-tool-call', findRichText: true)
-          .evaluate()
-          .isNotEmpty) {
-        fail('the chat shows a tool call before the switch');
+              .textContaining('run-tool-call', findRichText: true)
+              .evaluate()
+              .isNotEmpty ||
+          find.text('Thinking').evaluate().isNotEmpty) {
+        fail('the chat shows a tool call or thinking before the switch');
       }
       await tester.tap(find.byTooltip('Show thinking and tool calls'));
       await untilFound(
         tester,
         find.textContaining('run-tool-call', findRichText: true),
+      );
+      // The thinking row shows its text on a tap.
+      await untilFound(tester, find.text('Thinking'));
+      await tester.tap(find.text('Thinking'));
+      await untilFound(
+        tester,
+        find.textContaining('run-thinking', findRichText: true),
       );
       final settings = File('${dataDir.path}/settings.json');
       await until(tester, () {
