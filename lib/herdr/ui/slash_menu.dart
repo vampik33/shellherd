@@ -7,7 +7,7 @@ import '../transcript/slash_commands.dart';
 
 /// The slash commands that match what is typed, above the composer. A tap
 /// on one picks it.
-class SlashMenu extends StatelessWidget {
+class SlashMenu extends StatefulWidget {
   const SlashMenu({
     super.key,
     required this.commands,
@@ -22,8 +22,30 @@ class SlashMenu extends StatelessWidget {
   final String? note;
 
   @override
+  State<SlashMenu> createState() => _SlashMenuState();
+}
+
+class _SlashMenuState extends State<SlashMenu> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// The view does not rebuild this when the keyboard comes or goes.
+  @override
+  void didChangeMetrics() => setState(() {});
+
+  @override
   Widget build(BuildContext context) {
-    final note = this.note;
+    final note = widget.note;
+    final commands = widget.commands;
     // A third of what the keyboard leaves, at most 240: the key bar and
     // the composer below it must still fit. From the view: the Scaffold
     // takes the keyboard out of the body's MediaQuery.
@@ -66,7 +88,7 @@ class SlashMenu extends StatelessWidget {
   }
 
   Widget _row(SlashCommand c) => InkWell(
-    onTap: () => onPick(c),
+    onTap: () => widget.onPick(c),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       child: Column(

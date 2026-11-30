@@ -349,6 +349,27 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a menu opened before the keyboard comes up shrinks when it '
+        'does', (tester) async {
+      await open(tester, slashCommands: (_, _) async => const []);
+      tester.view.physicalSize = const Size(900, 420);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Commands'));
+      await untilFound(tester, row('/compact'));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 160);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(menu()).height,
+        lessThanOrEqualTo(260 / 3 + 2),
+        reason: 'a third of 260, and the margin',
+      );
+      expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
+      await close(tester);
+    });
+
     final codexIn = _session(
       names: const {'agent': 'codex', 'cwd': '/work/api'},
     );
