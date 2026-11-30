@@ -56,9 +56,26 @@ void main() {
       '$codex/skills/off/SKILL.md',
       '---\nname: off\ndescription: Off\n---\n',
     );
+    // A plugin with its own skills directory, read by a second exec.
+    put(
+      '$codex/plugins/cache/m/flow/1.0.0/.codex-plugin/plugin.json',
+      '{"skills": "./flows"}',
+    );
+    put(
+      '$codex/plugins/cache/m/flow/1.0.0/flows/go/SKILL.md',
+      '---\nname: go\ndescription: Go\n---\n',
+    );
+    // The trusted project turns tool@m off.
+    final project = Directory(root.path).resolveSymbolicLinksSync();
+    put(
+      '${root.path}/project/.codex/config.toml',
+      '[plugins."tool@m"]\nenabled = false\n',
+    );
     put(
       '$codex/config.toml',
       '[plugins."tool@m"]\nenabled = true\n\n'
+          '[plugins."flow@m"]\nenabled = true\n\n'
+          '[projects."$project/project"]\ntrust_level = "trusted"\n\n'
           '[[skills.config]]\nname = "off"\nenabled = false\n',
     );
     sshd = startedSshd = await TestSshd.start(
@@ -87,16 +104,17 @@ void main() {
 
   test(
     'finds Codex\'s skills, the project\'s and plugins\' too, less '
-    'those config.toml turns off',
+    'those config.toml or the project\'s turn off',
     skip: skip,
     () async {
       final lookup = sshSlashCommandLookup(ssh);
       expect(await lookup(AgentKind.codex, '${root.path}/project'), const [
+        SlashCommand('flow:go', description: 'Go', sign: r'$'),
         SlashCommand('imagegen', description: 'Images', sign: r'$'),
         SlashCommand('ship', description: 'Ship it', sign: r'$'),
-        SlashCommand('tool:hello', description: 'Hello', sign: r'$'),
       ]);
       expect(await lookup(AgentKind.codex, null), const [
+        SlashCommand('flow:go', description: 'Go', sign: r'$'),
         SlashCommand('imagegen', description: 'Images', sign: r'$'),
         SlashCommand('tool:hello', description: 'Hello', sign: r'$'),
       ]);

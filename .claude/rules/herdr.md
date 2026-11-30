@@ -52,19 +52,28 @@ paths:
   frontmatter of the `SKILL.md` files Codex lists: in CODEX_HOME's
   `skills` (its own in `.system`), `~/.agents/skills`, the
   project's `.agents/skills` and `.codex/skills` from the pane's folder
-  up to the git root, and installed plugins'
+  up to the git root (a `.git` file, or a `.git` folder with `HEAD`), and
+  installed plugins'
   (`plugins/cache/<marketplace>/<plugin>/<version>`, the active version
   `local` or the highest); a skill goes in as `$name`, a plugin's as
   `$plugin:name` after its manifest's name. Dart reads CODEX_HOME's
-  `config.toml` (the `toml` package): a plugin counts only with
+  `config.toml` (the `toml` package) and over it, the nearest last,
+  each `.codex/config.toml` from the pane's folder up to the project
+  root whose folder the user config trusts (`[projects."<path>"]
+  trust_level`: the folder with links resolved, as it is, then the
+  root, then a worktree's main checkout, once its git folder names the
+  worktree back, as Codex checks). A plugin counts only with
   `[plugins."<plugin>@<marketplace>"] enabled = true`, and
-  `[skills.bundled]` and `[[skills.config]]` (by name or `SKILL.md`
-  path, the later over the earlier) turn skills off, as Codex does. A
-  rule's path matches after `./`, `..` and `//` are taken out; a rule
-  path that is a link is not resolved. Where a plugin's manifest names
-  its own `skills` roots, its skills in `skills/` outside them are left
-  out, but those under the roots are not listed. Not read: a project's
-  `.codex/config.toml`, remote plugins. Codex 0.171 has no
+  `[skills.bundled]` turns Codex's own skills off; `[[skills.config]]`
+  (by name or `SKILL.md` path, the later over the earlier) counts only
+  in CODEX_HOME's, as in Codex. A rule's path matches after `./`, `..`
+  and `//` are taken out; a rule path that is a link is not resolved. A
+  plugin manifest's own `skills` roots replace `skills/` and take a
+  second SSH exec (`codexPluginRootsCommand`). Each skills folder is
+  read as Codex reads it: 7 levels deep, following folder links, but
+  not into hidden folders below it nor to a `SKILL.md` that is a link.
+  An untrusted project's skills still count. Not read: custom
+  `project_root_markers`, the system config, remote plugins. Codex 0.171 has no
   custom prompts (`/prompts:` is gone); `/new` in a git repository and
   a bare `/review` open a picker, and a command Codex does not know stays
   in its composer, in front of the next message.
