@@ -957,6 +957,28 @@ void main() {
       expect(await services.keys.password(host.id), 'new pw');
     });
 
+    testWidgets('saves the fields as they were when Save was tapped', (
+      tester,
+    ) async {
+      final host = await savedPasswordHost();
+      await services.knownHosts.trust(host.address, 22, trusted);
+      await pumpApp(tester);
+      await openPasswordEdit(tester, host);
+      await tester.enterText(hostField('Address'), 'new.example');
+      await tester.enterText(hostField('Password'), 'new pw');
+      // Save reads the old password first; the fields stay editable.
+      final gate = secrets.readGate = Completer<void>();
+      await tapText(tester, 'Save');
+      await until(tester, () => secrets.waitingReads == 1, 'the read');
+      await tester.enterText(hostField('Address'), host.address);
+      secrets.readGate = null;
+      gate.complete();
+      await untilGone(tester, hostField('Label'));
+      expect((await services.hosts.list()).single.address, 'new.example');
+      expect(await services.knownHosts.lookup(host.address, 22), isNull);
+      expect(await services.keys.password(host.id), 'new pw');
+    });
+
     testWidgets('a failed save keeps the old host and its password', (
       tester,
     ) async {
@@ -1622,9 +1644,14 @@ class _ControlledSecrets extends MemorySecretStore {
     waitingWrites--;
   }
 
+  /// Reads that wait for [readGate].
+  int waitingReads = 0;
+
   @override
   Future<String?> read(String key) async {
+    waitingReads++;
     await readGate?.future;
+    waitingReads--;
     if (failReads) throw readError;
     return super.read(key);
   }

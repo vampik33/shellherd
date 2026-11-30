@@ -231,11 +231,23 @@ class _HostFormScreenState extends State<HostFormScreen> {
     if (!valid || missingKey) return;
     await _run('Cannot save the host', () async {
       final old = widget.host;
-      final label = _label.text.trim();
       final moshServer = _moshServer.text.trim();
-      final server = KnownHosts.entryOf(
-        _address.text.trim(),
-        int.parse(_port.text.trim()),
+      // All of it before the first await: the fields stay editable while
+      // the save runs, and what is saved is what is compared below.
+      final host = Host(
+        id: _id,
+        label: _label.text.trim(),
+        address: _address.text.trim(),
+        port: int.parse(_port.text.trim()),
+        user: _user.text.trim(),
+        auth: _auth,
+        keyId: keyId,
+        herdrKind: _herdrKind,
+        herdrSession: old?.herdrSession,
+        herdrSocket: old?.herdrSocket,
+        mosh: _mosh,
+        moshServer: moshServer.isEmpty ? Host.defaultMoshServer : moshServer,
+        notify: _notify,
       );
       final password = byPassword ? _password.text : '';
       // First, so that no saved host lacks its password. A failed save puts
@@ -246,25 +258,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
         await _services.keys.savePassword(_id, password);
       }
       try {
-        await _services.hosts.save(
-          Host(
-            id: _id,
-            label: label,
-            address: _address.text.trim(),
-            port: int.parse(_port.text.trim()),
-            user: _user.text.trim(),
-            auth: _auth,
-            keyId: keyId,
-            herdrKind: _herdrKind,
-            herdrSession: old?.herdrSession,
-            herdrSocket: old?.herdrSocket,
-            mosh: _mosh,
-            moshServer: moshServer.isEmpty
-                ? Host.defaultMoshServer
-                : moshServer,
-            notify: _notify,
-          ),
-        );
+        await _services.hosts.save(host);
       } catch (_) {
         if (password.isNotEmpty) {
           await (previous == null
@@ -291,17 +285,19 @@ class _HostFormScreenState extends State<HostFormScreen> {
           () => _services.keys.deletePassword(_id),
         );
       }
-      if (old != null && KnownHosts.entryOf(old.address, old.port) != server) {
+      if (old != null &&
+          KnownHosts.entryOf(old.address, old.port) !=
+              KnownHosts.entryOf(host.address, host.port)) {
         await cleanUp(
           left,
           'the trusted key of its old server',
           () => _services.forgetUnusedServerKey(old.address, old.port),
         );
       }
-      await _syncNotify(ask: _notify);
+      await _syncNotify(ask: host.notify);
       if (!mounted) return;
       if (left.isNotEmpty) {
-        _snack('Saved $label, but cannot delete ${_listed(left)}.');
+        _snack('Saved ${host.label}, but cannot delete ${_listed(left)}.');
       }
       Navigator.of(context).pop();
     });
