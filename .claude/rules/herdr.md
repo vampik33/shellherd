@@ -37,5 +37,12 @@ paths:
   the plugin and settings JSON; Dart decides which plugins count. Claude
   Code's own commands are a fixed list there, without the ones that open
   a picker in the terminal.
+- Spaces and agents change through `SessionControl`
+  (lib/herdr/server_api.dart). The Herdr app's spaces and tabs are in
+  herdr-core's `herdr-app` document, which only its window writes: change
+  them with `herdr-app do` over an SSH exec (lib/herdr/herdr_app.dart),
+  never with `doc.set`. herdr's `agent.start` fails with
+  `agent_not_ready` for an agent blocked at its start (a folder-trust
+  question), but the agent runs.
 - Don't add a "start herdr" action: a server started over SSH lacks the
   desktop environment.

@@ -24,6 +24,10 @@ shellherd is an independent project and is not affiliated with herdr.
 - Slash commands from the chat: type `/` (or tap the `/` button) to pick
   one of Claude Code's own commands, your commands and skills, or those of
   your enabled plugins, read from the computer.
+- Spaces and agents from the phone: make or close a space, start Claude Code
+  in a new tab of a space, and close an agent. In the Herdr app, making or
+  closing a space and starting an agent need its window open on the
+  computer, and the host on the default herdr-core session.
 - A background service that notifies you when an agent is blocked or done.
 
 ## Requirements

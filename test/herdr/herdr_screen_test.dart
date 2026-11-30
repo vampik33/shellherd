@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
+import 'package:shellherd/herdr/server_api.dart';
 import 'package:shellherd/herdr/ui/herdr_lists.dart';
 import 'package:shellherd/herdr/ui/herdr_screen.dart';
 import 'package:shellherd/herdr/ui/pane_screen.dart';
@@ -161,6 +162,22 @@ void main() {
       .opacity;
 
   Future<void> live(WidgetTester tester) => untilFound(tester, chip('live'));
+
+  /// Picks [item] in the menu of the list row [row].
+  Future<void> pick(WidgetTester tester, String row, String item) async {
+    await tester.tap(find.byTooltip('Actions for $row'));
+    await untilFound(tester, find.text(item));
+    await tester.tap(find.text(item));
+    await tester.pump();
+  }
+
+  /// Presses [action] in the confirm dialog.
+  Future<void> confirm(WidgetTester tester, String action) async {
+    final button = find.widgetWithText(FilledButton, action);
+    await untilFound(tester, button);
+    await tester.tap(button);
+    await tester.pump();
+  }
 
   testWidgets('shows the agents that need attention first', (tester) async {
     await pumpScreen(tester);
@@ -690,6 +707,53 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('closing the space of the open pane closes the pane', (
+      tester,
+    ) async {
+      await pumpWide(tester, openPane: 'w1:p2');
+      await pick(tester, 'api', 'Close space');
+      await confirm(tester, 'Close space');
+      await untilFound(tester, find.text('Pick a pane'));
+      expect(links.single.herdr.changes.single.$1, 'workspace.close');
+      expect(inSidebar(find.byTooltip('New space')), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('a pane opened while its space closes stays open', (
+      tester,
+    ) async {
+      await pumpWide(tester, openPane: 'w1:p2');
+      final hold = links.single.herdr.holdChanges = Completer<void>();
+      await pick(tester, 'api', 'Close space');
+      await confirm(tester, 'Close space');
+      await until(
+        tester,
+        () => links.single.herdr.changes.isNotEmpty,
+        'the close to start',
+      );
+      await untilGone(tester, find.widgetWithText(FilledButton, 'Close space'));
+      await openInSidebar(tester, 'w2:p1');
+      expect(openPaneId(tester), 'w2:p1');
+      hold.complete();
+      await untilGone(tester, find.byType(LinearProgressIndicator));
+      expect(openPaneId(tester), 'w2:p1');
+      await close(tester);
+    });
+
+    testWidgets('closing another space keeps the open pane', (tester) async {
+      await pumpWide(tester, openPane: 'w1:p2');
+      await pick(tester, 'notes', 'Close space');
+      await confirm(tester, 'Close space');
+      await until(
+        tester,
+        () => links.single.herdr.changes.isNotEmpty,
+        'the close',
+      );
+      await untilGone(tester, find.byType(LinearProgressIndicator));
+      expect(openPaneId(tester), 'w1:p2');
+      await close(tester);
+    });
+
     testWidgets('a pane to open opens beside the sidebar', (tester) async {
       await pumpWide(tester, openPane: 'w1:p2');
       expect(openPaneId(tester), 'w1:p2');
@@ -827,4 +891,271 @@ void main() {
     await until(tester, () => link.closed, 'the link to close');
     expect(link.herdr.subscriptions.single.closed, isTrue);
   });
+  group('spaces and agents', () {
+    Future<FakeHerdr> livePhone(WidgetTester tester, {String? openPane}) async {
+      await pumpScreen(tester, openPane: openPane);
+      await live(tester);
+      return links.single.herdr;
+    }
+
+    List<String> changed(FakeHerdr herdr) => [
+      for (final (method, params) in herdr.changes) '$method ${params.values.first}',
+    ];
+
+    /// The busy session where [pane] runs no agent, or the one of [names].
+    Map<String, Object?> busyWith(String pane, [Map<String, Object?>? names]) {
+      final session = _busySession();
+      session['agents'] = [
+        for (final a in session['agents']! as List<Map<String, Object?>>)
+          if (a['pane_id'] != pane) a,
+        if (names != null) fakeAgent(pane, 'w1', 'idle', names),
+      ];
+      for (final p in session['panes']! as List<Map<String, Object?>>) {
+        if (p['pane_id'] == pane) {
+          p.remove('agent');
+          p.addAll({...?names});
+        }
+      }
+      return session;
+    }
+
+    testWidgets('a new space, named, with Claude Code in it', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await untilFound(tester, find.text('Start Claude Code in it'));
+      await tester.enterText(find.widgetWithText(TextField, 'Name'), ' api2 ');
+      await tester.enterText(find.widgetWithText(TextField, 'Folder'), '/srv/x');
+      await tester.tap(find.text('Create'));
+      await until(tester, () => herdr.changes.length == 2, 'two changes');
+      expect(herdr.changes.first.$2, {'label': 'api2', 'cwd': '/srv/x', 'focus': false});
+      expect(herdr.changes.last.$1, 'agent.start');
+      await untilGone(tester, find.byType(LinearProgressIndicator));
+      await close(tester);
+    });
+
+    testWidgets('a new space without Claude Code, and a cancelled one', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await untilFound(tester, find.text('Cancel'));
+      await tester.tap(find.text('Cancel'));
+      await untilGone(tester, find.text('Cancel'));
+      expect(herdr.changes, isEmpty);
+
+      await tester.tap(find.byTooltip('New space'));
+      await untilFound(tester, find.text('Start Claude Code in it'));
+      await tester.tap(find.text('Start Claude Code in it'));
+      await tester.tap(find.text('Create'));
+      await until(tester, () => herdr.changes.isNotEmpty, 'a change');
+      await untilGone(tester, find.byType(LinearProgressIndicator));
+      expect(changed(herdr), ['workspace.create false']);
+      await close(tester);
+    });
+
+    testWidgets('an empty session offers a new space', (tester) async {
+      script.add(() => FakeLink(fakeSnapshot()));
+      await pumpScreen(tester);
+      await live(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      expect(find.text('No spaces yet.'), findsOneWidget);
+      expect(find.byTooltip('New space'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('a space gets a new agent in a tab of its own', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await pick(tester, 'notes', 'New Claude Code agent');
+      await until(tester, () => herdr.changes.length == 2, 'two changes');
+      expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
+      await close(tester);
+    });
+
+    testWidgets('closing a space asks first', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await pick(tester, 'api', 'Close space');
+      await untilFound(tester, find.text('Close api?'));
+      await tester.tap(find.text('Cancel'));
+      await untilGone(tester, find.text('Close api?'));
+      expect(herdr.changes, isEmpty);
+
+      await pick(tester, 'api', 'Close space');
+      await confirm(tester, 'Close space');
+      await until(tester, () => herdr.changes.isNotEmpty, 'a change');
+      expect(changed(herdr), ['workspace.close w1']);
+      await close(tester);
+    });
+
+    testWidgets('an agent closes from the agents list', (tester) async {
+      final herdr = await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await untilFound(tester, find.text('Close reviewer?'));
+      await confirm(tester, 'Close agent');
+      await until(tester, () => herdr.changes.isNotEmpty, 'a change');
+      expect(changed(herdr), ['pane.close w1:p3']);
+      await close(tester);
+    });
+
+    testWidgets('an agent that quits while the dialog is open is not closed', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await untilFound(tester, find.text('Close reviewer?'));
+      herdr.snapshotJson = busyWith('w1:p3');
+      herdr.push();
+      await untilGone(tester, find.byTooltip('Actions for reviewer'));
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text('reviewer is no longer running there. Nothing was closed.'),
+      );
+      expect(herdr.changes, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('another agent in the pane by then is not closed', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await untilFound(tester, find.text('Close reviewer?'));
+      herdr.snapshotJson = busyWith('w1:p3', {
+        'name': 'other',
+        'agent': 'claude',
+      });
+      herdr.push();
+      await untilFound(tester, find.byTooltip('Actions for other'));
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text('reviewer is no longer running there. Nothing was closed.'),
+      );
+      expect(herdr.changes, isEmpty);
+      await close(tester);
+    });
+
+    testWidgets('a refused change says why', (tester) async {
+      final herdr = await livePhone(tester);
+      herdr.errors['pane.close'] = ['pane_not_found'];
+      await pick(tester, 'reviewer', 'Close agent');
+      await confirm(tester, 'Close agent');
+      await untilFound(tester, find.text('reviewer was not closed: fake'));
+      // The next one can start.
+      expect(find.byTooltip('Actions for reviewer'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('the open agent closes from its pane, which goes', (tester) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p1');
+      await untilFound(tester, find.byTooltip('Close agent'));
+      await tester.tap(find.byTooltip('Close agent'));
+      await untilFound(tester, find.text('Close claude?'));
+      await confirm(tester, 'Close agent');
+      await untilGone(tester, find.byType(PaneScreen));
+      expect(changed(herdr), ['pane.close w1:p1']);
+      await close(tester);
+    });
+
+    testWidgets('the open pane stays when its agent quits during the dialog', (
+      tester,
+    ) async {
+      final herdr = await livePhone(tester, openPane: 'w1:p1');
+      await untilFound(tester, find.byTooltip('Close agent'));
+      await tester.tap(find.byTooltip('Close agent'));
+      await untilFound(tester, find.text('Close claude?'));
+      herdr.snapshotJson = busyWith('w1:p1');
+      herdr.push();
+      // The button goes with the agent; the dialog stays.
+      await untilGone(tester, find.byTooltip('Close agent'));
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.text('claude is no longer running there. Nothing was closed.'),
+      );
+      expect(herdr.changes, isEmpty);
+      expect(find.byType(PaneScreen), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('a pane without an agent has no close button', (tester) async {
+      await livePhone(tester, openPane: 'w2:p1');
+      await untilFound(tester, find.byType(PaneScreen));
+      expect(find.byTooltip('Close agent'), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('an SSH error says why too', (tester) async {
+      script.add(
+        () => FakeLink(_busySession(), null, null, null, null, _Refusing()),
+      );
+      await livePhone(tester);
+      await pick(tester, 'reviewer', 'Close agent');
+      await confirm(tester, 'Close agent');
+      await untilFound(
+        tester,
+        find.textContaining('reviewer was not closed: SSHStateError'),
+      );
+      await close(tester);
+    });
+
+    testWidgets('a server that cannot change spaces can still close agents', (
+      tester,
+    ) async {
+      script.add(
+        () => FakeLink(_busySession(), null, null, null, null, _Refusing()),
+      );
+      await livePhone(tester);
+      expect(find.byTooltip('Actions for reviewer'), findsOneWidget);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      expect(find.byTooltip('New space'), findsNothing);
+      expect(find.byTooltip('Actions for api'), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('without the link nothing changes', (tester) async {
+      await livePhone(tester);
+      expect(find.byTooltip('Actions for reviewer'), findsOneWidget);
+      links.single.done.complete();
+      await untilFound(tester, find.textContaining('Retrying in'));
+      expect(find.byTooltip('Actions for reviewer'), findsNothing);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      expect(find.byTooltip('New space'), findsNothing);
+      expect(find.byTooltip('Actions for api'), findsNothing);
+      await close(tester);
+    });
+  });
+}
+
+/// A Herdr app host on another hc session: no space changes, and agent
+/// closes that fail as a dropped SSH link does.
+class _Refusing implements SessionControl {
+  @override
+  bool get canChangeSpaces => false;
+
+  @override
+  Future<void> closeAgent(String paneId) async =>
+      throw SSHStateError('channel gone');
+
+  @override
+  Future<void> closeSpace(String spaceId) => throw UnimplementedError();
+
+  @override
+  Future<void> createSpace({
+    required String name,
+    String? folder,
+    required bool withClaude,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> startAgent(String spaceId) => throw UnimplementedError();
 }

@@ -104,6 +104,39 @@ Future<void> main() async {
       expectValid(await sent((c) => c.agentPrompt('w1:p1', 'hi'), {'type': 'agent_prompted'}));
     });
 
+    test('workspace.create, with and without a label and folder', () async {
+      expectValid(
+        await sent((c) => c.workspaceCreate(), {'type': 'workspace_created'}),
+      );
+      expectValid(
+        await sent(
+          (c) => c.workspaceCreate(label: 'api', cwd: '/srv/api'),
+          {'type': 'workspace_created'},
+        ),
+      );
+    });
+
+    test('workspace.close', () async {
+      expectValid(await sent((c) => c.workspaceClose('w1'), {'type': 'ok'}));
+    });
+
+    test('tab.create', () async {
+      expectValid(await sent((c) => c.tabCreate('w1'), {'type': 'tab_created'}));
+    });
+
+    test('agent.start', () async {
+      expectValid(
+        await sent(
+          (c) => c.agentStart('w1:p2', name: 'claude-w1-p2', kind: 'claude'),
+          {'type': 'agent_started'},
+        ),
+      );
+    });
+
+    test('pane.close', () async {
+      expectValid(await sent((c) => c.paneClose('w1:p1'), {'type': 'ok'}));
+    });
+
     test('events.subscribe', () async {
       expectValid(
         await sent(

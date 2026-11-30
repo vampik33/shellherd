@@ -5,13 +5,17 @@ import 'package:flutter/material.dart';
 
 import '../../ssh/host.dart';
 import '../../ssh/ssh_connector.dart';
+import '../../ui/confirm_dialog.dart';
 import '../../ui/link_status.dart';
 import '../../ui/palette.dart';
 import '../api/herdr_client.dart';
+import '../herdr_app.dart';
 import '../herdr_connection.dart';
+import '../server_api.dart';
 import 'chat_details.dart';
 import 'herdr_lists.dart';
 import 'link_chip.dart';
+import 'new_space_dialog.dart';
 import 'pane_screen.dart';
 
 /// From this width on, the herdr screen shows the sidebar and the pane side
@@ -73,6 +77,9 @@ class _HerdrScreenState extends State<HerdrScreen> {
 
   /// What the user typed in each pane, kept while another one is open.
   final _drafts = <String, TextEditingController>{};
+
+  /// A change of spaces or agents is on its way; no other starts.
+  var _busy = false;
 
   @override
   void initState() {
@@ -138,8 +145,11 @@ class _HerdrScreenState extends State<HerdrScreen> {
       child: Column(
         children: [
           ?_banner(state),
+          if (_busy) const LinearProgressIndicator(),
           Expanded(
-            child: wide ? _sideBySide(state) : _withSnapshot(state, _lists),
+            child: wide
+                ? _sideBySide(state)
+                : _withSnapshot(state, (s) => _lists(s, state)),
           ),
         ],
       ),
@@ -179,8 +189,12 @@ class _HerdrScreenState extends State<HerdrScreen> {
           color: Graphite.chrome,
           child: _withSnapshot(
             state,
-            (snapshot) =>
-                HerdrSidebar(snapshot, onOpen: _openPane, selected: _pane),
+            (snapshot) => HerdrSidebar(
+              snapshot,
+              onOpen: _openPane,
+              selected: _pane,
+              actions: _actions(state),
+            ),
           ),
         ),
       ),
@@ -215,9 +229,146 @@ class _HerdrScreenState extends State<HerdrScreen> {
     },
   );
 
-  Widget _lists(HerdrSnapshot snapshot) => _tab == 0
-      ? AgentsList(snapshot, onOpen: _openPane)
-      : SpacesList(snapshot, onOpen: _openPane);
+  Widget _lists(HerdrSnapshot snapshot, LinkState state) => _tab == 0
+      ? AgentsList(snapshot, onOpen: _openPane, actions: _actions(state))
+      : SpacesList(snapshot, onOpen: _openPane, actions: _actions(state));
+
+  /// What the lists offer now: changes need the live link, one at a time.
+  ListActions _actions(LinkState state) {
+    final control = _link.control;
+    if (_busy || state is! LinkLive || control == null) {
+      return ListActions.none;
+    }
+    final spaces = control.canChangeSpaces;
+    return ListActions(
+      newSpace: spaces ? _newSpace : null,
+      newAgent: spaces ? _newAgent : null,
+      closeSpace: spaces ? _closeSpace : null,
+      closeAgent: (a) => _closeAgent(a.paneId, a.displayName),
+    );
+  }
+
+  Future<void> _newSpace() async {
+    final space = await newSpaceDialog(context);
+    if (space == null) return;
+    await _change(
+      (c) => c.createSpace(
+        name: space.name,
+        folder: space.folder,
+        withClaude: space.withClaude,
+      ),
+      failed: 'The space was not made',
+    );
+  }
+
+  Future<void> _newAgent(Workspace space) => _change(
+    (c) => c.startAgent(space.id),
+    failed: 'Claude Code did not start in ${space.label}',
+  );
+
+  Future<void> _closeSpace(Workspace space) async {
+    final yes = await confirmDialog(
+      context,
+      title: 'Close ${space.label}?',
+      content: const Text(
+        'Its tabs and panes close, and every program and agent in them ends.',
+      ),
+      action: 'Close space',
+    );
+    if (!yes) return;
+    // Before the change: the snapshot after it has the pane no more.
+    final open = _link.snapshot.value?.pane(_pane ?? '');
+    final closed = await _change(
+      (c) => c.closeSpace(space.id),
+      failed: '${space.label} was not closed',
+    );
+    // The user can open another pane while it closes.
+    if (closed &&
+        mounted &&
+        open != null &&
+        _pane == open.id &&
+        open.workspaceId == space.id) {
+      _closePane();
+    }
+  }
+
+  /// Also for the open pane's own button. The agent can quit while the
+  /// dialog is open, and the pane run something else then: the server
+  /// closes only by pane, so the pane closes only if the last snapshot
+  /// still shows the agent the dialog was about.
+  Future<void> _closeAgent(String paneId, String name) async {
+    final agent = _agentIn(paneId);
+    final yes = await confirmDialog(
+      context,
+      title: 'Close $name?',
+      content: const Text('Its pane closes, and the agent in it ends.'),
+      action: 'Close agent',
+    );
+    if (!yes) return;
+    if (agent == null || _agentIn(paneId) != agent) {
+      _say('$name is no longer running there. Nothing was closed.');
+      return;
+    }
+    final closed = await _change(
+      (c) => c.closeAgent(paneId),
+      failed: '$name was not closed',
+    );
+    if (closed && mounted && _pane == paneId) _closePane();
+  }
+
+  /// Which agent runs in [paneId] by the last snapshot; null for none.
+  /// [Agent] has no ==: these fields tell one apart.
+  (String?, String?, String?)? _agentIn(String paneId) =>
+      switch (_link.snapshot.value?.agentIn(paneId)) {
+        final a? => (a.name, a.agent, a.displayAgent),
+        null => null,
+      };
+
+  /// Runs [change] over the live link and says why it [failed], if it
+  /// did. True if it worked.
+  Future<bool> _change(
+    Future<void> Function(SessionControl control) change, {
+    required String failed,
+  }) async {
+    final control = _link.control;
+    if (_busy) {
+      _say('$failed: another change is on its way.');
+      return false;
+    }
+    if (control == null) {
+      _say('$failed: no link to ${widget.host.label}.');
+      return false;
+    }
+    setState(() => _busy = true);
+    try {
+      await change(control);
+      return true;
+    } catch (e) {
+      // dartssh2's errors are no Exceptions; an Error is a bug.
+      if (e is Error) rethrow;
+      _say('$failed: ${_why(e)}');
+      return false;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _why(Object e) => switch (e) {
+    HerdrAppException(:final message) => message,
+    HerdrApiException(:final message, :final code) =>
+      message.isEmpty ? code : message,
+    HerdrTimeoutException() || HerdrConnectionClosedException() =>
+      'no answer from ${widget.host.herdrKind.label}. It may have happened '
+          'anyway.',
+    _ => '$e',
+  };
+
+  void _say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
 
   Widget _paneScreen(String paneId, {required bool wide}) => PaneScreen(
     key: _paneKey,
@@ -231,6 +382,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
     server: widget.host.herdrKind.label,
     exactFirst: widget.host.herdrKind == HerdrKind.herdr,
     chatDetails: widget.chatDetails,
+    onCloseAgent: _closeAgent,
   );
 
   void _openPane(String paneId) {

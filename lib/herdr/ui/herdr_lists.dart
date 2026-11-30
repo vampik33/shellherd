@@ -33,21 +33,48 @@ class StatusDot extends StatelessWidget {
   }
 }
 
+/// What the lists offer besides opening a pane. A null action is not
+/// offered: there is no link, the server cannot, or another change is on
+/// its way.
+class ListActions {
+  const ListActions({
+    this.newSpace,
+    this.newAgent,
+    this.closeSpace,
+    this.closeAgent,
+  });
+
+  static const none = ListActions();
+
+  final VoidCallback? newSpace;
+
+  /// Starts Claude Code in a new tab of the space.
+  final void Function(Workspace space)? newAgent;
+  final void Function(Workspace space)? closeSpace;
+  final void Function(Agent agent)? closeAgent;
+}
+
 /// All agents of the session, the ones that need attention first.
 class AgentsList extends StatelessWidget {
-  const AgentsList(this.snapshot, {super.key, required this.onOpen});
+  const AgentsList(
+    this.snapshot, {
+    super.key,
+    required this.onOpen,
+    this.actions = ListActions.none,
+  });
 
   final HerdrSnapshot snapshot;
 
   /// Opens the pane with this id.
   final void Function(String paneId) onOpen;
+  final ListActions actions;
 
   @override
   Widget build(BuildContext context) => snapshot.agents.isEmpty
       ? const _Empty(_noAgents)
       : ListView(
           key: const PageStorageKey('agents'),
-          children: _agentRows(snapshot, onOpen: onOpen),
+          children: _agentRows(snapshot, onOpen: onOpen, actions: actions),
         );
 }
 
@@ -64,6 +91,7 @@ const _agentGroups = [
 List<Widget> _agentRows(
   HerdrSnapshot snapshot, {
   required void Function(String paneId) onOpen,
+  required ListActions actions,
   String? selected,
 }) {
   final workspaces = {for (final w in snapshot.workspaces) w.id: w.label};
@@ -77,6 +105,9 @@ List<Widget> _agentRows(
     detailColor: a.status == AgentStatus.blocked ? Graphite.blocked : null,
     selected: a.paneId == selected,
     onTap: () => onOpen(a.paneId),
+    menu: [
+      if (actions.closeAgent case final close?) ('Close agent', () => close(a)),
+    ],
   );
 
   List<Widget> section(String title, List<AgentStatus> statuses) {
@@ -101,33 +132,49 @@ String? _statusLine(AgentStatus status) => switch (status) {
 
 /// Workspaces, their tabs and their panes, as in the herdr sidebar.
 class SpacesList extends StatelessWidget {
-  const SpacesList(this.snapshot, {super.key, required this.onOpen});
+  const SpacesList(
+    this.snapshot, {
+    super.key,
+    required this.onOpen,
+    this.actions = ListActions.none,
+  });
 
   final HerdrSnapshot snapshot;
 
   /// Opens the pane with this id.
   final void Function(String paneId) onOpen;
+  final ListActions actions;
 
   @override
-  Widget build(BuildContext context) => snapshot.workspaces.isEmpty
+  Widget build(BuildContext context) =>
+      snapshot.workspaces.isEmpty && actions.newSpace == null
       ? const _Empty(_noSpaces)
       : ListView(
           key: const PageStorageKey('spaces'),
-          children: _spaceRows(snapshot, onOpen: onOpen),
+          children: _spaceRows(snapshot, onOpen: onOpen, actions: actions),
         );
 }
 
+/// With no spaces, a note under the title, where a new one can be made.
 List<Widget> _spaceRows(
   HerdrSnapshot snapshot, {
   required void Function(String paneId) onOpen,
+  required ListActions actions,
   String? selected,
 }) => [
-  _Section('spaces', snapshot.workspaces.length),
+  _Section('spaces', snapshot.workspaces.length, onAdd: actions.newSpace),
+  if (snapshot.workspaces.isEmpty) const _Note(_noSpaces),
   for (final w in snapshot.workspaces) ...[
     _Row(
       status: w.status,
       title: w.label,
       aside: '${w.paneCount} pane${w.paneCount == 1 ? '' : 's'}',
+      menu: [
+        if (actions.newAgent case final start?)
+          ('New Claude Code agent', () => start(w)),
+        if (actions.closeSpace case final close?)
+          ('Close space', () => close(w)),
+      ],
     ),
     for (final t in snapshot.tabs.where((t) => t.workspaceId == w.id)) ...[
       _Row(status: t.status, title: t.label, indent: 1),
@@ -152,6 +199,7 @@ class HerdrSidebar extends StatelessWidget {
     super.key,
     required this.onOpen,
     this.selected,
+    this.actions = ListActions.none,
   });
 
   final HerdrSnapshot snapshot;
@@ -159,28 +207,42 @@ class HerdrSidebar extends StatelessWidget {
   /// Opens the pane with this id.
   final void Function(String paneId) onOpen;
   final String? selected;
+  final ListActions actions;
 
   @override
   Widget build(BuildContext context) => ListView(
     key: const PageStorageKey('sidebar'),
     children: [
-      if (snapshot.workspaces.isEmpty)
+      if (snapshot.workspaces.isEmpty && actions.newSpace == null)
         const _Note(_noSpaces)
       else
-        ..._spaceRows(snapshot, onOpen: onOpen, selected: selected),
+        ..._spaceRows(
+          snapshot,
+          onOpen: onOpen,
+          actions: actions,
+          selected: selected,
+        ),
       if (snapshot.agents.isEmpty)
         const _Note(_noAgents)
       else
-        ..._agentRows(snapshot, onOpen: onOpen, selected: selected),
+        ..._agentRows(
+          snapshot,
+          onOpen: onOpen,
+          actions: actions,
+          selected: selected,
+        ),
     ],
   );
 }
 
 class _Section extends StatelessWidget {
-  const _Section(this.title, this.count);
+  const _Section(this.title, this.count, {this.onAdd});
 
   final String title;
   final int count;
+
+  /// What a "New space" + button after the count does; null, no button.
+  final VoidCallback? onAdd;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -197,16 +259,43 @@ class _Section extends StatelessWidget {
             color: Graphite.muted,
           ),
         ),
-        Text(
-          '$count',
-          style: const TextStyle(
-            fontFamily: monoFont,
-            fontSize: 12,
-            color: Graphite.dim,
-          ),
+        Row(
+          children: [
+            Text(
+              '$count',
+              style: const TextStyle(
+                fontFamily: monoFont,
+                fontSize: 12,
+                color: Graphite.dim,
+              ),
+            ),
+            if (onAdd case final onPressed?)
+              _SmallButton(
+                child: IconButton(
+                  tooltip: 'New space',
+                  padding: EdgeInsets.zero,
+                  iconSize: 18,
+                  icon: const Icon(Icons.add, color: Graphite.muted),
+                  onPressed: onPressed,
+                ),
+              ),
+          ],
         ),
       ],
     ),
+  );
+}
+
+/// Keeps a button from making its row taller.
+class _SmallButton extends StatelessWidget {
+  const _SmallButton({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: 4),
+    child: SizedBox(width: 28, height: 20, child: child),
   );
 }
 
@@ -221,6 +310,7 @@ class _Row extends StatelessWidget {
     this.indent = 0,
     this.selected = false,
     this.onTap,
+    this.menu = const [],
   });
 
   final AgentStatus status;
@@ -231,6 +321,9 @@ class _Row extends StatelessWidget {
   final int indent;
   final bool selected;
   final VoidCallback? onTap;
+
+  /// Items of a menu at the end of the title line; none, no menu.
+  final List<(String, VoidCallback)> menu;
 
   static const _dim = TextStyle(
     fontFamily: monoFont,
@@ -259,7 +352,11 @@ class _Row extends StatelessWidget {
             children: [
               StatusDot(status),
               const SizedBox(width: 8),
+              // Without an aside, the title takes the room up to the menu.
               Flexible(
+                fit: aside == null && menu.isNotEmpty
+                    ? FlexFit.tight
+                    : FlexFit.loose,
                 child: Text(
                   title,
                   maxLines: 1,
@@ -281,6 +378,20 @@ class _Row extends StatelessWidget {
                   ),
                 ),
               ],
+              if (menu.isNotEmpty)
+                _SmallButton(
+                  child: PopupMenuButton<VoidCallback>(
+                    tooltip: 'Actions for $title',
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    icon: const Icon(Icons.more_vert, color: Graphite.dim),
+                    onSelected: (action) => action(),
+                    itemBuilder: (context) => [
+                      for (final (label, action) in menu)
+                        PopupMenuItem(value: action, child: Text(label)),
+                    ],
+                  ),
+                ),
             ],
           ),
           if (detail case final detail?)

@@ -10,6 +10,7 @@ import 'api/herdr_client.dart';
 import 'api/hc_client.dart';
 import 'hc_cache.dart';
 import 'hc_link.dart';
+import 'herdr_app.dart';
 import 'herdr_cache.dart';
 import 'herdr_link.dart';
 import 'pane_stream.dart';
@@ -80,6 +81,7 @@ typedef CacheFactory = SnapshotCache Function(
 class OpenLink {
   const OpenLink({
     required this.api,
+    required this.control,
     required this.cache,
     required this.done,
     required this.close,
@@ -100,6 +102,7 @@ class OpenLink {
     SlashCommandLookup? slashCommands,
   }) => OpenLink(
     api: HerdrPaneApi(client),
+    control: HerdrSessionControl(client),
     screens: screens,
     transcripts: transcripts,
     transcriptRanges: transcriptRanges,
@@ -117,17 +120,21 @@ class OpenLink {
 
   /// A link to the Herdr app. herdr-core sends heartbeats, so its cache
   /// needs no periodic read. herdr-core does not know an agent's Claude
-  /// Code session: with [claudeSessions], the cache finds them.
+  /// Code session: with [claudeSessions], the cache finds them. Spaces
+  /// change through the Herdr app's window, over [herdrApp]; without it
+  /// they cannot.
   factory OpenLink.hc(
     HcClient client, {
     required Future<void> done,
     required void Function() close,
+    HerdrAppRunner? herdrApp,
     TranscriptOpener? transcripts,
     TranscriptRangeReader? transcriptRanges,
     ClaudeSessionLookup? claudeSessions,
     SlashCommandLookup? slashCommands,
   }) => OpenLink(
     api: HcPaneApi(client),
+    control: HcSessionControl(client, herdrApp),
     transcripts: transcripts,
     transcriptRanges: transcriptRanges,
     slashCommands: slashCommands,
@@ -142,6 +149,9 @@ class OpenLink {
   );
 
   final PaneApi api;
+
+  /// Makes and ends spaces and agents.
+  final SessionControl control;
 
   /// Starts live screen streams of panes; null where the server has none.
   final ScreenOpener? screens;
@@ -211,6 +221,7 @@ LinkOpener sshLinkOpener(
           claudeSessions: chat
               ? sshClaudeSessionLookup(ssh, timeout: timeout)
               : null,
+          herdrApp: herdrAppDrives(host) ? sshHerdrApp(ssh) : null,
           done: ssh.done,
           close: ssh.close,
         );
@@ -220,6 +231,12 @@ LinkOpener sshLinkOpener(
     rethrow;
   }
 };
+
+/// Whether the Herdr app's window on the PC shows the hc session that
+/// [host] links to: it drives the default session, so another session's
+/// spaces are not its own. A socket set by hand can be any session.
+bool herdrAppDrives(Host host) =>
+    host.herdrSocket == null && hcSessionName(host.herdrSession) == 'default';
 
 /// 1, 2, 4, 8, 16 s, then 30 s for each further failure in a row.
 Duration linkBackoff(int failures) =>
@@ -258,6 +275,10 @@ class HerdrConnection {
   /// The pane requests of the live link, for the open screen; null while
   /// there is none.
   PaneApi? get api => _live?.api;
+
+  /// Space and agent changes over the live link; null while there is
+  /// none.
+  SessionControl? get control => _live?.control;
 
   /// The screen streams of the live link, for the open screen; null while
   /// there is none, or where the server has none.

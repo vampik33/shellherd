@@ -5,6 +5,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
@@ -25,6 +26,69 @@ Future<void> main() async {
   tearDownAll(() async => started?.stop());
 
   group('herdr live', skip: available ? false : 'herdr is not on PATH', () {
+    test('a space made and closed through SessionControl', () async {
+      final control = HerdrSessionControl(herdr.client);
+      await control.createSpace(
+        name: 'made',
+        folder: Directory.systemTemp.path,
+        withClaude: false,
+      );
+      var snap = await herdr.client.snapshot();
+      final made = snap.workspaces.singleWhere((w) => w.label == 'made');
+      final pane = snap.panes.singleWhere((p) => p.workspaceId == made.id);
+      expect(pane.cwd, Directory.systemTemp.path);
+
+      await control.closeSpace(made.id);
+      snap = await herdr.client.snapshot();
+      expect(snap.workspaces.map((w) => w.id), isNot(contains(made.id)));
+      await expectLater(
+        control.closeSpace(made.id),
+        throwsA(isA<HerdrApiException>().having((e) => e.code, 'code', 'workspace_not_found')),
+      );
+    });
+
+    test('closing an agent pane closes its tab, and the last one the space', () async {
+      final control = HerdrSessionControl(herdr.client);
+      final first = await herdr.createWorkspace('closing');
+      var snap = await herdr.client.snapshot();
+      final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
+      final second = await herdr.client.tabCreate(ws);
+
+      await control.closeAgent(second);
+      snap = await herdr.client.snapshot();
+      expect(snap.tabs.where((t) => t.workspaceId == ws), hasLength(1));
+
+      await control.closeAgent(first);
+      snap = await herdr.client.snapshot();
+      expect(snap.workspaces.map((w) => w.id), isNot(contains(ws)));
+    });
+
+    test(
+      'Claude Code starts in a new tab, and closes with its pane',
+      skip: Process.runSync('sh', ['-c', 'command -v claude']).exitCode == 0
+          ? false
+          : 'claude is not on PATH',
+      () async {
+        final control = HerdrSessionControl(herdr.client);
+        final first = await herdr.createWorkspace('agents');
+        var snap = await herdr.client.snapshot();
+        final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
+
+        await control.startAgent(ws);
+        snap = await herdr.client.snapshot();
+        final agent = snap.agents.singleWhere((a) => a.workspaceId == ws);
+        expect(agent.name, herdrAgentName(agent.paneId));
+        expect(agent.paneId, isNot(first), reason: 'a tab of its own');
+        expect(snap.tabs.where((t) => t.workspaceId == ws), hasLength(2));
+
+        await control.closeAgent(agent.paneId);
+        snap = await herdr.client.snapshot();
+        expect(snap.agents.where((a) => a.workspaceId == ws), isEmpty);
+        await control.closeSpace(ws);
+      },
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
     test('ping reports version, protocol 22 and capabilities', () async {
       final pong = await herdr.client.ping();
       expect(pong.version, isNotEmpty);
