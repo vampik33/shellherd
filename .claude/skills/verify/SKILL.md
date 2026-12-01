@@ -19,10 +19,10 @@ From the repo root:
 
 ## Which tiers auto picks
 
-- Docs only (`*.md`, `LICENSE`, `.claude/rules/**`): nothing. No change at all: **full run**.
+- Docs only (`*.md`, `LICENSE`, `.claude/rules/**`): nothing. This skill's own `SKILL.md` is a `*.md` too: alone, it picks nothing. No change at all: **full run**.
 - Only the `version:` line of `pubspec.yaml`: **bump** (+N is the last tag's N plus 1, X.Y.Z went up, tag absent) and analyze.
-- **full** for `lib/`, `test/support/`, a test file whose `@Tags` holds herdr, hc, sshd or docker, `dart_test.yaml`, `pubspec.*` or this skill; otherwise **quick**.
-- Plus **run** for `lib/`, `linux/`, `assets/`, `pubspec.*`, `integration_test/` or this skill; plus **apk** for `android/` or `pubspec.*`; plus **self-test** (`tests/pick_test.sh`) for this skill.
+- **full** for `lib/`, `test/support/`, a test file whose `@Tags` holds herdr, hc, sshd or docker, `dart_test.yaml`, `pubspec.*` or this skill's other files; otherwise **quick**.
+- Plus **run** for `lib/`, `linux/`, `assets/`, `pubspec.*`, `integration_test/` or this skill's other files; plus **apk** for `android/` or `pubspec.*`; plus **self-test** (`tests/pick_test.sh`) for this skill's other files.
 
 Every run starts with `setup` (lock, base), `deps` (per tier), `hygiene` (repo-local identity on every commit since the base; no added home path, IPv4 outside loopback and the documentation ranges, email, or your global git email) and `pub` (`--enforce-lockfile`).
 
