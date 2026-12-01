@@ -7,6 +7,8 @@ paths:
 
 # Notifications
 
+- The watchers never read the saved lists (`SnapshotStore`): a saved
+  status must never raise an alert.
 - Choose platform behaviour by `Platform.isAndroid`, read once in `main()`,
   not by `defaultTargetPlatform`: a debug build can emulate another platform.
 - The flutter_local_notifications facade dispatches by

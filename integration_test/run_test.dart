@@ -648,12 +648,25 @@ void main() {
         }
       }
 
+      // The lists of hcbox's last screen, saved when it closed while live;
+      // a disconnect deletes them.
+      final savedLists = File('${dataDir.path}/snapshots/hcbox.json');
+      await until(
+        tester,
+        savedLists.existsSync,
+        'the lists of hcbox saved, by a screen that closed or once quiet',
+      );
       await tester.tap(find.byTooltip('Disconnect'));
       await untilFound(tester, find.byTooltip('Add host'));
       await until(
         tester,
         () => notify.hub.count == 0 && saved('hcbox')?['disconnected'] == true,
         'the watcher of hcbox stopped and hcbox saved as disconnected',
+      );
+      await until(
+        tester,
+        () => !savedLists.existsSync(),
+        'the saved lists of hcbox deleted by the disconnect',
       );
       await tester.tap(find.text('hcbox'));
       await untilFound(tester, find.widgetWithText(Chip, 'live'));
@@ -666,6 +679,11 @@ void main() {
         within: const Duration(seconds: 30),
       );
       await backToHosts();
+      await until(
+        tester,
+        savedLists.existsSync,
+        'the lists of hcbox saved again when its screen closed',
+      );
 
       // 10. Removing sshbox deletes its key from the keyring and keeps the
       // server key, which hcbox uses too.
@@ -676,7 +694,15 @@ void main() {
         fail('no key of sshbox ($sshboxKey) in the keyring');
       }
       await tester.tap(find.byTooltip('Edit sshbox'));
-      await untilFound(tester, find.byTooltip('Remove host'));
+      // Off while the form reads the host's key from the keyring: a tap
+      // then does nothing.
+      await untilFound(
+        tester,
+        find.byWidgetPredicate(
+          (w) =>
+              w is IconButton && w.tooltip == 'Remove host' && w.onPressed != null,
+        ),
+      );
       await tester.tap(find.byTooltip('Remove host'));
       await untilFound(tester, find.widgetWithText(FilledButton, 'Remove'));
       await tester.tap(find.widgetWithText(FilledButton, 'Remove'));

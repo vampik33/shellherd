@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
+import 'herdr/snapshot_store.dart';
 import 'herdr/socket_paths.dart';
 import 'herdr/ui/chat_details.dart';
 import 'notify/notifier.dart';
@@ -31,6 +32,7 @@ class AppServices {
     HostStore? hosts,
     bool Function(int pid)? processRunning,
   }) : hosts = hosts ?? HostStore(JsonFile(File('${dataDir.path}/hosts.json'))),
+       snapshots = SnapshotStore(Directory('${dataDir.path}/snapshots')),
        keys = KeyStore(
          secrets,
          left: JsonFile(File('${dataDir.path}/left-secrets.json')),
@@ -53,6 +55,10 @@ class AppServices {
   /// The socket paths that the screens' links found, for the next link to
   /// the same host and session.
   final socketPaths = SocketPaths();
+
+  /// The lists of each host's last herdr screen, to show at once the next
+  /// time. The watchers never read them.
+  final SnapshotStore snapshots;
 
   /// main sets the one of the platform before the first screen, and may
   /// replace it later, when notifications come to work. A new one learns
@@ -117,7 +123,16 @@ class AppServices {
 
   /// Saves whether the user disconnected [hostId], and updates the
   /// watchers if that changed. A failure shows on the screen open then.
+  /// A disconnect also deletes the host's saved lists, and saves none
+  /// until the host is opened again.
   Future<void> setDisconnected(String hostId, bool value) async {
+    if (value) {
+      // Not awaited: the disconnect is saved at once. No save of the lists
+      // starts after forget, which marks the host before it returns.
+      unawaited(cleanUp([], 'the saved lists', () => snapshots.forget(hostId)));
+    } else {
+      snapshots.remember(hostId);
+    }
     try {
       if (await hosts.setDisconnected(hostId, value)) await syncNotify();
     } catch (e) {
@@ -202,6 +217,7 @@ class AppServices {
     if (host.passwordSlot case final slot?) {
       await cleanUp(left, 'its password', () => keys.deletePassword(slot));
     }
+    await cleanUp(left, 'its saved lists', () => snapshots.forget(host.id));
     await cleanUp(
       left,
       'the trusted server key',

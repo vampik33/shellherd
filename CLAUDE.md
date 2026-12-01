@@ -27,7 +27,8 @@ The full `flutter test` takes about two minutes.
 - lib/herdr/api: herdr client (NDJSON, one request per connection) and hc
   client (herdr-core JSON-RPC, persistent)
 - lib/herdr: caches, links, PaneApi (server_api.dart) shared by both
-  backends; herdr_app.dart (Herdr app spaces via `herdr-app do`);
+  backends; snapshot_store.dart (the lists of each host's last herdr
+  screen, shown until the link is live; the UI isolate only); herdr_app.dart (Herdr app spaces via `herdr-app do`);
   pane_stream.dart (live screen) and pane_poller.dart
   (fallback); transcript/ = Claude Code transcripts, Codex rollouts and
   slash commands for the chat; ui/ = screens

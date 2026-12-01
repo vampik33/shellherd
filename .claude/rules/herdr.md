@@ -35,3 +35,9 @@ paths:
 - A widget that branches on more than live or not (`is LinkLive`) switches
   over every `LinkState`, with no default; nothing shows as loading in
   `LinkNoServer` or `LinkFailed`; a message tied to a state goes with it.
+- A snapshot shown while the link is not live, the last one or one saved
+  by an earlier screen (`HerdrConnection.saved`), is dimmed, says the time
+  it is as of, and offers no action, in every state but `LinkLive`; a saved
+  one opens no pane either (a pane on the screen holds its alerts). Only
+  the lists read `saved`: anything that acts (`SeenMarker`, `PaneScreen`,
+  the watchers) reads `snapshot`, the link's own.

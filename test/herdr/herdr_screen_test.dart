@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/server_api.dart';
+import 'package:shellherd/herdr/snapshot_store.dart';
 import 'package:shellherd/herdr/ui/herdr_lists.dart';
 import 'package:shellherd/herdr/ui/herdr_screen.dart';
 import 'package:shellherd/herdr/ui/pane_screen.dart';
@@ -108,9 +110,11 @@ void main() {
     String? openPane,
     void Function(String paneId, bool shown)? onPaneShown,
     String? below,
+    SnapshotStore? snapshots,
   }) async {
     final screen = HerdrScreen(
       host: on ?? host,
+      snapshots: snapshots,
       openPane: openPane,
       onPaneShown: onPaneShown,
       createConnection: () {
@@ -281,10 +285,13 @@ void main() {
     await live(tester);
     expect(opacityOf(tester, 'reviewer'), 1);
 
+    expect(find.textContaining('As of'), findsNothing);
+
     links.single.done.complete();
     await untilFound(tester, find.textContaining('Retrying in'));
     expect(find.text('reviewer'), findsOneWidget);
     expect(opacityOf(tester, 'reviewer'), lessThan(1));
+    expect(find.textContaining('As of '), findsOneWidget);
     expect(chip('retrying'), findsOneWidget);
 
     await tester.tap(find.text('Now'));
@@ -1380,6 +1387,120 @@ void main() {
       await close(tester);
     });
   });
+
+  group('saved lists', () {
+    late Directory dir;
+    late SnapshotStore store;
+    final savedAt = DateTime.now().subtract(const Duration(minutes: 3));
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('shellherd-saved-');
+      store = SnapshotStore(dir);
+      await store.save(host, HerdrSnapshot.fromJson(_busySession()), savedAt);
+    });
+    tearDown(() => dir.delete(recursive: true));
+
+    Future<void> sawSaved(WidgetTester tester) async {
+      await untilFound(tester, find.text('reviewer'));
+      expect(opacityOf(tester, 'reviewer'), lessThan(1));
+      expect(find.textContaining('As of '), findsOneWidget);
+      expect(find.byTooltip('Actions for reviewer'), findsNothing);
+      expect(find.byTooltip('New space'), findsNothing);
+    }
+
+    testWidgets('show at once, dimmed, as of when saved and with no actions, '
+        'until the link is live', (tester) async {
+      final attempt = Completer<FakeLink>();
+      script.add(() => attempt.future);
+      await pumpScreen(tester, snapshots: store);
+      await sawSaved(tester);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      // A pane on the screen holds back its alerts: the saved lists open
+      // none.
+      await tester.tap(find.text('reviewer'));
+      await tester.pump();
+      expect(find.byType(PaneScreen), findsNothing);
+
+      attempt.complete(FakeLink(_claudeSession()));
+      await live(tester);
+      await untilFound(tester, find.text('chatty'));
+      expect(find.text('reviewer'), findsNothing);
+      expect(find.textContaining('As of'), findsNothing);
+      expect(opacityOf(tester, 'chatty'), 1);
+      await close(tester);
+    });
+
+    testWidgets('with no server they stay, with no spinner', (tester) async {
+      script.add(
+        failing(
+          HerdrNoSocketException('/x/herdr.sock', 'ping', SSHChannelOpenError(2, 'x')),
+        ),
+      );
+      await pumpScreen(tester, snapshots: store);
+      await untilFound(tester, find.text('herdr is not running on box.'));
+      await sawSaved(tester);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('after a refused login they stay, with no spinner', (
+      tester,
+    ) async {
+      script.add(failing(SshAuthFailed(host, 'no')));
+      await pumpScreen(tester, snapshots: store);
+      await untilFound(tester, chip('failed'));
+      await sawSaved(tester);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('while it retries they stay', (tester) async {
+      script.add(failing(SshNetworkException(host, 'no route')));
+      await pumpScreen(tester, snapshots: store);
+      await untilFound(tester, find.textContaining('Retrying in'));
+      await sawSaved(tester);
+      await close(tester);
+    });
+
+    testWidgets('the wide sidebar shows them too, with no actions, and opens '
+        'no pane', (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final attempt = Completer<FakeLink>();
+      script.add(() => attempt.future);
+      await pumpScreen(tester, snapshots: store);
+      await sawSaved(tester);
+      await tester.tap(find.text('reviewer'));
+      await tester.pump();
+      expect(find.text('Pick a pane'), findsOneWidget);
+      attempt.complete(FakeLink(_busySession()));
+      await live(tester);
+      await untilFound(tester, find.byTooltip('Actions for reviewer'));
+      await close(tester);
+    });
+
+    testWidgets('the live lists are saved when the screen closes, and shown '
+        'by the next one', (tester) async {
+      await store.forget(host.id);
+      store.remember(host.id);
+      script.add(() => FakeLink(_claudeSession()));
+      await pumpScreen(tester, snapshots: store);
+      await live(tester);
+      await close(tester);
+      await until(
+        tester,
+        () => File('${dir.path}/${host.id}.json').existsSync(),
+        'the save',
+      );
+      final attempt = Completer<FakeLink>();
+      script.add(() => attempt.future);
+      await pumpScreen(tester, snapshots: store);
+      await untilFound(tester, find.text('chatty'));
+      expect(find.textContaining('As of '), findsOneWidget);
+      await close(tester);
+    });
+  });
 }
 
 /// A Herdr app host on another hc session: no space changes, and agent
@@ -1412,4 +1533,5 @@ class _Silent extends _Refusing {
   @override
   Future<void> closeAgent(String paneId) async =>
       throw const HerdrTimeoutException('pane.close', Duration(seconds: 15));
+
 }

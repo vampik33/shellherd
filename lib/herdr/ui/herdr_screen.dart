@@ -12,7 +12,9 @@ import '../api/herdr_client.dart';
 import '../herdr_app.dart';
 import '../herdr_connection.dart';
 import '../server_api.dart';
+import '../snapshot_store.dart';
 import 'chat_details.dart';
+import 'earlier_row.dart';
 import 'herdr_lists.dart';
 import 'link_chip.dart';
 import 'new_space_dialog.dart';
@@ -34,6 +36,7 @@ class HerdrScreen extends StatefulWidget {
     this.onPaneShown,
     this.onDisconnect,
     this.chatDetails,
+    this.snapshots,
   });
 
   final Host host;
@@ -57,6 +60,10 @@ class HerdrScreen extends StatefulWidget {
   /// See [PaneScreen.chatDetails].
   final ChatDetails? chatDetails;
 
+  /// Where the lists of the last screen of [host] are saved, to show at
+  /// once; null to save nothing.
+  final SnapshotStore? snapshots;
+
   @override
   State<HerdrScreen> createState() => _HerdrScreenState();
 }
@@ -66,6 +73,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
   static const _terminalDestination = 2;
 
   late final HerdrConnection _link;
+  SnapshotSaver? _saver;
   var _tab = 0;
 
   /// The open pane, in either layout.
@@ -84,7 +92,11 @@ class _HerdrScreenState extends State<HerdrScreen> {
   @override
   void initState() {
     super.initState();
-    _link = widget.createConnection()..connect();
+    _link = widget.createConnection();
+    if (widget.snapshots case final store?) {
+      _saver = SnapshotSaver(store, widget.host, _link);
+    }
+    _link.connect();
     _pane = widget.openPane;
   }
 
@@ -93,6 +105,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
     for (final draft in _drafts.values) {
       draft.dispose();
     }
+    _saver?.dispose();
     _link.dispose();
     super.dispose();
   }
@@ -149,7 +162,10 @@ class _HerdrScreenState extends State<HerdrScreen> {
           Expanded(
             child: wide
                 ? _sideBySide(state)
-                : _withSnapshot(state, (s) => _lists(s, state)),
+                : _withSnapshot(
+                    state,
+                    (s, {required saved}) => _lists(s, state, saved: saved),
+                  ),
           ),
         ],
       ),
@@ -189,9 +205,9 @@ class _HerdrScreenState extends State<HerdrScreen> {
           color: Graphite.chrome,
           child: _withSnapshot(
             state,
-            (snapshot) => HerdrSidebar(
+            (snapshot, {required saved}) => HerdrSidebar(
               snapshot,
-              onOpen: _openPane,
+              onOpen: saved ? _openNothing : _openPane,
               selected: _pane,
               actions: _actions(state),
             ),
@@ -208,14 +224,20 @@ class _HerdrScreenState extends State<HerdrScreen> {
     ],
   );
 
-  /// [build] with the last known snapshot, dimmed while it may be out of
-  /// date.
+  /// [build] with the last known snapshot, or one a screen before saved,
+  /// dimmed and with the time it is as of while it may be out of date. A
+  /// saved one shows only before the first sync, never live: the lists
+  /// offer no actions then, and [build] gets [saved] to open no pane: a
+  /// pane on the screen holds its alerts back.
   Widget _withSnapshot(
     LinkState state,
-    Widget Function(HerdrSnapshot snapshot) build,
-  ) => ValueListenableBuilder(
-    valueListenable: _link.snapshot,
-    builder: (context, snapshot, _) {
+    Widget Function(HerdrSnapshot snapshot, {required bool saved}) build,
+  ) => ListenableBuilder(
+    listenable: Listenable.merge([_link.snapshot, _link.saved]),
+    builder: (context, _) {
+      final live = _link.snapshot.value;
+      final saved = _link.saved.value;
+      final snapshot = live ?? saved?.snapshot;
       if (snapshot == null) {
         return switch (state) {
           LinkNoServer() || LinkFailed() => const SizedBox.shrink(),
@@ -228,16 +250,44 @@ class _HerdrScreenState extends State<HerdrScreen> {
           ),
         };
       }
-      return Opacity(
-        opacity: state is LinkLive ? 1 : 0.5,
-        child: build(snapshot),
+      final current = live != null && state is LinkLive;
+      final asOf = current ? null : (live != null ? _link.snapshotAt : saved?.at);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (asOf != null) DimNote('As of ${_when(context, asOf)}'),
+          Expanded(
+            child: Opacity(
+              opacity: current ? 1 : 0.5,
+              child: build(snapshot, saved: live == null),
+            ),
+          ),
+        ],
       );
     },
   );
 
-  Widget _lists(HerdrSnapshot snapshot, LinkState state) => _tab == 0
-      ? AgentsList(snapshot, onOpen: _openPane, actions: _actions(state))
-      : SpacesList(snapshot, onOpen: _openPane, actions: _actions(state));
+  /// [time] as the user's locale writes it: the time of day, and the day
+  /// too when it was not today.
+  static String _when(BuildContext context, DateTime time) {
+    final local = MaterialLocalizations.of(context);
+    final now = DateTime.now();
+    final clock = local.formatTimeOfDay(TimeOfDay.fromDateTime(time));
+    return time.year == now.year &&
+            time.month == now.month &&
+            time.day == now.day
+        ? clock
+        : '${local.formatShortMonthDay(time)} $clock';
+  }
+
+  Widget _lists(HerdrSnapshot snapshot, LinkState state, {bool saved = false}) {
+    final open = saved ? _openNothing : _openPane;
+    return _tab == 0
+        ? AgentsList(snapshot, onOpen: open, actions: _actions(state))
+        : SpacesList(snapshot, onOpen: open, actions: _actions(state));
+  }
+
+  static void _openNothing(String paneId) {}
 
   /// What the lists offer now: changes need the live link, one at a time.
   ListActions _actions(LinkState state) {
