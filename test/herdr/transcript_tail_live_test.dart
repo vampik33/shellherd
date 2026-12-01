@@ -130,6 +130,27 @@ void main() {
       expect(bytes, hasLength(transcriptTail));
       expect(proxy.downloaded - before, lessThan(transcriptTail ~/ 4));
     });
+
+    test('a range past the end of the file fails as changed, through the '
+        'isolate that unpacks it', () async {
+      final path = '${dir.path}/short.jsonl';
+      File(path).writeAsStringSync('${claudeUser('one')}\n');
+      final ranges = sshTranscriptRangeReader(ssh);
+      await expectLater(
+        ranges(claudeSession('short'), (
+          inode: await _inodeOf(path),
+          from: 0,
+          to: 1000,
+        )),
+        throwsA(
+          isA<TranscriptRangeFailed>().having(
+            (e) => e.changed,
+            'changed',
+            true,
+          ),
+        ),
+      );
+    });
   });
 }
 

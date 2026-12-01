@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -280,8 +281,12 @@ TranscriptRangeReader sshTranscriptRangeReader(
   if (code != 0) {
     throw TranscriptRangeFailed('the read exited ${code ?? 'without a code'}');
   }
-  return transcriptRangeBody(out, range);
+  return _rangeBodyOffIsolate(out, range);
 };
+
+/// [transcriptRangeBody] on another isolate, as [_tailBodyOffIsolate].
+Future<List<int>> _rangeBodyOffIsolate(List<int> out, TranscriptRange range) =>
+    Isolate.run(() => transcriptRangeBody(out, range));
 
 /// How much a remote shell's startup files may print before the header of
 /// a range read, and room for gzip's own bytes.
@@ -304,8 +309,13 @@ TranscriptTailReader sshTranscriptTailReader(
   if (code != 0) {
     throw TranscriptRangeFailed('the read exited ${code ?? 'without a code'}');
   }
-  return transcriptTailBody(out);
+  return _tailBodyOffIsolate(out);
 };
+
+/// [transcriptTailBody] on another isolate: up to 2 MiB to gunzip. Top
+/// level, so that the closure holds only [out], not the SSH client.
+Future<TranscriptTail?> _tailBodyOffIsolate(List<int> out) =>
+    Isolate.run(() => transcriptTailBody(out));
 
 /// Prints a header line as [transcriptCommand] does for a new read, of the
 /// newest transcript of [session], then the bytes from where the read

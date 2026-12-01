@@ -187,8 +187,8 @@ typedef TranscriptRangeReader = Future<List<int>> Function(
 );
 
 /// The end of a transcript, as a new read starts with it: the file's size
-/// and inode, and its bytes from [start], where the line the cut falls in
-/// starts or one byte before, to [size].
+/// and inode, and its bytes from [start] to [size]. Past the start of the
+/// file, [start] falls inside a line, which the reader drops.
 typedef TranscriptTail = ({int size, int start, String inode, List<int> bytes});
 
 /// Reads the end of the newest transcript of [session] on the remote host
@@ -574,6 +574,7 @@ class TranscriptStream {
   void _reset() {
     // Stopped first: clearing [unavailable] can start a read at once.
     _stop();
+    _noTails = null;
     _heal?.cancel();
     _heal = null;
     _why = null;
@@ -613,7 +614,7 @@ class TranscriptStream {
   /// be stopped, and a second would share the link with it.
   Future<TranscriptTail?> _readTail(TranscriptSession session) {
     final tails = _tails?.call();
-    if (tails == null) return Future.value();
+    if (tails == null || _noTails == session) return Future.value();
     if (_tailOnItsWay case (:final reader, session: final asked, :final tail)
         when identical(reader, tails) && asked == session) {
       return tail;
@@ -637,6 +638,12 @@ class TranscriptStream {
     );
     return tail;
   }
+
+  /// The session of a tail read that brought no line to go on from (no
+  /// file yet, a failure, a last record longer than the tail): its reads
+  /// take the end with the rest until the session or the link changes,
+  /// so that a retry costs one exec, not two.
+  TranscriptSession? _noTails;
 
   /// The tail read on its way, see [_readTail].
   ({
@@ -746,6 +753,7 @@ class TranscriptStream {
         // read, smaller on the wire, and then goes on from its last line.
         final tail = await _readTail(session);
         if (!current()) return;
+        if (tail == null && _tails?.call() != null) _noTails = session;
         if (tail != null) {
           start = tail.start;
           inode = tail.inode;
@@ -765,6 +773,7 @@ class TranscriptStream {
           publish();
           // Without a whole line read, the read starts over with the rest.
           from = kept!.mark;
+          if (from == null) _noTails = session;
           received = 0;
         }
       }
@@ -813,6 +822,9 @@ class TranscriptStream {
             final mark = from;
             if (mark != null && inode == mark.inode && start == mark.line) {
               transcript = kept!.transcript;
+              // It goes on from a whole line: nothing of it is dropped,
+              // and where the chat starts stays where it was.
+              dropFirst = false;
               check = mark.line < mark.offset;
             } else {
               begin();

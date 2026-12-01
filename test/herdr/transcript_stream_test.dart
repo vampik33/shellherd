@@ -1456,6 +1456,60 @@ void main() {
       await until(() => tails.asked.length == 2, 'a new tail read');
     });
 
+    test('after the live read is up, an earlier load takes the lines before '
+        'the tail once', () async {
+      final ranges = FakeTranscriptRanges()..file = file;
+      rangeReader = ranges.read;
+      tails
+        ..files['s1'] = file
+        ..start = lineStart(1) + 2;
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      transcripts.last.serve(file);
+      await until(() => tailed.live.value, 'live');
+      await tailed.loadEarlier();
+      expect(ranges.asked.first.$2.to, lineStart(2));
+      expect(shown(), const [
+        ChatPrompt('m0'),
+        ChatPrompt('m1'),
+        ChatPrompt('m2'),
+      ]);
+    });
+
+    test('a session whose tail read brought nothing takes no more until the '
+        'link changes', () async {
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      expect(tails.asked, hasLength(1), reason: 'no transcript yet');
+      expect(transcripts.last.from, isNull);
+      // The read fails before its header: the retry reads it all.
+      transcripts.last.fail(StateError('exit 66'));
+      await until(() => transcripts.opened.length == 2, 'the retry');
+      expect(tails.asked, hasLength(1));
+      // A new link tries a tail read again.
+      final other = FakeTranscripts();
+      opener = other.open;
+      change();
+      await until(() => tails.asked.length == 2, 'a tail read on the new link');
+    });
+
+    test(
+      'a tail with no whole line goes on with a read of it all, once',
+      () async {
+        // One record, longer than the tail: the cut leaves no line to go on
+        // from.
+        tails
+          ..files['s1'] = utf8.encode('x' * 100)
+          ..start = 10;
+        tailed.running = true;
+        await until(() => transcripts.opened.isNotEmpty, 'the live read');
+        expect(transcripts.last.from, isNull);
+        transcripts.last.close();
+        await until(() => transcripts.opened.length == 2, 'the next read');
+        expect(tails.asked, hasLength(1));
+      },
+    );
+
     test('stopped during the tail read, it opens no live read', () async {
       tails
         ..files['s1'] = file
@@ -1503,7 +1557,6 @@ void main() {
           for (var i = random.nextInt(30); i > 0; i--)
             claudeUser(
               'p$i ${'x' * (random.nextInt(3) == 0 ? random.nextInt(700000) : random.nextInt(300))}',
-              uuid: 'u$seed-$i',
             ),
         ];
         final file = [
@@ -1540,6 +1593,19 @@ void main() {
           reason: 'seed $seed',
         );
         if (oracle.view.value.startsCut) cuts++;
+        // Scrolled to the top, the chat is the whole file's.
+        rangeReader = (FakeTranscriptRanges()..file = file).read;
+        while (tailed.view.value.startsCut) {
+          await tailed.loadEarlier();
+          expect(
+            tailed.view.value.earlier,
+            isNot(EarlierLoad.failed),
+            reason: 'seed $seed',
+          );
+        }
+        final whole = Transcript(AgentKind.claude);
+        lines.forEach(whole.add);
+        expect(shown(), whole.items, reason: 'seed $seed: from the top');
         oracle.dispose();
         tailed.running = false;
       }
