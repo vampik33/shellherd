@@ -1534,6 +1534,9 @@ void main() {
           ..start = lineStart(1) + 2;
         tailed.running = true;
         await until(() => transcripts.opened.isNotEmpty, 'the live read');
+        await Future<void>.delayed(_settle);
+        expect(ranges.asked, isEmpty, reason: 'not before the read is live');
+        transcripts.last.serve(file);
         await until(() => !tailed.view.value.startsCut, 'the earlier load');
         expect(ranges.asked, hasLength(1));
         expect(ranges.asked.first.$2.to, lineStart(2));
@@ -1601,6 +1604,44 @@ void main() {
       expect(ranges.asked, hasLength(loads));
     });
 
+    test('a hidden chat loads no more earlier lines by itself; shown again, '
+        'it goes on once live', () async {
+      final big = [
+        for (var i = 0; i < 30; i++)
+          claudeUser('b$i ${'x' * (transcriptFirstTail + 1000)}'),
+      ];
+      final bigFile = transcriptFile(big);
+      final ranges = FakeTranscriptRanges()
+        ..file = bigFile
+        ..hold = Completer();
+      rangeReader = ranges.read;
+      tails.files['s1'] = bigFile;
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      transcripts.last.serve(bigFile);
+      await until(() => ranges.asked.length == 1, 'the first load');
+      tailed.running = false;
+      ranges.hold!.complete();
+      await until(
+        () => tailed.view.value.earlier == EarlierLoad.idle,
+        'the first load done',
+      );
+      await Future<void>.delayed(_settle);
+      expect(ranges.asked, hasLength(1));
+      expect(shown()!.length, lessThan(firstReadMessages));
+
+      tailed.running = true;
+      await until(() => transcripts.opened.length == 2, 'the read again');
+      await Future<void>.delayed(_settle);
+      expect(ranges.asked, hasLength(1), reason: 'not before it is live');
+      transcripts.last.serve(bigFile);
+      await until(
+        () => shown()!.length >= firstReadMessages,
+        'enough messages',
+      );
+      expect(ranges.asked.length, greaterThan(1));
+    });
+
     test('a failed earlier load stops loading by itself', () async {
       final ranges = FakeTranscriptRanges()
         ..file = file
@@ -1610,6 +1651,8 @@ void main() {
         ..files['s1'] = file
         ..start = lineStart(1) + 2;
       tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      transcripts.last.serve(file);
       await until(
         () => tailed.view.value.earlier == EarlierLoad.failed,
         'the failed load',

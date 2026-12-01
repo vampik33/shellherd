@@ -11,7 +11,8 @@ paths:
   and its limits): the library doc comment of lib/herdr/pane_stream.dart.
   Keep it current with a change there.
 - How the chat reads Claude Code's transcript or Codex's rollout (the
-  session id herdr's hooks give, the 2 MiB reads): the library doc
+  session id herdr's hooks give, the 256 KiB first read and the 2 MiB
+  reads): the library doc
   comment of lib/herdr/transcript/transcript.dart. Keep it current with a
   change there.
 - How the Herdr app's panes find their agent's session (by pid, for
