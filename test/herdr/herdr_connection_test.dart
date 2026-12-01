@@ -307,6 +307,62 @@ void main() {
       expect(opens, 2);
     });
 
+    test('a wake during an attempt that then fails retries at once', () async {
+      final wake = LinkWake();
+      addTearDown(wake.dispose);
+      final attempt = Completer<void>();
+      link = HerdrConnection(
+        () async {
+          opens++;
+          if (opens == 1) {
+            await attempt.future;
+            throw SshNetworkException(_host, 'old network');
+          }
+          return (FakeLink()..herdr).open;
+        },
+        wake: wake,
+        backoff: (_) => const Duration(minutes: 5),
+        debounce: const Duration(milliseconds: 1),
+      );
+      link.connect();
+      await until(() => opens == 1, 'the attempt');
+      wake.wake();
+      attempt.complete();
+      await live();
+      expect(opens, 2);
+    });
+
+    test('a wake in an earlier attempt does not skip a later wait', () async {
+      final wake = LinkWake();
+      addTearDown(wake.dispose);
+      final first = Completer<void>();
+      link = HerdrConnection(
+        () async {
+          opens++;
+          if (opens == 1) {
+            await first.future;
+            throw SshNetworkException(_host, 'old network');
+          }
+          throw SshNetworkException(_host, 'still down');
+        },
+        wake: wake,
+        backoff: (_) => const Duration(minutes: 5),
+        debounce: const Duration(milliseconds: 1),
+      );
+      link.connect();
+      await until(() => opens == 1, 'the attempt');
+      wake.wake();
+      first.complete();
+      await until(
+        () => switch (link.state.value) {
+          LinkReconnecting(retryAt: _?) => true,
+          _ => false,
+        },
+        'the wait after the second attempt',
+      );
+      expect(opens, 2);
+    });
+
     test('a wake does not start a link that is offline or failed', () async {
       final wake = LinkWake();
       addTearDown(wake.dispose);

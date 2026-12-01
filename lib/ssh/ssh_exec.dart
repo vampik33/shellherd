@@ -12,8 +12,9 @@ import '../bounded_open.dart';
 ///
 /// The open throws [TimeoutException] after [timeout], and the read when
 /// no output comes for [timeout]: a slow link that still delivers can take
-/// longer. A channel that opens late is destroyed. The exit code is null
-/// when it does not come within [timeout] after the output ends.
+/// longer, up to [sshExecBytes]'s cap. A channel that opens late is
+/// destroyed. The exit code is null when it does not come within [timeout]
+/// after the output ends.
 ///
 /// With [maxBytes], the read stops there, and the exit code is null. With
 /// [allowMalformed], bad UTF-8, such as a character cut by `head -c`,
@@ -34,11 +35,14 @@ Future<(String, int?)> sshExec(
   return (utf8.decode(bytes, allowMalformed: allowMalformed), code);
 }
 
-/// [sshExec] without decoding: stdout as bytes.
+/// [sshExec] without decoding: stdout as bytes. The whole read may take
+/// [readTimeout], by default four times [timeout], so that output that
+/// keeps trickling still ends.
 Future<(Uint8List, int?)> sshExecBytes(
   SSHClient ssh,
   String cmd,
   Duration timeout, {
+  Duration? readTimeout,
   int? maxBytes,
 }) async {
   final session = await openExec(ssh, cmd, timeout);
@@ -46,14 +50,16 @@ Future<(Uint8List, int?)> sshExecBytes(
     await session.stdin.close();
     final bytes = BytesBuilder(copy: false);
     var cut = false;
-    // A deadline on the silence between chunks, not on the whole read.
-    await for (final chunk in session.stdout.timeout(timeout)) {
-      bytes.add(chunk);
-      if (maxBytes != null && bytes.length >= maxBytes) {
-        cut = true;
-        break;
+    // A deadline on the silence between chunks, and a cap on the whole.
+    await () async {
+      await for (final chunk in session.stdout.timeout(timeout)) {
+        bytes.add(chunk);
+        if (maxBytes != null && bytes.length >= maxBytes) {
+          cut = true;
+          break;
+        }
       }
-    }
+    }().timeout(readTimeout ?? timeout * 4);
     final out = bytes.takeBytes();
     if (cut) return (out, null);
     await session.done.timeout(timeout, onTimeout: () {});

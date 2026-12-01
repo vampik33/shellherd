@@ -351,8 +351,20 @@ class HerdrConnection {
   }
 
   void _onWake() {
-    if (state.value is LinkReconnecting) _endWait();
+    switch (state.value) {
+      case LinkReconnecting() when _wake != null:
+        _endWait();
+      // An attempt runs, maybe on the old network: when it fails, the
+      // retry starts without a wait.
+      case LinkConnecting() || LinkSyncing() || LinkReconnecting():
+        _wokeDuringAttempt = true;
+      case LinkOffline() || LinkLive() || LinkNoServer() || LinkFailed():
+        break;
+    }
   }
+
+  /// A wake came during the attempt that runs.
+  var _wokeDuringAttempt = false;
 
   void dispose() {
     _linkWake?.removeListener(_onWake);
@@ -371,6 +383,7 @@ class HerdrConnection {
     var failures = 0;
     state.value = const LinkConnecting();
     while (current()) {
+      _wokeDuringAttempt = false;
       final stop = _stop = Completer<Object>();
       OpenLink? link;
       SnapshotCache? cache;
@@ -440,6 +453,7 @@ class HerdrConnection {
   };
 
   Future<void> _waitToRetry(Object cause, int failures) async {
+    if (_wokeDuringAttempt) return;
     final delay = backoff(failures);
     final wake = _wake = Completer<void>();
     final timer = Timer(delay, () {

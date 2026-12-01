@@ -92,7 +92,12 @@ NotifyControl notifyControl(
 }) => switch (notifier) {
   _ when android => ServiceNotify(services.hosts),
   final notifier? => InProcessNotify(
-    WatchHub.ssh(services.hosts, services.watchConnector, notifier),
+    WatchHub.ssh(
+      services.hosts,
+      services.watchConnector,
+      notifier,
+      wake: services.linkWake,
+    ),
   ),
   null => const NoNotify(),
 };

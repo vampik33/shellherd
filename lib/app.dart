@@ -157,15 +157,19 @@ class AppServices {
         linkWake.wake();
       },
     );
-    if (!android) return;
-    // The plugin sends only changes of the kind of network, not a move
-    // from one Wi-Fi network to another: the links' own pings notice that.
-    Connectivity().onConnectivityChanged.listen(
-      (_) => linkWake.wake(),
-      onError: (Object e) =>
-          debugPrint('shellherd: cannot follow the network: $e'),
-    );
+    if (android) followNetworkChanges();
   }
+
+  /// Wakes [linkWake] when the device's network changes; Android only, as
+  /// the watch service also does. The plugin sends only changes of the
+  /// kind of network, not a move from one Wi-Fi network to another: the
+  /// links' own pings notice that.
+  StreamSubscription<Object> followNetworkChanges() =>
+      Connectivity().onConnectivityChanged.listen(
+        (_) => linkWake.wake(),
+        onError: (Object e) =>
+            debugPrint('shellherd: cannot follow the network: $e'),
+      );
 
   /// Opens the pane of a tapped notification, over the screens open now.
   Future<void> openPane(PaneTarget target) async {

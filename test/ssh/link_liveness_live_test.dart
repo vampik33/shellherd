@@ -151,11 +151,14 @@ void main() {
       c.pauseLinks();
       final client = await connect(c);
       proxy.stall();
-      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      // Pings still go while paused, to keep the NAT mapping, but no
+      // silence ends the link.
+      await until(() => c.livePings >= 2, 'keepalive pings while paused');
+      await Future<void>.delayed(const Duration(milliseconds: 900));
       expect(client.isClosed, isFalse);
-      expect(c.livePings, 0);
+      final before = c.livePings;
       c.resumeLinks();
-      expect(c.livePings, 1);
+      expect(c.livePings, before + 1);
       await client.done.timeout(const Duration(seconds: 3));
     });
 
@@ -189,11 +192,27 @@ void main() {
         client,
         'head -c 300000 /dev/zero',
         const Duration(seconds: 1),
+        readTimeout: const Duration(seconds: 20),
       );
       expect(out.length, 300000);
       expect(code, 0);
       // Longer than the timeout: only silence ends the read now.
       expect(watch.elapsed, greaterThan(const Duration(seconds: 2)));
+    });
+
+    test('output that keeps trickling ends at the cap', () async {
+      final client = await connect(connector(idle: const Duration(minutes: 5)));
+      final watch = Stopwatch()..start();
+      await expectLater(
+        sshExecBytes(
+          client,
+          'while :; do printf x; sleep 0.2; done',
+          const Duration(seconds: 1),
+          readTimeout: const Duration(seconds: 2),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
     });
 
     test('silence in the middle of a read ends it', () async {

@@ -276,7 +276,8 @@ class SshConnector {
       if (expected != null) logTiming('${host.label}: ssh login', watch);
       final watched = liveness = LinkLiveness(
         ping: client.ping,
-        close: client.close,
+        // A stalled socket may fail its close: nobody waits for it.
+        close: () => unawaited(client.close().catchError((Object _) {})),
         idle: liveIdle,
         deadline: liveDeadline,
       );
