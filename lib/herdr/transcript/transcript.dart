@@ -1,3 +1,17 @@
+/// The chat reads Claude Code's transcript, or Codex's rollout
+/// (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`, or after a rewind
+/// the newest `rollout-*-<id>_*.jsonl`), over an SSH exec (`transcriptCommand`
+/// in transcript_command.dart); this file is the shared reader, with a line
+/// parser per agent. herdr's Codex hook reports only the session id. herdr
+/// keeps only the session id its Claude hook reports, not the path; it replaces
+/// the id only for a SessionStart of `clear` or `resume`, and sends no event
+/// for it, so a new session shows at the next snapshot refresh (15 s). Claude
+/// Code writes the transcript with the first message, so the read waits for it;
+/// until then the pane shows its text. A read starts with the last 2 MiB;
+/// scrolling up loads the 2 MiB before (`transcriptRangeCommand`; more reads
+/// only to find the start of a longer line), until about 18 MiB more have come.
+library;
+
 import 'dart:convert';
 
 import '../agent_kind.dart';

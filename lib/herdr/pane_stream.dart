@@ -1,3 +1,13 @@
+/// herdr sends no event for a rename or a cwd change, and its JSON API has no
+/// output stream. The exact pane screen streams over an SSH exec of
+/// `herdr terminal session observe` (this file); the text view and the
+/// fallback poll `pane.read`. At the top of the text view, older lines come
+/// from deeper reads (`historySteps` in pane_history.dart); herdr 0.9.5's
+/// `pane.read` gives at most 1000 lines, whatever `lines` asks, and counts
+/// the blank lines at the end of the screen in `lines` but leaves them out
+/// of the text.
+library;
+
 import 'dart:async';
 import 'dart:convert';
 
