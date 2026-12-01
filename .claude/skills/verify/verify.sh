@@ -17,7 +17,8 @@
 #   auto       picks from the change (see SKILL.md); the default
 #
 # "Changed" = git diff against VERIFY_BASE (default: the merge base with origin/main) plus
-# untracked files. Every run starts with setup (lock, base), deps, hygiene and pub.
+# untracked files. Every run starts with setup (lock, base), deps, hygiene and pub; self-test,
+# when picked, runs between hygiene and pub.
 # One PASS/FAIL line per step; the first FAIL stops the run with the tail of that step's log.
 # Exit 0 only when every step passed. Logs and evidence: build/verify/.
 set -uo pipefail
@@ -355,7 +356,7 @@ tiers=()
 for a in "$@"; do
   case "$a" in
     auto | quick | full | run | apk | bump | release | self-test) tiers+=("$a") ;;
-    -h | --help) sed -n '2,22p' "$self" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,23p' "$self" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "usage: verify.sh [auto|quick|full|run|apk|bump|release|self-test]... | --pick <path>..." >&2; exit 2 ;;
   esac
 done
