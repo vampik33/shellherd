@@ -324,6 +324,7 @@ class FakeLink {
       screens: link.screens,
       transcripts: link.transcripts,
       transcriptRanges: link.transcriptRanges,
+      transcriptTails: link.transcriptTails,
       slashCommands: link.slashCommands,
     ),
   };

@@ -48,6 +48,10 @@ class NetProxy {
   int get accepted => _accepted;
   var _accepted = 0;
 
+  /// Bytes delivered to the clients, of all connections so far.
+  int get downloaded => _downloaded;
+  var _downloaded = 0;
+
   var _stalled = false;
   var _flowing = Completer<void>()..complete();
 
@@ -214,6 +218,7 @@ class _Pipe {
           ? bytes.length - at
           : (rate ~/ 20).clamp(1, bytes.length - at);
       _to.add(Uint8List.sublistView(bytes, at, at + slice));
+      if (identical(_to, _link._client)) _proxy._downloaded += slice;
       at += slice;
       if (rate != null) {
         await Future<void>.delayed(
