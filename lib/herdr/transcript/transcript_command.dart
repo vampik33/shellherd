@@ -180,7 +180,7 @@ const transcriptBodyHeader = 'shellherd-body ';
 /// Lines of `sh` that print [transcriptBodyHeader] and then the [length]
 /// bytes from [from] of the file open on fd 3, gzipped where the host has
 /// gzip. Both are `sh` arithmetic. JSONL shrinks to a fifth or less: the
-/// first read of a chat and each earlier load are up to 2 MiB.
+/// first read of a chat is up to 256 KiB, and each earlier load 2 MiB.
 List<String> _body(String from, String length) => [
   'if command -v gzip >/dev/null 2>&1; then',
   '  echo "${transcriptBodyHeader}gzip"',
@@ -304,7 +304,7 @@ TranscriptTailReader sshTranscriptTailReader(
     transcriptTailCommand(session),
     timeout,
     readTimeout: readTimeout,
-    maxBytes: transcriptTail + 1 + _maxNoise,
+    maxBytes: transcriptFirstTail + 1 + _maxNoise,
   );
   if (code != 0) {
     throw TranscriptRangeFailed('the read exited ${code ?? 'without a code'}');
@@ -312,7 +312,7 @@ TranscriptTailReader sshTranscriptTailReader(
   return _tailBodyOffIsolate(out);
 };
 
-/// [transcriptTailBody] on another isolate: up to 2 MiB to gunzip. Top
+/// [transcriptTailBody] on another isolate: up to 256 KiB to gunzip. Top
 /// level, so that the closure holds only [out], not the SSH client.
 Future<TranscriptTail?> _tailBodyOffIsolate(List<int> out) =>
     Isolate.run(() => transcriptTailBody(out));
@@ -332,7 +332,7 @@ String transcriptTailCommand(TranscriptSession session) {
   if (!agentSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
-  const cut = transcriptTail + 1;
+  const cut = transcriptFirstTail + 1;
   final inner = [
     ..._findTranscript(session),
     'none() { echo "${transcriptHeader}0 0 -"; exit 0; }',

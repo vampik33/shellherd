@@ -39,6 +39,18 @@ typedef TranscriptOpener = Future<TranscriptChannel> Function(
 /// the last stopped. Transcripts grow to hundreds of megabytes.
 const transcriptTail = 2 * 1024 * 1024;
 
+/// How much of the end of a transcript the tail read of a read that starts
+/// over brings, past the line the cut falls in: less than [transcriptTail],
+/// so that the chat shows sooner on a slow link. When it holds fewer than
+/// [firstReadMessages] prompts and replies, the chat loads earlier ones by
+/// itself.
+const transcriptFirstTail = 256 * 1024;
+
+/// How many prompts and replies the chat shows at least after a tail read,
+/// loading earlier ones by itself while the transcript has them; a read
+/// that shows fewer leaves no list to scroll up in.
+const firstReadMessages = 10;
+
 /// How many bytes of a tail read's lines are parsed before the UI gets a
 /// turn.
 const _tailSlice = 64 * 1024;
@@ -211,7 +223,7 @@ class TranscriptRangeFailed implements Exception {
   String toString() => 'TranscriptRangeFailed: $why';
 }
 
-/// How much more than the first read's [transcriptTail] the chat loads
+/// How much more than the first read the chat loads
 /// when the user scrolls up: the phone keeps all of it. No load starts
 /// once this much came; the last one can bring more, up to [transcriptTail]
 /// or the line it ends in.
@@ -348,8 +360,10 @@ class TranscriptView {
 }
 
 /// The conversation of the agent session (Claude Code or Codex) in one
-/// pane, read from its transcript: the last [transcriptTail] bytes first,
-/// from a tail read where the link has one, then each record as the agent
+/// pane, read from its transcript: the last [transcriptFirstTail] bytes
+/// first from a tail read where the link has one (more while they show
+/// fewer than [firstReadMessages] prompts and replies), else the last
+/// [transcriptTail] bytes with the rest, then each record as the agent
 /// adds it. A new read of the same session, after a new link or
 /// while the chat was hidden, goes on where the last one stopped. When the
 /// line it starts with is not the last line read, the file changed under
@@ -538,6 +552,26 @@ class TranscriptStream {
       kept.transcript.dropRecords();
     }
     _show(kept);
+  }
+
+  /// Loads earlier lines in front of what [kept] holds, as [loadEarlier]
+  /// does, while it shows fewer than [firstReadMessages] prompts and
+  /// replies and can load more. Stops once [kept] is not the chat any more,
+  /// a load fails or brought nothing, or one runs already, as when the user
+  /// scrolled up.
+  Future<void> _fillUp(_Kept kept) async {
+    while (!_closed &&
+        identical(_kept, kept) &&
+        kept.cut &&
+        kept.earlier == EarlierLoad.idle &&
+        kept.transcript.items
+                .where((i) => i is ChatPrompt || i is ChatReply)
+                .length <
+            firstReadMessages) {
+      final start = kept.start;
+      await loadEarlier();
+      if (kept.start == start) return;
+    }
   }
 
   /// Shows what [kept] holds.
@@ -771,6 +805,7 @@ class TranscriptStream {
           }
           logTiming('transcript tail (${tail.size - tail.start} bytes)', watch);
           publish();
+          unawaited(_fillUp(kept!));
           // Without a whole line read, the read starts over with the rest.
           from = kept!.mark;
           if (from == null) _noTails = session;

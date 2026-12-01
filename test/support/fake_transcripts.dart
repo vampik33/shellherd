@@ -103,9 +103,14 @@ class FakeTranscriptChannel implements TranscriptChannel {
 }
 
 /// Where a new read of a file of [size] bytes starts, as
-/// `transcriptCommand` and `transcriptTailCommand` decide it.
+/// `transcriptCommand` decides it.
 int tailStart(int size) =>
     size > transcriptTail + 1 ? size - transcriptTail - 1 : 0;
+
+/// Where a tail read of a file of [size] bytes starts, as
+/// `transcriptTailCommand` decides it.
+int firstTailStart(int size) =>
+    size > transcriptFirstTail + 1 ? size - transcriptFirstTail - 1 : 0;
 
 /// A [TranscriptTailReader] over the transcripts in [files], by session id,
 /// as `transcriptTailCommand` reads them; a session not in it has none
@@ -114,7 +119,7 @@ class FakeTranscriptTails {
   final files = <String, List<int>>{};
   String inode = '1';
 
-  /// Where the reads start, in place of [tailStart]: a small file can then
+  /// Where the reads start, in place of [firstTailStart]: a small file can then
   /// start cut.
   int? start;
 
@@ -138,7 +143,7 @@ class FakeTranscriptTails {
     }
     final file = files[session.id];
     if (file == null) return null;
-    final at = start ?? tailStart(file.length);
+    final at = start ?? firstTailStart(file.length);
     return (
       size: file.length,
       start: at,
