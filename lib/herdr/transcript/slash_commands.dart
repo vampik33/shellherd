@@ -303,10 +303,11 @@ String claudePluginPathsCommand(List<PluginPath> paths) {
     // Sets t to the file or directory $1 with links resolved, every byte
     // kept: the x after the newline of pwd or realpath keeps command
     // substitution from taking trailing newlines of the name off. Fails
-    // for one with a newline in it, or where it cannot tell.
+    // for one with a newline in it, or where it cannot tell. busybox's
+    // realpath takes no --: ./ keeps a name that starts with - an operand.
     'real_of() {',
     '  if [ -d "\$1" ]; then t=\$(cd -P -- "\$1" 2>/dev/null && pwd && echo x) || return 1',
-    '  elif [ -L "\$1" ]; then t=\$(realpath -- "\$1" 2>/dev/null && echo x) || return 1',
+    '  elif [ -L "\$1" ]; then t=\$(case \$1 in (-*) set -- "./\$1" ;; esac; realpath "\$1" 2>/dev/null && echo x) || return 1',
     '  else t=\$(cd -P -- "\${1%/*}" 2>/dev/null && pwd && echo x) || return 1',
     '  fi',
     '  t=\${t%x}; t=\${t%"\$nl"}',
@@ -443,7 +444,9 @@ const _emitSkills = [
   'emit_skill() {',
   '  [ -f "\$2" ] && [ -r "\$2" ] || return 0',
   '  emit_md "\$1" "\$2"',
-  '  rp=\$(realpath -- "\$2" 2>/dev/null) && rec real "\$rp"',
+  // No --, which busybox's realpath takes as a name: $2 comes from find,
+  // which takes no start path that starts with -.
+  '  rp=\$(realpath "\$2" 2>/dev/null) && rec real "\$rp"',
   '}',
   'emit_skills() {',
   '  [ -d "\$2" ] || return 0',

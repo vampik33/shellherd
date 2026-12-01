@@ -36,6 +36,16 @@ List<String> _names(List<SlashCommand> commands) => [
   for (final c in commands) c.name,
 ];
 
+/// A PATH whose `realpath` is busybox's, which takes no `--`, with a
+/// `bin` made in [dir]; null where busybox is missing.
+Future<String?> _busyboxRealpathPath(Directory dir) async {
+  final which = await Process.run('sh', ['-c', 'command -v busybox']);
+  if (which.exitCode != 0) return null;
+  final bin = Directory('${dir.path}/bin')..createSync();
+  Link('${bin.path}/realpath').createSync((which.stdout as String).trim());
+  return '${bin.path}:${Platform.environment['PATH']}';
+}
+
 /// The shells here to run a command with, each as its argv before `-c`:
 /// sh, and dash, bash and busybox sh where they are.
 Future<List<List<String>>> _shells() async => [
@@ -791,6 +801,50 @@ void main() {
         }
       });
 
+      test("a manifest's command file linked inside the plugin counts where "
+          "realpath is busybox's", () async {
+        final path = await _busyboxRealpathPath(root);
+        if (path == null) {
+          markTestSkipped('no busybox');
+          return;
+        }
+        final c = config.path;
+        final tool = '${root.path}/plugins/tool';
+        put(
+          '$tool/.claude-plugin/plugin.json',
+          _json({
+            'commands': ['./alias.md'],
+          }),
+        );
+        put('$tool/real/one.md', '');
+        Link('$tool/alias.md').createSync('$tool/real/one.md');
+        put(
+          '$c/plugins/installed_plugins.json',
+          _json({
+            'version': 2,
+            'plugins': {
+              'tool@m': [
+                {'scope': 'user', 'installPath': tool},
+              ],
+            },
+          }),
+        );
+        put('$c/settings.json', '{"enabledPlugins": {"tool@m": true}}');
+        Future<String> sh(String command) async {
+          final r = await Process.run(
+            'sh',
+            ['-c', command],
+            environment: {'CLAUDE_CONFIG_DIR': c, 'HOME': home.path, 'PATH': path},
+          );
+          expect(r.exitCode, 0, reason: '${r.stderr}');
+          return r.stdout as String;
+        }
+
+        final first = await sh(slashCommandsCommand(null));
+        final more = await sh(claudePluginPathsCommand(claudePluginPaths(first)));
+        expect(_names(parseSlashCommands('$first\n$more')), ['tool:alias']);
+      });
+
       test('a link to a sibling whose name is the plugin\'s and newlines '
           'lies outside, under each shell', () async {
         final c = config.path;
@@ -1142,6 +1196,7 @@ void main() {
       Future<List<SlashCommand>> run(
         String? cwd, {
         bool slashAtEnd = false,
+        Map<String, String> env = const {},
       }) async {
         Future<String> sh(String command) async {
           final r = await Process.run(
@@ -1150,6 +1205,7 @@ void main() {
             environment: {
               'CODEX_HOME': slashAtEnd ? '${codex.path}/' : codex.path,
               'HOME': home.path,
+              ...env,
             },
           );
           expect(r.exitCode, 0, reason: '${r.stderr}');
@@ -1447,6 +1503,25 @@ name = "tool:hello"
 enabled = false
 ''');
           expect(_names(await run(null)), ['again', 'kept']);
+        });
+
+        test("[[skills.config]] paths match a skill's real path where "
+            "realpath is busybox's", () async {
+          final path = await _busyboxRealpathPath(root);
+          if (path == null) {
+            markTestSkipped('no busybox');
+            return;
+          }
+          final c = codex.path;
+          skill('${root.path}/elsewhere/real', name: 'linked');
+          skill('$c/skills/kept', name: 'kept');
+          Link('$c/skills/bylink').createSync('${root.path}/elsewhere/real');
+          config('''
+[[skills.config]]
+path = "${root.path}/elsewhere/real/SKILL.md"
+enabled = false
+''');
+          expect(_names(await run(null, env: {'PATH': path})), ['kept']);
         });
 
         test('[[skills.config]] paths match with ./, .. and // in '
