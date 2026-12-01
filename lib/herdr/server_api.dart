@@ -48,6 +48,17 @@ abstract interface class PaneApi {
 ///
 /// Errors are [HerdrException]s, and [HerdrAppException]s from the Herdr
 /// app's window.
+///
+/// The Herdr app's spaces and tabs are in herdr-core's `herdr-app` document,
+/// which only its window writes: change them with `herdr-app do` over an SSH
+/// exec (lib/herdr/herdr_app.dart), never with `doc.set`. herdr's `agent.start`
+/// fails with `agent_not_ready` for an agent blocked at its start (a
+/// folder-trust question), but the agent runs. herdr starts an agent by its
+/// kind (`claude`, `codex`) with args after its program; the Herdr app runs an
+/// argv. Both come from `agentArgs`: Codex starts as `codex --no-daemon`, since
+/// under its shared server herdr's Codex hook gives the session to the server's
+/// pane, not the new one (herdr #4649), and in the Herdr app no pid leads to
+/// it.
 abstract interface class SessionControl {
   /// False where spaces cannot be made or closed, nor agents started; an
   /// agent can still be closed.

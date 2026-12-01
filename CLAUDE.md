@@ -16,13 +16,16 @@ The full `flutter test` takes about two minutes.
 
 ## Layout
 
+- lib/main.dart (start-up, notifier set-up and retry), lib/app.dart
+  (`AppServices`: the stores and connector the screens share)
 - lib/ssh: hosts, keys, known_hosts, secret store, SshConnector (password,
   key, Tailscale `none` auth), ssh_exec (bounded `sshExec`/`openExec`,
-  streaming `SshExecChannel`)
+  streaming `SshExecChannel`), json_file (`JsonFile`, the store writer)
 - lib/herdr/api: herdr client (NDJSON, one request per connection) and hc
   client (herdr-core JSON-RPC, persistent)
 - lib/herdr: caches, links, PaneApi (server_api.dart) shared by both
-  backends; pane_stream.dart (live screen) and pane_poller.dart
+  backends; herdr_app.dart (Herdr app spaces via `herdr-app do`);
+  pane_stream.dart (live screen) and pane_poller.dart
   (fallback); transcript/ = Claude Code transcripts, Codex rollouts and
   slash commands for the chat; ui/ = screens
 - lib/terminal: SSH and mosh shell sessions, key bar
