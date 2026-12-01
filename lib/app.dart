@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
 import 'herdr/ui/chat_details.dart';
@@ -10,6 +11,7 @@ import 'ssh/json_file.dart';
 import 'ssh/host.dart';
 import 'ssh/key_store.dart';
 import 'ssh/known_hosts.dart';
+import 'ssh/link_wake.dart';
 import 'ssh/port_probe.dart';
 import 'ssh/secret_store.dart';
 import 'ssh/ssh_connector.dart';
@@ -133,6 +135,41 @@ class AppServices {
     keys: keys,
     askTrust: (_, _) async => false,
   );
+
+  /// Wakes the links of this isolate when the network may have changed.
+  late final linkWake = LinkWake()
+    ..addListener(() {
+      connector.checkLinks();
+      watchConnector.checkLinks();
+    });
+
+  /// Wakes [linkWake] when the app comes back to the front, and on
+  /// [android] when the network changes. Elsewhere a desktop's network
+  /// rarely changes, and the plugin asks NetworkManager over D-Bus.
+  ///
+  /// The screens' connections are not judged while the app is in the
+  /// background (see [SshConnector.pauseLinks]); the watchers' are.
+  void watchNetwork({required bool android}) {
+    AppLifecycleListener(
+      onPause: connector.pauseLinks,
+      onResume: () {
+        connector.resumeLinks();
+        linkWake.wake();
+      },
+    );
+    if (android) followNetworkChanges();
+  }
+
+  /// Wakes [linkWake] when the device's network changes; Android only, as
+  /// the watch service also does. The plugin sends only changes of the
+  /// kind of network, not a move from one Wi-Fi network to another: the
+  /// links' own pings notice that.
+  StreamSubscription<Object> followNetworkChanges() =>
+      Connectivity().onConnectivityChanged.listen(
+        (_) => linkWake.wake(),
+        onError: (Object e) =>
+            debugPrint('shellherd: cannot follow the network: $e'),
+      );
 
   /// Opens the pane of a tapped notification, over the screens open now.
   Future<void> openPane(PaneTarget target) async {

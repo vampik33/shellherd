@@ -264,12 +264,19 @@ class HerdrConnection {
   HerdrConnection(
     this._open, {
     this.name = 'herdr',
+    Listenable? wake,
     this.refreshEvery = HerdrCache.defaultRefreshEvery,
     this.backoff = linkBackoff,
     this.debounce = HerdrCache.defaultDebounce,
-  });
+  }) : _linkWake = wake {
+    _linkWake?.addListener(_onWake);
+  }
 
   final LinkOpener _open;
+
+  /// Tells when the network may be back, as when the app comes to the
+  /// front or the network changed: a retry that waits starts at once.
+  final Listenable? _linkWake;
 
   /// Names the link in the timing logs (see [logTiming]).
   final String name;
@@ -343,7 +350,24 @@ class HerdrConnection {
     state.value = const LinkOffline();
   }
 
+  void _onWake() {
+    switch (state.value) {
+      case LinkReconnecting() when _wake != null:
+        _endWait();
+      // An attempt runs, maybe on the old network: when it fails, the
+      // retry starts without a wait.
+      case LinkConnecting() || LinkSyncing() || LinkReconnecting():
+        _wokeDuringAttempt = true;
+      case LinkOffline() || LinkLive() || LinkNoServer() || LinkFailed():
+        break;
+    }
+  }
+
+  /// A wake came during the attempt that runs.
+  var _wokeDuringAttempt = false;
+
   void dispose() {
+    _linkWake?.removeListener(_onWake);
     close();
     state.dispose();
     snapshot.dispose();
@@ -359,6 +383,7 @@ class HerdrConnection {
     var failures = 0;
     state.value = const LinkConnecting();
     while (current()) {
+      _wokeDuringAttempt = false;
       final stop = _stop = Completer<Object>();
       OpenLink? link;
       SnapshotCache? cache;
@@ -428,6 +453,7 @@ class HerdrConnection {
   };
 
   Future<void> _waitToRetry(Object cause, int failures) async {
+    if (_wokeDuringAttempt) return;
     final delay = backoff(failures);
     final wake = _wake = Completer<void>();
     final timer = Timer(delay, () {

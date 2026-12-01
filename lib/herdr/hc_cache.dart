@@ -15,7 +15,8 @@ import 'transcript/agent_sessions.dart';
 /// them.
 ///
 /// herdr-core sends a heartbeat every 15 s. A stalled network ends no
-/// connection, so silence for [stallAfter] counts as a lost link.
+/// connection by itself (the SSH connection's [LinkLiveness] does, sooner),
+/// so silence for [stallAfter] also counts as a lost link.
 ///
 /// With [claudeSessions] and [codexSessions], the panes of Claude Code
 /// and Codex agents get their sessions, which herdr-core does not know:

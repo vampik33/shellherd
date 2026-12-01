@@ -165,6 +165,7 @@ void startWatchService() =>
 
 class _WatchTask extends TaskHandler {
   WatchHub? _hub;
+  StreamSubscription<Object>? _network;
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
@@ -179,7 +180,10 @@ class _WatchTask extends TaskHandler {
         services.hosts,
         services.watchConnector,
         await LocalNotifier.init(),
+        wake: services.linkWake,
       );
+      // A new network: the watchers ping their links, and retry at once.
+      _network = services.followNetworkChanges();
     } catch (e) {
       // Not a service that runs, with its notification, watching nothing.
       _log('cannot start: $e: stopping');
@@ -259,6 +263,8 @@ class _WatchTask extends TaskHandler {
     _log('onDestroy${isTimeout ? ', timed out' : ''}');
     final hub = _hub;
     _hub = null;
+    unawaited(_network?.cancel());
+    _network = null;
     try {
       await hub?.close();
     } catch (e) {

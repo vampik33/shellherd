@@ -14,8 +14,8 @@ import 'pane_stream.dart';
 /// [HerdrClient] calls it once for each request and once for each
 /// subscription. Every call opens a new `direct-streamlocal@openssh.com`
 /// channel on the same SSH connection. A stalled connection never answers
-/// the open (dartssh2's keepalive has no reply deadline), so [HerdrClient]
-/// bounds each dial with its timeout.
+/// the open (dartssh2 has no deadline for it), so [HerdrClient] bounds each
+/// dial with its timeout.
 HerdrDialer sshDialer(SSHClient ssh, String socketPath) =>
     () async => _SshHerdrChannel(await ssh.forwardLocalUnix(socketPath));
 

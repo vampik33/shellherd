@@ -25,6 +25,7 @@ Future<void> main() async {
   // Notifications set up after the first screen, so they cannot hold it up.
   // The host's own OS: a debug build can emulate another target platform.
   final android = Platform.isAndroid;
+  services.watchNetwork(android: android);
   final notifier = await setUpNotify(
     services,
     () => LocalNotifier.init(onTap: services.openPane),
@@ -91,7 +92,12 @@ NotifyControl notifyControl(
 }) => switch (notifier) {
   _ when android => ServiceNotify(services.hosts),
   final notifier? => InProcessNotify(
-    WatchHub.ssh(services.hosts, services.watchConnector, notifier),
+    WatchHub.ssh(
+      services.hosts,
+      services.watchConnector,
+      notifier,
+      wake: services.linkWake,
+    ),
   ),
   null => const NoNotify(),
 };

@@ -21,7 +21,9 @@ The full `flutter test` takes about two minutes.
   lib/timing.dart (timing logs, with `--dart-define=SHELLHERD_TIMING=true`)
 - lib/ssh: hosts, keys, known_hosts, secret store, SshConnector (password,
   key, Tailscale `none` auth), ssh_exec (bounded `sshExec`/`openExec`,
-  streaming `SshExecChannel`), json_file (`JsonFile`, the store writer)
+  streaming `SshExecChannel`), json_file (`JsonFile`, the store writer),
+  link_liveness (ends a silent connection), link_wake (resume and network
+  change)
 - lib/herdr/api: herdr client (NDJSON, one request per connection) and hc
   client (herdr-core JSON-RPC, persistent)
 - lib/herdr: caches, links, PaneApi (server_api.dart) shared by both
@@ -40,8 +42,8 @@ The full `flutter test` takes about two minutes.
 ## Rules
 
 - Bound every SSH channel open and exec with `boundedOpen`
-  (lib/bounded_open.dart): dartssh2 keepalive has no reply deadline, so a
-  stalled link hangs forever.
+  (lib/bounded_open.dart): dartssh2 has no deadline of its own, and
+  `LinkLiveness` ends a stalled connection only after about 20 s.
 - Never touch the user's own herdr or herdr-core, in tests or by hand: run
   `hc` without the `HC_TERMINAL_*` variables and with `HC_SESSION=<name>`
   (`HcTestSession` does).

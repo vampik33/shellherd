@@ -18,16 +18,19 @@ class WatchHub {
     required this.notifier,
   });
 
-  /// Watches the hosts of [hosts], each over its own SSH connection.
+  /// Watches the hosts of [hosts], each over its own SSH connection. A
+  /// retry that waits starts at once on [wake].
   factory WatchHub.ssh(
     HostStore hosts,
     SshConnector connector,
-    Notifier notifier,
-  ) => WatchHub(
+    Notifier notifier, {
+    Listenable? wake,
+  }) => WatchHub(
     loadHosts: hosts.list,
     connect: (host) => HerdrConnection(
       sshLinkOpener(connector, host, chat: false),
       name: 'watch ${host.label}',
+      wake: wake,
       refreshEvery: refreshEvery,
     ),
     notifier: notifier,

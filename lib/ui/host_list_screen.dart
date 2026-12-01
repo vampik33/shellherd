@@ -211,6 +211,7 @@ Route<void> herdrRoute(AppServices services, Host host, {String? openPane}) {
       createConnection: () => HerdrConnection(
         sshLinkOpener(services.connector, host),
         name: host.label,
+        wake: services.linkWake,
       ),
       onTerminal: () =>
           Navigator.of(context).push(terminalRoute(services, host)),
