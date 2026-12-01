@@ -15,6 +15,7 @@ import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/key_store.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
+import 'package:shellherd/ssh/ssh_pool.dart';
 import 'package:shellherd/terminal/terminal_screen.dart';
 import 'package:shellherd/ui/host_key_dialog.dart';
 import 'package:xterm/xterm.dart';
@@ -98,10 +99,16 @@ void main() {
     WidgetTester tester, {
     bool mosh = false,
     Host? on,
+    SshPool? pool,
   }) => tester.pumpWidget(
     MaterialApp(
       navigatorKey: navigator,
-      home: TerminalScreen(host: on ?? host, connector: connector, mosh: mosh),
+      home: TerminalScreen(
+        host: on ?? host,
+        connector: connector,
+        pool: pool,
+        mosh: mosh,
+      ),
     ),
   );
 
@@ -307,6 +314,34 @@ void main() {
         await runsCommands(tester, 'q');
         // mosh-server ends over a new login after the screen is gone; with
         // the key forgotten, that login meets a new server key.
+        await knownHosts.forget('127.0.0.1', sshd.port);
+        final logged = <String>[];
+        final print = debugPrint;
+        debugPrint = (message, {wrapWidth}) => logged.add(message ?? '');
+        try {
+          await closeScreen(tester);
+          await until(
+            tester,
+            () => logged.any((l) => l.contains('cannot end mosh-server')),
+            'the end of mosh-server to give up',
+          );
+        } finally {
+          debugPrint = print;
+        }
+        expect(prompts, 0);
+        expect(logged.join('\n'), contains('SshHostKeyRejected'));
+      });
+
+      testWidgets('with a pool, leaving never prompts either, once its '
+          'connection is gone', (tester) async {
+        await knownHosts.trust('127.0.0.1', sshd.port, sshd.hostKey);
+        final pool = SshPool.of(connector);
+        await pumpScreen(tester, mosh: true, pool: pool);
+        await untilFound(tester, chipStarting('mosh'));
+        await runsCommands(tester, 'p');
+        // The start's connection lingers; with it gone and the key
+        // forgotten, the end of mosh-server meets a new server key.
+        pool.evictHost(host.id);
         await knownHosts.forget('127.0.0.1', sshd.port);
         final logged = <String>[];
         final print = debugPrint;

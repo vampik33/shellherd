@@ -195,6 +195,7 @@ Route<void> terminalRoute(AppServices services, Host host) {
     builder: (_) => TerminalScreen(
       host: host,
       connector: services.connector,
+      pool: services.sshPool,
       mosh: host.mosh,
       onDisconnect: () => unawaited(services.setDisconnected(host.id, true)),
     ),
@@ -213,6 +214,7 @@ Route<void> herdrRoute(AppServices services, Host host, {String? openPane}) {
           services.connector,
           host,
           socketPaths: services.socketPaths,
+          pool: services.sshPool,
         ),
         name: host.label,
         wake: services.linkWake,

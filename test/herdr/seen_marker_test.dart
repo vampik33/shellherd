@@ -140,7 +140,7 @@ class _Link {
       return _Cache(onSnapshot, _first);
     },
     done: done.future,
-    close: () {},
+    close: ({broken = false}) {},
   );
 }
 

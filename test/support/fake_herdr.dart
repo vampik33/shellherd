@@ -298,6 +298,9 @@ class FakeLink {
   final done = Completer<void>();
   var closed = false;
 
+  /// Closed as broken: its SSH connection is not to be used again.
+  bool? closedBroken;
+
   late final OpenLink open = _withControl(
     OpenLink.herdr(
       herdr.client,
@@ -306,8 +309,9 @@ class FakeLink {
       transcriptRanges: transcriptRanges,
       slashCommands: slashCommands,
       done: done.future,
-      close: () {
+      close: ({broken = false}) {
         closed = true;
+        closedBroken = broken;
         if (!done.isCompleted) done.complete();
       },
     ),

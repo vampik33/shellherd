@@ -23,7 +23,8 @@ The full `flutter test` takes about two minutes.
   key, Tailscale `none` auth), ssh_exec (bounded `sshExec`/`openExec`,
   streaming `SshExecChannel`), json_file (`JsonFile`, the store writer),
   link_liveness (ends a silent connection), link_wake (resume and network
-  change)
+  change), ssh_pool (`SshPool`: one connection per host that the herdr
+  screens and mosh's start and kill share, kept 60 s after its last use)
 - lib/herdr/api: herdr client (NDJSON, one request per connection) and hc
   client (herdr-core JSON-RPC, persistent)
 - lib/herdr: caches, links, PaneApi (server_api.dart) shared by both
@@ -45,6 +46,11 @@ The full `flutter test` takes about two minutes.
 - Bound every SSH channel open and exec with `boundedOpen`
   (lib/bounded_open.dart): dartssh2 has no deadline of its own, and
   `LinkLiveness` ends a stalled connection only after about 20 s.
+- Only the herdr screen's link and mosh's start and kill take their SSH
+  connection from `SshPool`; the terminal's SSH shell and the watchers
+  open their own (see its doc comment). A user of a shared connection
+  calls `SshLease.release`, never `close`, and releases it as broken
+  after a failure on it.
 - Never touch the user's own herdr or herdr-core, in tests or by hand: run
   `hc` without the `HC_TERMINAL_*` variables and with `HC_SESSION=<name>`
   (`HcTestSession` does).

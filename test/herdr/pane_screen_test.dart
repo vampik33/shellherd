@@ -1493,7 +1493,7 @@ void main() {
           return OpenLink.hc(
             client,
             done: client.done,
-            close: client.close,
+            close: ({broken = false}) => client.close(),
             transcripts: chat ? transcripts.open : null,
             claudeSessions: chat
                 ? (pids) async => {for (final p in pids) p: hcSession}

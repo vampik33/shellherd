@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dart_mosh/dart_mosh.dart';
-import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:xterm/xterm.dart';
 
@@ -11,6 +10,7 @@ import '../ssh/host.dart';
 import '../ssh/ids.dart';
 import '../ssh/ssh_exec.dart';
 import '../ssh/ssh_connector.dart';
+import '../ssh/ssh_pool.dart';
 import 'ssh_shell_session.dart';
 import 'terminal_binding.dart';
 
@@ -156,15 +156,15 @@ class MoshShellSession implements ShellSession {
   /// How long without a first packet makes it [MoshLink.silent].
   static const silentAfter = Duration(seconds: 10);
 
-  /// Starts mosh-server over a connection from [ssh], which it closes, and
-  /// joins the session to [terminal]. The terminal can come from an earlier
+  /// Starts mosh-server over a connection from [ssh], which it releases,
+  /// and joins the session to [terminal]. The terminal can come from an earlier
   /// session: its text stays, its modes go back to the defaults.
   ///
   /// [quietSsh] connects to end mosh-server, also after the screen closed:
   /// it must not ask the user anything.
   static Future<MoshShellSession> start({
-    required Future<SSHClient> Function() ssh,
-    required Future<SSHClient> Function() quietSsh,
+    required Future<SshLease> Function() ssh,
+    required Future<SshLease> Function() quietSsh,
     required Host host,
     required Terminal terminal,
     Duration timeout = const Duration(seconds: 15),
@@ -172,32 +172,43 @@ class MoshShellSession implements ShellSession {
     resetTerminalModes(terminal);
     final MoshStart started;
     final id = randomId();
-    final client = await ssh();
+    final lease = await ssh();
     // mosh-server listens where this connection came in; a name can
     // resolve to other addresses as well.
-    final peer = sshPeerAddress(client);
+    final peer = sshPeerAddress(lease.client);
+    var broken = true;
     try {
       final (output, exitCode) = await sshExec(
-        client,
+        lease.client,
         moshStartCommand(host.moshServer, id),
         timeout,
       );
+      broken = false;
       started = parseMoshStart(
         output,
         exitCode: exitCode,
         path: host.moshServer,
       );
     } finally {
-      client.close();
+      lease.release(broken: broken);
     }
+    // A shared connection can have died with the network; the second
+    // try gets a new one.
     Future<void> kill() async {
       final pid = started.pid;
       if (pid == null) return;
-      final client = await quietSsh();
-      try {
-        await sshExec(client, moshKillCommand(pid, id), timeout);
-      } finally {
-        client.close();
+      for (var tries = 1; ; tries++) {
+        final lease = await quietSsh();
+        var broken = true;
+        try {
+          await sshExec(lease.client, moshKillCommand(pid, id), timeout);
+          broken = false;
+          return;
+        } catch (_) {
+          if (tries == 2) rethrow;
+        } finally {
+          lease.release(broken: broken);
+        }
       }
     }
 
