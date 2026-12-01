@@ -332,10 +332,10 @@ class HerdrConnection {
   /// else reads it: it is no state of this link.
   final saved = ValueNotifier<SavedSnapshot?>(null);
 
-  /// When the last live link ended; null while none did. [snapshot] is as
-  /// of then while the link is not live.
-  DateTime? get liveUntil => _liveUntil;
-  DateTime? _liveUntil;
+  /// When [snapshot] was last known current: when it came, or later when
+  /// the live link that kept it current ended. Null while there is none.
+  DateTime? get snapshotAt => _snapshotAt;
+  DateTime? _snapshotAt;
 
   /// The live link; null while there is none.
   OpenLink? _live;
@@ -389,7 +389,7 @@ class HerdrConnection {
 
   /// Drops the link and stays offline, keeping the [snapshot].
   void close() {
-    if (state.value is LinkLive) _liveUntil = DateTime.now();
+    if (state.value is LinkLive) _snapshotAt = DateTime.now();
     _runId++;
     _live = null;
     _endWait();
@@ -445,6 +445,7 @@ class HerdrConnection {
         cache = link.cache(
           (s) {
             if (!current()) return;
+            _snapshotAt = DateTime.now();
             snapshot.value = s;
             saved.value = null;
           },
@@ -472,7 +473,7 @@ class HerdrConnection {
       } finally {
         if (identical(_live, link)) {
           _live = null;
-          if (current()) _liveUntil = DateTime.now();
+          if (current()) _snapshotAt = DateTime.now();
         }
         await cache?.close();
         link?.close();

@@ -651,9 +651,11 @@ void main() {
       // The lists of hcbox's last screen, saved when it closed while live;
       // a disconnect deletes them.
       final savedLists = File('${dataDir.path}/snapshots/hcbox.json');
-      if (!savedLists.existsSync()) {
-        fail('the lists of hcbox were not saved when its screen closed');
-      }
+      await until(
+        tester,
+        savedLists.existsSync,
+        'the lists of hcbox saved, by a screen that closed or once quiet',
+      );
       await tester.tap(find.byTooltip('Disconnect'));
       await untilFound(tester, find.byTooltip('Add host'));
       await until(
@@ -692,7 +694,15 @@ void main() {
         fail('no key of sshbox ($sshboxKey) in the keyring');
       }
       await tester.tap(find.byTooltip('Edit sshbox'));
-      await untilFound(tester, find.byTooltip('Remove host'));
+      // Off while the form reads the host's key from the keyring: a tap
+      // then does nothing.
+      await untilFound(
+        tester,
+        find.byWidgetPredicate(
+          (w) =>
+              w is IconButton && w.tooltip == 'Remove host' && w.onPressed != null,
+        ),
+      );
       await tester.tap(find.byTooltip('Remove host'));
       await untilFound(tester, find.widgetWithText(FilledButton, 'Remove'));
       await tester.tap(find.widgetWithText(FilledButton, 'Remove'));

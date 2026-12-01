@@ -185,6 +185,20 @@ void main() {
       expect(logs, isEmpty);
     });
 
+    test('lists dropped by a load are saved again, though the same', () async {
+      await store.save(_host(), snapshot, at);
+      final edited = _host(address: 'pc2');
+      expect(await store.load(edited), isNull);
+      expect(fileOf('h1').existsSync(), isFalse);
+      await store.save(edited, snapshot, at);
+      expect((await store.load(edited))!.at, at);
+
+      fileOf('h1').writeAsStringSync('{');
+      expect(await store.load(edited), isNull);
+      await store.save(edited, snapshot, at);
+      expect(fileOf('h1').existsSync(), isTrue);
+    });
+
     test('another version loads nothing, and its file goes', () async {
       await store.save(_host(), snapshot, at);
       final file = fileOf('h1');
@@ -355,8 +369,8 @@ void main() {
       await until(() => link.state.value is LinkReconnecting, 'down');
       await Future<void>.delayed(const Duration(milliseconds: 150));
       expect(fileOf('h1').existsSync(), isFalse);
-      expect(link.liveUntil, isNotNull);
-      expect(link.liveUntil!.isBefore(before), isFalse);
+      expect(link.snapshotAt, isNotNull);
+      expect(link.snapshotAt!.isBefore(before), isFalse);
       saver.dispose();
       link.dispose();
     });
@@ -381,6 +395,22 @@ void main() {
       expect(saved.at.isBefore(before), isFalse);
     });
 
+    test('a quiet save after the link dropped is as of the drop', () async {
+      final saver = SnapshotSaver(store, _host(), link, quiet: const Duration(milliseconds: 300));
+      link.connect();
+      await until(() => opens.isNotEmpty, 'the open');
+      final fake = FakeLink(session('live'));
+      opens.single.complete(fake);
+      await until(() => link.state.value is LinkLive, 'live');
+      fake.done.complete();
+      await until(() => link.state.value is LinkReconnecting, 'down');
+      final dropped = _ms(DateTime.now());
+      await until(() => fileOf('h1').existsSync(), 'the quiet save');
+      expect((await store.load(_host()))!.at.isAfter(dropped), isFalse);
+      saver.dispose();
+      link.dispose();
+    });
+
     test('a screen that closes while no link was ever live saves nothing', () async {
       final saver = SnapshotSaver(store, _host(), link, quiet: const Duration(milliseconds: 1));
       link.connect();
@@ -392,20 +422,23 @@ void main() {
     });
   });
 
-  test('the connection notes when a live link ended, or was closed', () async {
+  test('the connection notes when its snapshot came, and when a live link '
+      'that kept it current was closed', () async {
     final fake = FakeLink(fakeSnapshot());
+    final start = DateTime.now();
     final link = HerdrConnection(
       () async => fake.open,
       backoff: (_) => const Duration(minutes: 1),
       debounce: const Duration(milliseconds: 1),
     )..connect();
     addTearDown(link.dispose);
-    expect(link.liveUntil, isNull);
+    expect(link.snapshotAt, isNull);
     await until(() => link.state.value is LinkLive, 'live');
-    expect(link.liveUntil, isNull);
+    expect(link.snapshotAt!.isBefore(start), isFalse);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
     final before = DateTime.now();
     link.close();
-    expect(link.liveUntil!.isBefore(before), isFalse);
+    expect(link.snapshotAt!.isBefore(before), isFalse);
   });
 }
 

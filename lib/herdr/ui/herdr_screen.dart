@@ -162,7 +162,10 @@ class _HerdrScreenState extends State<HerdrScreen> {
           Expanded(
             child: wide
                 ? _sideBySide(state)
-                : _withSnapshot(state, (s) => _lists(s, state)),
+                : _withSnapshot(
+                    state,
+                    (s, {required saved}) => _lists(s, state, saved: saved),
+                  ),
           ),
         ],
       ),
@@ -202,9 +205,9 @@ class _HerdrScreenState extends State<HerdrScreen> {
           color: Graphite.chrome,
           child: _withSnapshot(
             state,
-            (snapshot) => HerdrSidebar(
+            (snapshot, {required saved}) => HerdrSidebar(
               snapshot,
-              onOpen: _openPane,
+              onOpen: saved ? _openNothing : _openPane,
               selected: _pane,
               actions: _actions(state),
             ),
@@ -224,10 +227,11 @@ class _HerdrScreenState extends State<HerdrScreen> {
   /// [build] with the last known snapshot, or one a screen before saved,
   /// dimmed and with the time it is as of while it may be out of date. A
   /// saved one shows only before the first sync, never live: the lists
-  /// offer no actions then.
+  /// offer no actions then, and [build] gets [saved] to open no pane: a
+  /// pane on the screen holds its alerts back.
   Widget _withSnapshot(
     LinkState state,
-    Widget Function(HerdrSnapshot snapshot) build,
+    Widget Function(HerdrSnapshot snapshot, {required bool saved}) build,
   ) => ListenableBuilder(
     listenable: Listenable.merge([_link.snapshot, _link.saved]),
     builder: (context, _) {
@@ -247,7 +251,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
         };
       }
       final current = live != null && state is LinkLive;
-      final asOf = current ? null : (live != null ? _link.liveUntil : saved?.at);
+      final asOf = current ? null : (live != null ? _link.snapshotAt : saved?.at);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -255,7 +259,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
           Expanded(
             child: Opacity(
               opacity: current ? 1 : 0.5,
-              child: build(snapshot),
+              child: build(snapshot, saved: live == null),
             ),
           ),
         ],
@@ -276,9 +280,14 @@ class _HerdrScreenState extends State<HerdrScreen> {
         : '${local.formatShortMonthDay(time)} $clock';
   }
 
-  Widget _lists(HerdrSnapshot snapshot, LinkState state) => _tab == 0
-      ? AgentsList(snapshot, onOpen: _openPane, actions: _actions(state))
-      : SpacesList(snapshot, onOpen: _openPane, actions: _actions(state));
+  Widget _lists(HerdrSnapshot snapshot, LinkState state, {bool saved = false}) {
+    final open = saved ? _openNothing : _openPane;
+    return _tab == 0
+        ? AgentsList(snapshot, onOpen: open, actions: _actions(state))
+        : SpacesList(snapshot, onOpen: open, actions: _actions(state));
+  }
+
+  static void _openNothing(String paneId) {}
 
   /// What the lists offer now: changes need the live link, one at a time.
   ListActions _actions(LinkState state) {

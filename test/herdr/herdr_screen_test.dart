@@ -1415,12 +1415,11 @@ void main() {
       await pumpScreen(tester, snapshots: store);
       await sawSaved(tester);
       expect(find.byType(CircularProgressIndicator), findsNothing);
-      // In the saved lists it opens the pane, which waits for the link.
+      // A pane on the screen holds back its alerts: the saved lists open
+      // none.
       await tester.tap(find.text('reviewer'));
       await tester.pump();
-      expect(find.byType(PaneScreen), findsOneWidget);
-      await tester.pageBack();
-      await tester.pump();
+      expect(find.byType(PaneScreen), findsNothing);
 
       attempt.complete(FakeLink(_claudeSession()));
       await live(tester);
@@ -1463,9 +1462,8 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('the wide sidebar shows them too, with no actions', (
-      tester,
-    ) async {
+    testWidgets('the wide sidebar shows them too, with no actions, and opens '
+        'no pane', (tester) async {
       tester.view.physicalSize = const Size(1200, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -1473,6 +1471,9 @@ void main() {
       script.add(() => attempt.future);
       await pumpScreen(tester, snapshots: store);
       await sawSaved(tester);
+      await tester.tap(find.text('reviewer'));
+      await tester.pump();
+      expect(find.text('Pick a pane'), findsOneWidget);
       attempt.complete(FakeLink(_busySession()));
       await live(tester);
       await untilFound(tester, find.byTooltip('Actions for reviewer'));

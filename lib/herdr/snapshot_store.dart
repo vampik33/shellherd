@@ -93,10 +93,14 @@ class SnapshotStore {
       final saved = text.length < offIsolateBytes
           ? decodeSavedSnapshot(text, key)
           : await _decodeOffIsolate(text, key);
-      if (saved == null) await file.delete();
+      if (saved == null) {
+        _written.remove(host.id);
+        await file.delete();
+      }
       return saved;
     } catch (e) {
       debugPrint('shellherd: cannot read the saved lists of ${host.label}: $e');
+      _written.remove(host.id);
       try {
         await file.delete();
       } catch (_) {}
@@ -262,16 +266,19 @@ class SnapshotSaver {
     _connection.saved.value = saved;
   }
 
-  /// A snapshot comes only from the server, as the link syncs or while
-  /// it is live: it is as of now.
   void _changed() {
     if (_stopped || _connection.snapshot.value == null) return;
     _timer?.cancel();
     _timer = Timer(quiet, () {
       _timer = null;
-      _save(DateTime.now());
+      _save(_asOf());
     });
   }
+
+  /// When the snapshot was last known current: now while the link is live.
+  DateTime _asOf() => _connection.state.value is LinkLive
+      ? DateTime.now()
+      : _connection.snapshotAt ?? DateTime.now();
 
   void _save(DateTime at, {bool always = false}) {
     final snapshot = _connection.snapshot.value;
@@ -297,7 +304,7 @@ class SnapshotSaver {
     if (live) {
       _save(DateTime.now(), always: true);
     } else if (waiting) {
-      _save(_connection.liveUntil ?? DateTime.now());
+      _save(_asOf());
     }
   }
 }
