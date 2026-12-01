@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 
@@ -170,6 +172,92 @@ const claudeConfigDir = r'${CLAUDE_CONFIG_DIR:-$HOME/.claude}';
 /// Codex's home directory, in `sh`.
 const codexHome = r'${CODEX_HOME:-$HOME/.codex}';
 
+/// The line in front of the bytes of a range or a tail read: `gzip` when
+/// they come gzipped, `plain` when the remote host has no gzip.
+const transcriptBodyHeader = 'shellherd-body ';
+
+/// Lines of `sh` that print [transcriptBodyHeader] and then the [length]
+/// bytes from [from] of the file open on fd 3, gzipped where the host has
+/// gzip. Both are `sh` arithmetic. JSONL shrinks to a fifth or less: the
+/// first read of a chat and each earlier load are up to 2 MiB.
+List<String> _body(String from, String length) => [
+  'if command -v gzip >/dev/null 2>&1; then',
+  '  echo "${transcriptBodyHeader}gzip"',
+  '  tail -c +\$(($from + 1)) <&3 | head -c \$(($length)) | gzip -c',
+  'else',
+  '  echo "${transcriptBodyHeader}plain"',
+  '  tail -c +\$(($from + 1)) <&3 | head -c \$(($length))',
+  'fi',
+];
+
+/// The [length] bytes that [output], the output of a range or a tail read
+/// past its header line, holds: the [transcriptBodyHeader] line and then
+/// the bytes, gzipped or plain. Throws [TranscriptRangeFailed] when that
+/// line is missing, the gzip does not read, or the bytes are not [length]:
+/// a gzip that unpacks to more stops there, so that it cannot fill the
+/// phone's memory.
+List<int> transcriptBody(List<int> output, int length) {
+  final end = output.indexOf(0x0a);
+  final mode = end < 0
+      ? null
+      : utf8.decode(output.sublist(0, end), allowMalformed: true);
+  final rest = end < 0 ? const <int>[] : output.sublist(end + 1);
+  final List<int> body;
+  switch (mode) {
+    case '${transcriptBodyHeader}plain':
+      body = rest;
+    case '${transcriptBodyHeader}gzip':
+      body = _gunzip(rest, length);
+    default:
+      throw const TranscriptRangeFailed('no body header');
+  }
+  if (body.length != length) {
+    throw TranscriptRangeFailed('read ${body.length} bytes of $length');
+  }
+  return body;
+}
+
+/// [data] gunzipped, or [TranscriptRangeFailed] when it does not read or
+/// unpacks to more than [max] bytes.
+List<int> _gunzip(List<int> data, int max) {
+  final out = _CappedSink(max);
+  try {
+    final sink = gzip.decoder.startChunkedConversion(out);
+    // In slices, so that a gzip that unpacks to far more stops early.
+    const slice = 64 * 1024;
+    for (var at = 0; at < data.length; at += slice) {
+      sink.add(
+        data.sublist(at, at + slice > data.length ? data.length : at + slice),
+      );
+    }
+    sink.close();
+  } on TranscriptRangeFailed {
+    rethrow;
+  } catch (e) {
+    throw TranscriptRangeFailed('the gzip does not read: $e');
+  }
+  return out.bytes.takeBytes();
+}
+
+/// Keeps what a gzip unpacks to, and fails past [max] bytes.
+class _CappedSink implements Sink<List<int>> {
+  _CappedSink(this.max);
+
+  final int max;
+  final bytes = BytesBuilder(copy: false);
+
+  @override
+  void add(List<int> data) {
+    if (bytes.length + data.length > max) {
+      throw TranscriptRangeFailed('the gzip unpacks to more than $max bytes');
+    }
+    bytes.add(data);
+  }
+
+  @override
+  void close() {}
+}
+
 /// A [TranscriptRangeReader] that runs [transcriptRangeCommand] on the
 /// remote host. A range can take a while over a slow link: silence for
 /// [timeout] ends the read, or [readTimeout] in all, which is room for
@@ -196,13 +284,99 @@ TranscriptRangeReader sshTranscriptRangeReader(
 };
 
 /// How much a remote shell's startup files may print before the header of
-/// a range read.
+/// a range read, and room for gzip's own bytes.
 const _maxNoise = 64 * 1024;
+
+/// A [TranscriptTailReader] that runs [transcriptTailCommand] on the
+/// remote host, with the waits of [sshTranscriptRangeReader].
+TranscriptTailReader sshTranscriptTailReader(
+  SSHClient ssh, {
+  Duration timeout = const Duration(seconds: 15),
+  Duration readTimeout = const Duration(minutes: 5),
+}) => (session) async {
+  final (out, code) = await sshExecBytes(
+    ssh,
+    transcriptTailCommand(session),
+    timeout,
+    readTimeout: readTimeout,
+    maxBytes: transcriptTail + 1 + _maxNoise,
+  );
+  if (code != 0) {
+    throw TranscriptRangeFailed('the read exited ${code ?? 'without a code'}');
+  }
+  return transcriptTailBody(out);
+};
+
+/// Prints a header line as [transcriptCommand] does for a new read, of the
+/// newest transcript of [session], then the bytes from where the read
+/// starts to the end of the file as it was then, gzipped where the host
+/// has gzip (see [transcriptBody]); [transcriptTailBody] reads them. The
+/// header says 0 and no inode while the session has no transcript. Exits
+/// 66 without the directory of its transcripts.
+///
+/// Unlike [transcriptCommand] it ends there: a gzip can only end. The
+/// chat goes on with a [transcriptCommand] read from the last line.
+///
+/// Throws [ArgumentError] for an id it does not take.
+String transcriptTailCommand(TranscriptSession session) {
+  if (!agentSessionId.hasMatch(session.id)) {
+    throw ArgumentError.value(session, 'session', 'not a session id');
+  }
+  const cut = transcriptTail + 1;
+  final inner = [
+    ..._findTranscript(session),
+    'none() { echo "${transcriptHeader}0 0 -"; exit 0; }',
+    '[ -n "\$f" ] || none',
+    // Opened once, as transcriptCommand does. `command` keeps a failed
+    // open from ending sh.
+    'command exec 3< "\$f" || none',
+    ..._sizeAndInode(3),
+    '[ -n "\$ino" ] || none',
+    'start=0',
+    'if [ "\$size" -gt $cut ]; then start=\$((size - $cut)); fi',
+    'echo "$transcriptHeader\$size \$start \$ino"',
+    ..._body(r'start', r'size - start'),
+  ].join('\n');
+  return 'sh -c ${shQuote(inner)}';
+}
+
+/// What [output], the output of [transcriptTailCommand], says: null while
+/// the session has no transcript. Throws [TranscriptRangeFailed] when its
+/// header is missing or the bytes are not all there (see
+/// [transcriptBody]).
+TranscriptTail? transcriptTailBody(List<int> output) {
+  var lineStart = 0;
+  while (lineStart < output.length) {
+    var end = output.indexOf(0x0a, lineStart);
+    if (end < 0) end = output.length;
+    final at = transcriptStart(
+      utf8.decode(output.sublist(lineStart, end), allowMalformed: true),
+    );
+    lineStart = end + 1;
+    if (at == null) continue;
+    final inode = at.inode;
+    if (inode == null) return null;
+    if (at.size < at.start) {
+      throw const TranscriptRangeFailed('a start past the end');
+    }
+    return (
+      size: at.size,
+      start: at.start,
+      inode: inode,
+      bytes: transcriptBody(
+        lineStart >= output.length ? const <int>[] : output.sublist(lineStart),
+        at.size - at.start,
+      ),
+    );
+  }
+  throw const TranscriptRangeFailed('no transcript header');
+}
 
 /// Prints a header line ([transcriptHeader], with the size of the
 /// transcript of [session] that has the inode of
 /// [range], the start of [range] and that inode), then the bytes of [range]
-/// when the file reaches its end; [transcriptRangeBody] checks. The file is
+/// when the file reaches its end, gzipped where the host has gzip (see
+/// [transcriptBody]); [transcriptRangeBody] checks. The file is
 /// the one a [transcriptCommand] read, even where another of the session
 /// is newer now, and the bytes are those of the file checked, opened once.
 /// Exits 65 without one, 66 without the directory of its transcripts.
@@ -237,7 +411,7 @@ String transcriptRangeCommand(
     ..._sizeAndInode(3),
     'echo "$transcriptHeader\$size ${range.from} \${ino:--}"',
     '[ "\$ino" = ${range.inode} ] && [ "\$size" -ge ${range.to} ] || exit 0',
-    'tail -c +${range.from + 1} <&3 | head -c ${range.to - range.from}',
+    ..._body('${range.from}', '${range.to - range.from}'),
   ].join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
@@ -245,7 +419,7 @@ String transcriptRangeCommand(
 /// The bytes of [range] in [output], the output of
 /// [transcriptRangeCommand]. Throws [TranscriptRangeFailed] when its header
 /// is missing, when the file is not the one of the range any more or is
-/// shorter, or when the bytes are not all there.
+/// shorter, or when the bytes are not all there (see [transcriptBody]).
 List<int> transcriptRangeBody(List<int> output, TranscriptRange range) {
   var lineStart = 0;
   while (lineStart < output.length) {
@@ -262,15 +436,10 @@ List<int> transcriptRangeBody(List<int> output, TranscriptRange range) {
         changed: true,
       );
     }
-    final body = lineStart >= output.length
-        ? const <int>[]
-        : output.sublist(lineStart);
-    if (body.length != range.to - range.from) {
-      throw TranscriptRangeFailed(
-        'read ${body.length} bytes of ${range.to - range.from}',
-      );
-    }
-    return body;
+    return transcriptBody(
+      lineStart >= output.length ? const <int>[] : output.sublist(lineStart),
+      range.to - range.from,
+    );
   }
   throw const TranscriptRangeFailed('no transcript header');
 }

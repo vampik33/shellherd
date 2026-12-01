@@ -92,6 +92,7 @@ class OpenLink {
     this.screens,
     this.transcripts,
     this.transcriptRanges,
+    this.transcriptTails,
     this.slashCommands,
   });
 
@@ -103,6 +104,7 @@ class OpenLink {
     ScreenOpener? screens,
     TranscriptOpener? transcripts,
     TranscriptRangeReader? transcriptRanges,
+    TranscriptTailReader? transcriptTails,
     SlashCommandLookup? slashCommands,
   }) => OpenLink(
     api: HerdrPaneApi(client),
@@ -110,6 +112,7 @@ class OpenLink {
     screens: screens,
     transcripts: transcripts,
     transcriptRanges: transcriptRanges,
+    transcriptTails: transcriptTails,
     slashCommands: slashCommands,
     cache: (onSnapshot, {required debounce, required refreshEvery}) =>
         HerdrCache(
@@ -134,6 +137,7 @@ class OpenLink {
     HerdrAppRunner? herdrApp,
     TranscriptOpener? transcripts,
     TranscriptRangeReader? transcriptRanges,
+    TranscriptTailReader? transcriptTails,
     AgentSessionLookup? claudeSessions,
     AgentSessionLookup? codexSessions,
     SlashCommandLookup? slashCommands,
@@ -142,6 +146,7 @@ class OpenLink {
     control: HcSessionControl(client, herdrApp),
     transcripts: transcripts,
     transcriptRanges: transcriptRanges,
+    transcriptTails: transcriptTails,
     slashCommands: slashCommands,
     cache: (onSnapshot, {required debounce, required refreshEvery}) => HcCache(
       client,
@@ -168,6 +173,10 @@ class OpenLink {
 
   /// Reads earlier parts of agent transcripts; null where the link cannot.
   final TranscriptRangeReader? transcriptRanges;
+
+  /// Reads the end of agent transcripts in one go, smaller on the wire;
+  /// null where the link cannot.
+  final TranscriptTailReader? transcriptTails;
 
   /// Finds an agent's slash commands, and Codex's skills, on the host;
   /// null where the link cannot.
@@ -211,6 +220,7 @@ LinkOpener sshLinkOpener(
           screens: sshScreenOpener(ssh, link.socketPath, timeout: timeout),
           transcripts: sshTranscriptOpener(ssh, timeout: timeout),
           transcriptRanges: sshTranscriptRangeReader(ssh, timeout: timeout),
+          transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
           done: ssh.done,
           close: ssh.close,
@@ -229,6 +239,7 @@ LinkOpener sshLinkOpener(
           client,
           transcripts: sshTranscriptOpener(ssh, timeout: timeout),
           transcriptRanges: sshTranscriptRangeReader(ssh, timeout: timeout),
+          transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
           claudeSessions: chat
               ? sshClaudeSessionLookup(ssh, timeout: timeout)
@@ -317,6 +328,10 @@ class HerdrConnection {
   /// The transcript range reads of the live link, for the open screen;
   /// null while there is none, or where it has none.
   TranscriptRangeReader? get transcriptRanges => _live?.transcriptRanges;
+
+  /// The transcript tail reads of the live link; null while there is none,
+  /// or where it has none.
+  TranscriptTailReader? get transcriptTails => _live?.transcriptTails;
 
   /// The slash command lookup of the live link, for the open screen; null
   /// while there is none.

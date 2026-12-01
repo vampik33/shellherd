@@ -113,12 +113,13 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
     }
   }
 
-  /// Opens an authenticated SSH connection. It accepts only the host key of
+  /// Opens an authenticated SSH connection, to this server's port or the
+  /// port [via], such as a NetProxy's. It accepts only the host key of
   /// this server.
-  Future<SSHClient> connect() async {
+  Future<SSHClient> connect({int? via}) async {
     final pem = await File('${_dir.path}/client_key').readAsString();
     final client = SSHClient(
-      await SSHSocket.connect('127.0.0.1', port),
+      await SSHSocket.connect('127.0.0.1', via ?? port),
       username: Platform.environment['USER']!,
       identities: SSHKeyPair.fromPem(pem),
       // dartssh2 passes the fingerprint as the UTF-8 text "SHA256:<base64>".

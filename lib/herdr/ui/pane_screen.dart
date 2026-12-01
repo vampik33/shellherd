@@ -216,6 +216,7 @@ class _PaneScreenState extends State<PaneScreen> {
       () => _session,
       changes: link,
       ranges: () => widget.connection.transcriptRanges,
+      tails: () => widget.connection.transcriptTails,
     );
     _changes = Listenable.merge([
       link,

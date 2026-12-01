@@ -39,6 +39,10 @@ typedef TranscriptOpener = Future<TranscriptChannel> Function(
 /// the last stopped. Transcripts grow to hundreds of megabytes.
 const transcriptTail = 2 * 1024 * 1024;
 
+/// How many bytes of a tail read's lines are parsed before the UI gets a
+/// turn.
+const _tailSlice = 64 * 1024;
+
 /// The first line of a read: the marker, the size of the file, the offset
 /// the read starts at, and the file's inode, `-` while there is no file.
 /// Lines before it come from the remote shell's startup files.
@@ -180,6 +184,18 @@ typedef TranscriptRange = ({String inode, int from, int to});
 typedef TranscriptRangeReader = Future<List<int>> Function(
   TranscriptSession session,
   TranscriptRange range,
+);
+
+/// The end of a transcript, as a new read starts with it: the file's size
+/// and inode, and its bytes from [start], where the line the cut falls in
+/// starts or one byte before, to [size].
+typedef TranscriptTail = ({int size, int start, String inode, List<int> bytes});
+
+/// Reads the end of the newest transcript of [session] on the remote host
+/// in one go, smaller on the wire than a [TranscriptOpener]'s read; null
+/// while the session has none. Throws when the read fails.
+typedef TranscriptTailReader = Future<TranscriptTail?> Function(
+  TranscriptSession session,
 );
 
 /// A range read did not bring the bytes asked for.
@@ -333,7 +349,8 @@ class TranscriptView {
 
 /// The conversation of the agent session (Claude Code or Codex) in one
 /// pane, read from its transcript: the last [transcriptTail] bytes first,
-/// then each record as the agent adds it. A new read of the same session, after a new link or
+/// from a tail read where the link has one, then each record as the agent
+/// adds it. A new read of the same session, after a new link or
 /// while the chat was hidden, goes on where the last one stopped. When the
 /// line it starts with is not the last line read, the file changed under
 /// it: it ends, and the next read starts over.
@@ -355,6 +372,7 @@ class TranscriptStream {
     this._session, {
     required this.changes,
     this._ranges,
+    this._tails,
     this.openTimeout = const Duration(seconds: 15),
     this.retryDelay = const Duration(seconds: 1),
     this.maxRetryDelay = const Duration(seconds: 30),
@@ -375,6 +393,12 @@ class TranscriptStream {
   /// The range reads of the current link, for [loadEarlier]; null without
   /// a link, or where it has none.
   final TranscriptRangeReader? Function()? _ranges;
+
+  /// The tail reads of the current link, for a read that starts over: it
+  /// takes the end of the file from one, then follows the file from its
+  /// last line. Null without a link, or where it has none: the read then
+  /// takes the end of the file with the rest.
+  final TranscriptTailReader? Function()? _tails;
 
   /// When the opener or the session can have changed.
   final Listenable changes;
@@ -580,6 +604,48 @@ class TranscriptStream {
     unawaited(_read(_opener()!, _session()!, ++_run));
   }
 
+  /// The end of the transcript of [session] from a tail read; null where
+  /// the link has none, the session has no file yet, or the read failed:
+  /// the read then takes the end of the file with the rest.
+  ///
+  /// A read that stops and starts again while one is on its way, as when
+  /// the chat is hidden and shown, waits for that one: a tail read cannot
+  /// be stopped, and a second would share the link with it.
+  Future<TranscriptTail?> _readTail(TranscriptSession session) {
+    final tails = _tails?.call();
+    if (tails == null) return Future.value();
+    if (_tailOnItsWay case (:final reader, session: final asked, :final tail)
+        when identical(reader, tails) && asked == session) {
+      return tail;
+    }
+    final tail = () async {
+      try {
+        return await tails(session);
+      } catch (e) {
+        debugPrint(
+          'shellherd: cannot read the end of the transcript of $session: $e',
+        );
+        return null;
+      }
+    }();
+    _tailOnItsWay = (reader: tails, session: session, tail: tail);
+    // Callbacks of a future run after it completes, never at once.
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_tailOnItsWay?.tail, tail)) _tailOnItsWay = null;
+      }),
+    );
+    return tail;
+  }
+
+  /// The tail read on its way, see [_readTail].
+  ({
+    TranscriptTailReader reader,
+    TranscriptSession session,
+    Future<TranscriptTail?> tail,
+  })?
+  _tailOnItsWay;
+
   /// Tries the read again after it failed before its header, though it
   /// does not run: see [_heal].
   void _tryAgain() {
@@ -598,7 +664,7 @@ class TranscriptStream {
   ) async {
     bool current() => run == _run && !_closed;
     var kept = _kept;
-    final from = kept?.mark;
+    var from = kept?.mark;
     late Transcript transcript;
     var header = false;
     // The first line of a read that starts past the start of the file and
@@ -626,7 +692,82 @@ class TranscriptStream {
       live.value = current() && _channel != null;
     }
 
+    /// Starts a new transcript of the file with [inode], read from [start].
+    void begin() {
+      // The command starts a cut one byte early, so that the
+      // first line, dropped, ends where a whole record starts.
+      dropFirst = start > 0;
+      // Only a cut read can get earlier lines in front.
+      transcript = Transcript(session.kind, keepRecords: dropFirst);
+      final k = kept = _kept = _Kept(transcript, cut: dropFirst, inode: inode);
+      // A cut read holds from the end of its first line.
+      if (!dropFirst) k.start = start;
+      if (!dropFirst && inode != null) {
+        k.mark = (inode: inode, line: start, offset: start);
+      }
+    }
+
+    /// Takes a line of the file that took [length] bytes, and with [add]
+    /// adds it to the chat; [bytes] is null for one that was dropped. False
+    /// once the read is over.
+    Future<bool> take(List<int>? bytes, int length, {bool add = true}) async {
+      if (add && bytes != null && (received > 0 || !dropFirst)) {
+        if (bytes.length < offIsolateLine) {
+          transcript.add(utf8.decode(bytes, allowMalformed: true));
+        } else {
+          // Awaited here, which pauses the read: no later line
+          // overtakes it.
+          final [parsed] = await _parseRunner(
+            _parseLines(session.kind, [bytes]),
+          );
+          if (!current()) return false;
+          transcript.addParsed(parsed);
+        }
+      }
+      final lineStart = start + received;
+      received += length;
+      if (dropFirst && lineStart == start) kept!.start = start + received;
+      // Only whole lines count: the next read starts a line. A dropped
+      // line cannot be checked: the next one sets the mark again.
+      if (inode != null) {
+        kept!
+          ..mark = bytes == null
+              ? null
+              : (inode: inode, line: lineStart, offset: start + received)
+          ..line = bytes ?? const [];
+      }
+      // Awaiting this lets other work run: a stop, too.
+      return current();
+    }
+
     try {
+      if (from == null) {
+        // A read that starts over takes the end of the file from a tail
+        // read, smaller on the wire, and then goes on from its last line.
+        final tail = await _readTail(session);
+        if (!current()) return;
+        if (tail != null) {
+          start = tail.start;
+          inode = tail.inode;
+          begin();
+          var sinceYield = 0;
+          for (final (:bytes, size: length) in ByteLines().add(tail.bytes)) {
+            if (!await take(bytes, length)) return;
+            // Megabytes of lines at once: the UI gets its frames between
+            // slices of them, as between the chunks of a read.
+            if ((sinceYield += length) >= _tailSlice) {
+              sinceYield = 0;
+              await Future<void>.delayed(Duration.zero);
+              if (!current()) return;
+            }
+          }
+          logTiming('transcript tail (${tail.size - tail.start} bytes)', watch);
+          publish();
+          // Without a whole line read, the read starts over with the rest.
+          from = kept!.mark;
+          received = 0;
+        }
+      }
       final channel = await openWithin(
         opener(session, from),
         openTimeout,
@@ -669,21 +810,12 @@ class TranscriptStream {
             start = at.start;
             inode = at.inode;
             initial = at.size - start;
-            if (from != null && inode == from.inode && start == from.line) {
+            final mark = from;
+            if (mark != null && inode == mark.inode && start == mark.line) {
               transcript = kept!.transcript;
-              check = from.line < from.offset;
+              check = mark.line < mark.offset;
             } else {
-              // The command starts a cut one byte early, so that the
-              // first line, dropped, ends where a whole record starts.
-              dropFirst = start > 0;
-              // Only a cut read can get earlier lines in front.
-              transcript = Transcript(session.kind, keepRecords: dropFirst);
-              kept = _kept = _Kept(transcript, cut: dropFirst, inode: inode);
-              // A cut read holds from the end of its first line.
-              if (!dropFirst) kept.start = start;
-              if (!dropFirst && inode != null) {
-                kept.mark = (inode: inode, line: start, offset: start);
-              }
+              begin();
             }
             continue;
           }
@@ -694,30 +826,9 @@ class TranscriptStream {
               break read;
             }
             // Already in the transcript.
-          } else if (bytes != null && (received > 0 || !dropFirst)) {
-            if (bytes.length < offIsolateLine) {
-              transcript.add(utf8.decode(bytes, allowMalformed: true));
-            } else {
-              // Awaited here, which pauses the read: no later line
-              // overtakes it.
-              final [parsed] = await _parseRunner(
-                _parseLines(session.kind, [bytes]),
-              );
-              if (!current()) return;
-              transcript.addParsed(parsed);
-            }
-          }
-          final lineStart = start + received;
-          received += length;
-          if (dropFirst && lineStart == start) kept!.start = start + received;
-          // Only whole lines count: the next read starts a line. A dropped
-          // line cannot be checked: the next one sets the mark again.
-          if (inode != null) {
-            kept!
-              ..mark = bytes == null
-                  ? null
-                  : (inode: inode, line: lineStart, offset: start + received)
-              ..line = bytes ?? const [];
+            if (!await take(bytes, length, add: false)) return;
+          } else if (!await take(bytes, length)) {
+            return;
           }
         }
         // The last record of the file may not have ended yet: its bytes

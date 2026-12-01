@@ -5,6 +5,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
@@ -477,8 +479,11 @@ void main() {
               final (out, code, _) = await run(range, shell: shell);
               expect(code, 0);
               expect(
-                utf8.decode(out).split('\n').first,
-                '$transcriptHeader${content.length} $from $inode',
+                utf8.decode(out, allowMalformed: true).split('\n').take(2),
+                [
+                  '$transcriptHeader${content.length} $from $inode',
+                  '${transcriptBodyHeader}gzip',
+                ],
               );
               expect(
                 transcriptRangeBody(out, range),
@@ -608,23 +613,341 @@ void main() {
 
     test('skips what startup files print before the header', () {
       final out = utf8.encode(
-        'Welcome!\nnoise $transcriptHeader${20} 10 7\nabcd',
+        'Welcome!\nnoise $transcriptHeader${20} 10 7\n'
+        '${transcriptBodyHeader}plain\nabcd',
       );
       expect(transcriptRangeBody(out, range), utf8.encode('abcd'));
     });
 
     test('fails without a header, for another file, or bytes missing', () {
+      const plain = '${transcriptBodyHeader}plain';
       for (final text in [
         'abcd',
-        '${transcriptHeader}20 10 8\nabcd',
-        '${transcriptHeader}13 10 7\nabcd',
-        '${transcriptHeader}20 10 -\nabcd',
-        '${transcriptHeader}20 10 7\nabc',
-        '${transcriptHeader}20 10 7\nabcde',
+        '${transcriptHeader}20 10 8\n$plain\nabcd',
+        '${transcriptHeader}13 10 7\n$plain\nabcd',
+        '${transcriptHeader}20 10 -\n$plain\nabcd',
+        '${transcriptHeader}20 10 7\n$plain\nabc',
+        '${transcriptHeader}20 10 7\n$plain\nabcde',
+        '${transcriptHeader}20 10 7\nabcd',
         '${transcriptHeader}20 10 7',
       ]) {
         expect(
           () => transcriptRangeBody(utf8.encode(text), range),
+          throwsA(isA<TranscriptRangeFailed>()),
+          reason: text,
+        );
+      }
+    });
+  });
+
+  group('transcriptBody', () {
+    List<int> gzipped(List<int> bytes) => [
+      ...utf8.encode('${transcriptBodyHeader}gzip\n'),
+      ...gzip.encode(bytes),
+    ];
+    List<int> plain(List<int> bytes) => [
+      ...utf8.encode('${transcriptBodyHeader}plain\n'),
+      ...bytes,
+    ];
+    final content = utf8.encode('{"a":"é"}\n' * 1000);
+
+    test('plain or gzipped, the bytes', () {
+      expect(transcriptBody(plain(content), content.length), content);
+      expect(transcriptBody(gzipped(content), content.length), content);
+      expect(transcriptBody(gzipped(const []), 0), isEmpty);
+    });
+
+    Matcher fails(String why) => throwsA(
+      isA<TranscriptRangeFailed>().having((e) => e.why, 'why', contains(why)),
+    );
+
+    test('a gzip that unpacks to more than the length stops there', () {
+      // 64 MiB of zeros: a gzip of 64 KiB.
+      final bomb = gzipped(Uint8List(64 * 1024 * 1024));
+      expect(bomb.length, lessThan(100 * 1024));
+      expect(() => transcriptBody(bomb, 2 * 1024 * 1024), fails('more than'));
+      expect(
+        () => transcriptBody(gzipped(content), content.length - 1),
+        fails('more than'),
+      );
+    });
+
+    test('a gzip cut short, or not a gzip, fails', () {
+      final whole = gzipped(content);
+      expect(
+        () =>
+            transcriptBody(whole.sublist(0, whole.length - 12), content.length),
+        throwsA(isA<TranscriptRangeFailed>()),
+      );
+      expect(
+        () => transcriptBody([
+          ...utf8.encode('${transcriptBodyHeader}gzip\n'),
+          ...content,
+        ], content.length),
+        fails('does not read'),
+      );
+    });
+
+    test('fewer bytes than the length, or no body line, fails', () {
+      expect(
+        () => transcriptBody(gzipped(content), content.length + 1),
+        fails('bytes of'),
+      );
+      expect(
+        () => transcriptBody(plain(content), content.length + 1),
+        fails('bytes of'),
+      );
+      expect(() => transcriptBody(content, content.length), fails('no body'));
+      expect(() => transcriptBody(const [], 0), fails('no body'));
+      expect(
+        () => transcriptBody(utf8.encode('${transcriptBodyHeader}zstd\n'), 0),
+        fails('no body'),
+      );
+    });
+
+    test('property: any bytes come back, plain or gzipped, and only at their '
+        'length', () {
+      for (var seed = 0; seed < 200; seed++) {
+        final random = Random(seed);
+        // From a single byte value, which packs well, to any byte.
+        final values = 1 + random.nextInt(256);
+        final bytes = Uint8List.fromList([
+          for (var i = random.nextInt(200000); i > 0; i--)
+            random.nextInt(values),
+        ]);
+        for (final out in [plain(bytes), gzipped(bytes)]) {
+          expect(
+            transcriptBody(out, bytes.length),
+            bytes,
+            reason: 'seed $seed',
+          );
+          expect(
+            () => transcriptBody(out, bytes.length + 1),
+            throwsA(isA<TranscriptRangeFailed>()),
+            reason: 'seed $seed: one byte more',
+          );
+          if (bytes.isNotEmpty) {
+            expect(
+              () => transcriptBody(out, bytes.length - 1),
+              throwsA(isA<TranscriptRangeFailed>()),
+              reason: 'seed $seed: one byte less',
+            );
+          }
+        }
+      }
+    });
+  });
+
+  group(
+    'transcriptTailCommand',
+    skip: Platform.isLinux ? false : 'needs sh',
+    () {
+      late Directory home;
+
+      setUp(() async {
+        home = await Directory.systemTemp.createTemp('shellherd-txt-');
+        addTearDown(() => home.delete(recursive: true));
+      });
+
+      Future<File> transcript(List<int> bytes) async {
+        final dir = await Directory('${home.path}/.claude/projects/-home-u-app')
+            .create(recursive: true);
+        return File('${dir.path}/$_id.jsonl')..writeAsBytesSync(bytes);
+      }
+
+      /// Runs [command], by default the tail read, as sshd would through
+      /// [shell], with [path] as PATH; its output as bytes.
+      Future<(List<int>, int, String)> run({
+        String shell = '/bin/sh',
+        String path = '/usr/bin:/bin',
+        String? command,
+      }) async {
+        final r = await Process.run(
+          shell,
+          ['-c', command ?? transcriptTailCommand(claudeSession(_id))],
+          environment: {'HOME': home.path, 'PATH': path},
+          includeParentEnvironment: false,
+          stdoutEncoding: null,
+        );
+        return (r.stdout as List<int>, r.exitCode, '${r.stderr}');
+      }
+
+      /// The first two lines of [out]: the header and the body's.
+      List<String> heads(List<int> out) =>
+          utf8.decode(out, allowMalformed: true).split('\n').take(2).toList();
+
+      final small = utf8.encode('{"a":"é"}\n{"b":"日本"}\n{"c":3}\n');
+
+      for (final shell in ['/bin/sh', '/usr/bin/bash', '/usr/bin/fish']) {
+        test(
+          'a small transcript comes whole, gzipped ($shell)',
+          skip: File(shell).existsSync() ? false : '$shell is missing',
+          () async {
+            final inode = await inodeOf(await transcript(small));
+            final (out, code, err) = await run(shell: shell);
+            expect(code, 0, reason: err);
+            expect(heads(out), [
+              '$transcriptHeader${small.length} 0 $inode',
+              '${transcriptBodyHeader}gzip',
+            ]);
+            final tail = transcriptTailBody(out)!;
+            expect(
+              (tail.size, tail.start, tail.inode),
+              (small.length, 0, inode),
+            );
+            expect(tail.bytes, small);
+          },
+        );
+      }
+
+      /// Three MiB of transcript lines, which pack as JSONL does.
+      List<int> big() => utf8.encode(
+        [
+          for (var i = 0; i < 20000; i++)
+            '${claudeUser('prompt $i: ${'word ' * (i % 50)}', uuid: 'u$i')}\n',
+        ].join(),
+      );
+
+      test('a big transcript comes from its last part, a fraction of it on the '
+          'wire', () async {
+        final content = big();
+        expect(content.length, greaterThan(transcriptTail + 1));
+        final inode = await inodeOf(await transcript(content));
+        final (out, code, err) = await run();
+        expect(code, 0, reason: err);
+        final tail = transcriptTailBody(out)!;
+        final start = content.length - transcriptTail - 1;
+        expect(
+          (tail.size, tail.start, tail.inode),
+          (content.length, start, inode),
+        );
+        expect(tail.bytes, content.sublist(start));
+        expect(out.length, lessThan(tail.bytes.length ~/ 4));
+      });
+
+      /// A directory of links, each [tools] name to its target, for a PATH of
+      /// only those.
+      Future<String> onlyTools(Map<String, String> tools) async {
+        final bin = await Directory('${home.path}/bin').create();
+        for (final MapEntry(key: name, value: target) in tools.entries) {
+          await Link('${bin.path}/$name').create(target);
+        }
+        return bin.path;
+      }
+
+      test('without gzip, the bytes come plain; a range too', () async {
+        final content = big();
+        final inode = await inodeOf(await transcript(content));
+        final path = await onlyTools({
+          'sh': '/usr/bin/dash',
+          for (final t in ['ls', 'tail', 'head']) t: '/usr/bin/$t',
+        });
+        final (out, code, err) = await run(path: path);
+        expect(code, 0, reason: err);
+        expect(heads(out)[1], '${transcriptBodyHeader}plain');
+        final tail = transcriptTailBody(out)!;
+        expect(tail.bytes, content.sublist(tail.start));
+        final range = (inode: inode, from: 100, to: 300000);
+        final (ranged, rangeCode, rangeErr) = await run(
+          path: path,
+          command: transcriptRangeCommand(claudeSession(_id), range),
+        );
+        expect(rangeCode, 0, reason: rangeErr);
+        expect(heads(ranged)[1], '${transcriptBodyHeader}plain');
+        expect(
+          transcriptRangeBody(ranged, range),
+          content.sublist(100, 300000),
+        );
+      });
+
+      test(
+        "with busybox's sh and tools; a range too",
+        skip: File('/usr/bin/busybox').existsSync() ? false : 'no busybox',
+        () async {
+          final content = big();
+          final inode = await inodeOf(await transcript(content));
+          final path = await onlyTools({
+            for (final t in ['sh', 'ls', 'tail', 'head', 'gzip'])
+              t: '/usr/bin/busybox',
+          });
+          final (out, code, err) = await run(shell: '$path/sh', path: path);
+          expect(code, 0, reason: err);
+          expect(heads(out)[1], '${transcriptBodyHeader}gzip');
+          final tail = transcriptTailBody(out)!;
+          expect(tail.inode, inode);
+          expect(tail.bytes, content.sublist(tail.start));
+          final range = (inode: inode, from: 100, to: 300000);
+          final (ranged, rangeCode, rangeErr) = await run(
+            shell: '$path/sh',
+            path: path,
+            command: transcriptRangeCommand(claudeSession(_id), range),
+          );
+          expect(rangeCode, 0, reason: rangeErr);
+          expect(heads(ranged)[1], '${transcriptBodyHeader}gzip');
+          expect(
+            transcriptRangeBody(ranged, range),
+            content.sublist(100, 300000),
+          );
+        },
+      );
+
+      test('an empty transcript gives no bytes', () async {
+        await transcript(const []);
+        final (out, code, err) = await run();
+        expect(code, 0, reason: err);
+        final tail = transcriptTailBody(out)!;
+        expect((tail.size, tail.start), (0, 0));
+        expect(tail.bytes, isEmpty);
+      });
+
+      test(
+        'no transcript yet: a header of none; no projects: exit 66',
+        () async {
+          var (out, code, err) = await run();
+          expect(code, 66);
+          expect(err, contains('no Claude Code transcripts in'));
+          await Directory('${home.path}/.claude/projects')
+              .create(recursive: true);
+          (out, code, err) = await run();
+          expect(code, 0, reason: err);
+          expect(heads(out).first, '${transcriptHeader}0 0 -');
+          expect(transcriptTailBody(out), isNull);
+        },
+      );
+
+      test('refuses an id it cannot pass safely', () {
+        for (final id in ['a b', "a'b", r'a\b', '', 'x' * 129]) {
+          expect(
+            () => transcriptTailCommand(claudeSession(id)),
+            throwsArgumentError,
+            reason: id,
+          );
+        }
+      });
+    },
+  );
+
+  group('transcriptTailBody', () {
+    const plain = '${transcriptBodyHeader}plain';
+
+    test('skips what startup files print before the header', () {
+      final out = utf8.encode(
+        'Welcome!\nnoise ${transcriptHeader}20 16 7\n$plain\nabcd',
+      );
+      final tail = transcriptTailBody(out)!;
+      expect((tail.size, tail.start, tail.inode), (20, 16, '7'));
+      expect(tail.bytes, utf8.encode('abcd'));
+    });
+
+    test('fails without a header, a start past the end, or bytes missing', () {
+      for (final text in [
+        'abcd',
+        '${transcriptHeader}20 21 7\n$plain\n',
+        '${transcriptHeader}20 16 7\n$plain\nabc',
+        '${transcriptHeader}20 16 7\nabcd',
+      ]) {
+        expect(
+          () => transcriptTailBody(utf8.encode(text)),
           throwsA(isA<TranscriptRangeFailed>()),
           reason: text,
         );

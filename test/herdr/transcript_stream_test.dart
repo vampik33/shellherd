@@ -567,6 +567,29 @@ void main() {
     );
   });
 
+  test(
+    'a session change in the middle of a chunk drops the rest of it',
+    () async {
+      stream.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'a read');
+      final file = transcriptFile([
+        for (var i = 0; i < 50; i++) claudeUser('m$i'),
+      ]);
+      // One chunk, header and lines.
+      transcripts.last.bytes([
+        ...utf8.encode('$transcriptHeader${file.length} 0 1\n'),
+        ...file,
+      ]);
+      // Runs while the chunk's lines are taken.
+      scheduleMicrotask(() {
+        session = claudeSession('s2');
+        change();
+      });
+      await Future<void>.delayed(_settle);
+      expect(items(), isNull, reason: "no line of s1's read shows");
+    },
+  );
+
   test('a pane without a transcript reads nothing', () async {
     session = null;
     change();
@@ -1269,6 +1292,258 @@ void main() {
       await Future<void>.delayed(_settle);
       await stream.loadEarlier();
       expect(ranges.asked, isEmpty);
+    });
+  });
+
+  group('a read that starts with a tail read', () {
+    late FakeTranscriptTails tails;
+    late TranscriptStream tailed;
+
+    setUp(() {
+      tails = FakeTranscriptTails();
+      tailed = TranscriptStream(
+        () => opener,
+        () => session,
+        changes: changes,
+        ranges: () => rangeReader,
+        tails: () => tails.read,
+        openTimeout: const Duration(milliseconds: 300),
+        retryDelay: const Duration(milliseconds: 10),
+      );
+    });
+    tearDown(() => tailed.dispose());
+
+    List<ChatItem>? shown() => tailed.view.value.items;
+    final lines = [for (var i = 0; i < 3; i++) claudeUser('m$i')];
+    final file = transcriptFile(lines);
+    int lineStart(int n) => transcriptFile(lines.take(n).toList()).length;
+
+    test('shows the end of the file from the tail read, then follows the '
+        'file from its last line', () async {
+      tails.files['s1'] = file;
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      expect(tails.asked, [claudeSession('s1')]);
+      expect(shown(), const [
+        ChatPrompt('m0'),
+        ChatPrompt('m1'),
+        ChatPrompt('m2'),
+      ]);
+      expect(tailed.live.value, isFalse, reason: 'nothing follows yet');
+      expect(transcripts.last.from, (
+        inode: '1',
+        line: lineStart(2),
+        offset: file.length,
+      ));
+      transcripts.last.serve(file);
+      await until(() => tailed.live.value, 'live');
+      transcripts.last.text('${claudeUser('m3')}\n');
+      await until(() => shown()?.length == 4, 'the next record');
+      expect(shown()!.last, const ChatPrompt('m3'));
+    });
+
+    test('a last record not ended yet comes with the live read', () async {
+      final partial = claudeUser('m3');
+      tails.files['s1'] = [...file, ...utf8.encode(partial)];
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      expect(shown(), hasLength(3));
+      expect(transcripts.last.from?.offset, file.length);
+      transcripts.last.serve(transcriptFile([...lines, partial]));
+      await until(() => shown()?.length == 4, 'the record');
+      expect(shown()!.last, const ChatPrompt('m3'));
+    });
+
+    test('a failed tail read, or no transcript yet, reads it all in the live '
+        'read', () async {
+      tails.failNext = StateError('link stalled');
+      tails.files['s1'] = file;
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      expect(transcripts.last.from, isNull);
+      expect(shown(), isNull);
+      transcripts.last.serve(file);
+      await until(() => shown()?.length == 3, 'the chat');
+
+      session = claudeSession('s2');
+      change();
+      await until(() => transcripts.opened.length == 2, 'the next read');
+      expect(tails.asked.last, claudeSession('s2'));
+      expect(transcripts.last.from, isNull);
+    });
+
+    test('a file changed since the tail read starts over', () async {
+      tails.files['s1'] = file;
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      // As long, but another line where the read goes on.
+      final other = transcriptFile([lines[0], lines[1], claudeUser('mX')]);
+      expect(other.length, file.length);
+      tails.files['s1'] = other;
+      transcripts.last.serve(other);
+      await until(() => tails.asked.length == 2, 'a new tail read');
+      await until(() => transcripts.opened.length == 2, 'its live read');
+      expect(shown()!.last, const ChatPrompt('mX'));
+    });
+
+    test('another file in the live read starts a new chat', () async {
+      tails.files['s1'] = file;
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      transcripts.last.serve(transcriptFile([claudeUser('new')]), inode: '2');
+      await until(() => shown()?.length == 1, 'the new chat');
+      expect(shown(), const [ChatPrompt('new')]);
+      await until(() => tailed.live.value, 'live');
+    });
+
+    test(
+      'a tail read that ends after the session changed is dropped',
+      () async {
+        tails
+          ..files['s1'] = file
+          ..files['s2'] = transcriptFile([claudeUser('other')])
+          ..hold = Completer();
+        tailed.running = true;
+        await until(() => tails.asked.length == 1, 'the tail read');
+        session = claudeSession('s2');
+        change();
+        await until(() => tails.asked.length == 2, 'the tail read of s2');
+        tails.hold!.complete();
+        await until(() => transcripts.opened.isNotEmpty, 'the live read');
+        expect(transcripts.opened.single.session, claudeSession('s2'));
+        expect(shown(), const [ChatPrompt('other')]);
+      },
+    );
+
+    test('the lines of a big tail read leave the UI turns, and a stop '
+        'between them ends it', () async {
+      final many = [for (var i = 0; i < 20000; i++) claudeUser('m$i')];
+      tails
+        ..files['s1'] = transcriptFile(many)
+        ..hold = Completer();
+      tailed.running = true;
+      await until(() => tails.asked.length == 1, 'the tail read');
+      // The stop runs at the first turn the UI gets after the read is in.
+      Timer.run(() {
+        tails.hold!.complete();
+        Timer.run(() => tailed.running = false);
+      });
+      await Future<void>.delayed(_settle);
+      expect(transcripts.opened, isEmpty);
+      expect(shown(), isNull);
+    });
+
+    test('a read that stops and starts again during a tail read waits for '
+        'it, not for a second', () async {
+      tails
+        ..files['s1'] = file
+        ..hold = Completer();
+      tailed.running = true;
+      await until(() => tails.asked.length == 1, 'the tail read');
+      tailed.running = false;
+      tailed.running = true;
+      await Future<void>.delayed(_settle);
+      tails.hold!.complete();
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      expect(tails.asked, hasLength(1));
+      expect(shown(), hasLength(3));
+      expect(transcripts.opened, hasLength(1));
+      // Once it ended, a read that starts over makes a new one.
+      tails.hold = null;
+      transcripts.last.serve(
+        transcriptFile([lines[0], lines[1], claudeUser('mX')]),
+      );
+      await until(() => tails.asked.length == 2, 'a new tail read');
+    });
+
+    test('stopped during the tail read, it opens no live read', () async {
+      tails
+        ..files['s1'] = file
+        ..hold = Completer();
+      tailed.running = true;
+      await until(() => tails.asked.length == 1, 'the tail read');
+      tailed.running = false;
+      tails.hold!.complete();
+      await Future<void>.delayed(_settle);
+      expect(transcripts.opened, isEmpty);
+      expect(shown(), isNull);
+    });
+
+    test(
+      'a cut tail loads earlier messages from its first whole line',
+      () async {
+        final ranges = FakeTranscriptRanges()..file = file;
+        rangeReader = ranges.read;
+        tails
+          ..files['s1'] = file
+          ..start = lineStart(1) + 2;
+        tailed.running = true;
+        await until(() => transcripts.opened.isNotEmpty, 'the live read');
+        expect(tailed.view.value.startsCut, isTrue);
+        expect(shown(), const [ChatPrompt('m2')]);
+        await tailed.loadEarlier();
+        expect(ranges.asked.first.$2.to, lineStart(2));
+        expect(shown(), const [
+          ChatPrompt('m0'),
+          ChatPrompt('m1'),
+          ChatPrompt('m2'),
+        ]);
+        expect(tailed.view.value.startsCut, isFalse);
+      },
+    );
+
+    // The oracle is a read without a tail read: for any transcript, the
+    // chat that the tail read and the live read after it show is the one
+    // that read shows.
+    test('property: the same chat as a read of it all', () async {
+      var cuts = 0;
+      for (var seed = 0; seed < 40; seed++) {
+        final random = Random(seed);
+        final lines = [
+          for (var i = random.nextInt(30); i > 0; i--)
+            claudeUser(
+              'p$i ${'x' * (random.nextInt(3) == 0 ? random.nextInt(700000) : random.nextInt(300))}',
+              uuid: 'u$seed-$i',
+            ),
+        ];
+        final file = [
+          ...transcriptFile(lines),
+          if (random.nextBool()) ...utf8.encode(claudeUser('partial')),
+        ];
+        final id = 'seed$seed';
+        session = claudeSession(id);
+        change();
+        tails.files[id] = file;
+
+        final plain = FakeTranscripts();
+        final oracle = TranscriptStream(
+          () => plain.open,
+          () => claudeSession(id),
+          changes: ValueNotifier(0),
+        )..running = true;
+        await until(() => plain.opened.isNotEmpty, 'seed $seed: the read');
+        plain.last.serve(file);
+        await until(() => oracle.live.value, 'seed $seed: the read is live');
+
+        tailed.running = true;
+        await until(
+          () => transcripts.opened.any((c) => c.session == session),
+          'seed $seed: the live read',
+        );
+        transcripts.opened.lastWhere((c) => c.session == session).serve(file);
+        await until(() => tailed.live.value, 'seed $seed: live');
+
+        expect(shown(), oracle.view.value.items, reason: 'seed $seed');
+        expect(
+          tailed.view.value.startsCut,
+          oracle.view.value.startsCut,
+          reason: 'seed $seed',
+        );
+        if (oracle.view.value.startsCut) cuts++;
+        oracle.dispose();
+        tailed.running = false;
+      }
+      expect(cuts, greaterThan(3), reason: 'transcripts past the tail');
     });
   });
 }

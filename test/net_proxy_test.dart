@@ -56,6 +56,14 @@ void main() {
     expect(proxy.connections, 1);
   });
 
+  test('counts the bytes delivered to the client only', () async {
+    final client = await Client.connect(proxy);
+    client.socket.add(Uint8List(1000));
+    await until(() => client.received.length == 1000, 'all echoed');
+    // The echo's way back, not the way out.
+    expect(proxy.downloaded, 1000);
+  });
+
   test('a close on one side reaches the other, and ends the link', () async {
     final client = await Client.connect(proxy);
     client.socket.add([1, 2, 3]);

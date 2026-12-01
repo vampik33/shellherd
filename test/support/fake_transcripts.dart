@@ -72,6 +72,21 @@ class FakeTranscriptChannel implements TranscriptChannel {
     text('$transcriptHeader$size $start $inode\n');
   }
 
+  /// What `transcriptCommand` prints for [file] with [inode]: from the
+  /// line of [from] when the read can go on there, else from where a new
+  /// read starts.
+  void serve(List<int> file, {String inode = '1'}) {
+    var start = tailStart(file.length);
+    if (from case final m?
+        when m.inode == inode &&
+            file.length >= m.offset &&
+            file.length - m.offset <= transcriptTail) {
+      start = m.line;
+    }
+    header(file.length, start: start, inode: inode);
+    bytes(file.sublist(start));
+  }
+
   /// A header for exactly [lines], then the lines: a whole small file.
   void file(List<String> lines) {
     final body = lines.map((l) => '$l\n').join();
@@ -84,6 +99,52 @@ class FakeTranscriptChannel implements TranscriptChannel {
     if (_output.isClosed) return;
     _output.addError(error);
     unawaited(_output.close());
+  }
+}
+
+/// Where a new read of a file of [size] bytes starts, as
+/// `transcriptCommand` and `transcriptTailCommand` decide it.
+int tailStart(int size) =>
+    size > transcriptTail + 1 ? size - transcriptTail - 1 : 0;
+
+/// A [TranscriptTailReader] over the transcripts in [files], by session id,
+/// as `transcriptTailCommand` reads them; a session not in it has none
+/// yet. The test can fail or hold its reads.
+class FakeTranscriptTails {
+  final files = <String, List<int>>{};
+  String inode = '1';
+
+  /// Where the reads start, in place of [tailStart]: a small file can then
+  /// start cut.
+  int? start;
+
+  /// Each read asked for, in order.
+  final asked = <TranscriptSession>[];
+
+  /// When set, the next read throws it.
+  Object? failNext;
+
+  /// When set, reads wait for it.
+  Completer<void>? hold;
+
+  late final TranscriptTailReader read = _read;
+
+  Future<TranscriptTail?> _read(TranscriptSession session) async {
+    asked.add(session);
+    await hold?.future;
+    if (failNext case final error?) {
+      failNext = null;
+      throw error;
+    }
+    final file = files[session.id];
+    if (file == null) return null;
+    final at = start ?? tailStart(file.length);
+    return (
+      size: file.length,
+      start: at,
+      inode: inode,
+      bytes: file.sublist(at),
+    );
   }
 }
 
