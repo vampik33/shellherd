@@ -28,7 +28,12 @@ The full `flutter test` takes about two minutes.
 - lib/herdr/api: herdr client (NDJSON, one request per connection) and hc
   client (herdr-core JSON-RPC, persistent)
 - lib/herdr: caches, links, PaneApi (server_api.dart) shared by both
-  backends; snapshot_store.dart (the lists of each host's last herdr
+  backends; seen_marker.dart (marks a pane's agent seen on the server
+  while it is on screen); socket_paths.dart (in-memory cache of the
+  herdr/hc socket path per host and session, skips the lookup exec);
+  pane_history.dart (loading older pane lines: read sizes and lining a
+  deeper read up with the shown one) and earlier_load.dart (state of
+  loading older lines or messages); snapshot_store.dart (the lists of each host's last herdr
   screen, shown until the link is live; the UI isolate only); herdr_app.dart (Herdr app spaces via `herdr-app do`);
   pane_stream.dart (live screen) and pane_poller.dart
   (fallback); transcript/ = Claude Code transcripts, Codex rollouts and
