@@ -93,7 +93,7 @@ void main() {
       expect(tailBytes, lessThan(plainBytes ~/ 4));
       final all = plain.view.value.items!;
       final end = tailed.view.value.items!;
-      expect(end.length, inInclusiveRange(firstReadMessages, all.length - 1));
+      expect(end.length, inInclusiveRange(1, all.length - 1));
       expect(end, all.sublist(all.length - end.length));
       expect(tailed.view.value.startsCut, isTrue);
 

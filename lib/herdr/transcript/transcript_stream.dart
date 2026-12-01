@@ -42,16 +42,10 @@ const transcriptTail = 2 * 1024 * 1024;
 /// How much of the end of a transcript the tail read of a read that starts
 /// over brings (one byte more, the end of the line before, whose line is
 /// dropped): less than [transcriptTail],
-/// so that the chat shows sooner on a slow link. When it holds fewer than
-/// [firstReadMessages] prompts and replies, the chat loads earlier ones by
-/// itself.
+/// so that the chat shows sooner on a slow link. A chat too short to
+/// fill the screen loads earlier messages by itself, as its earlier row
+/// shows.
 const transcriptFirstTail = 256 * 1024;
-
-/// How many prompts and replies the chat shows at least after a tail read,
-/// loading earlier ones by itself once the read is live, while the
-/// transcript has them: a screen of a few long messages has the ones
-/// before ready when the user scrolls up.
-const firstReadMessages = 10;
 
 /// How many bytes of a tail read's lines are parsed before the UI gets a
 /// turn.
@@ -226,8 +220,7 @@ class TranscriptRangeFailed implements Exception {
 }
 
 /// How much more than the first read the chat loads
-/// when the user scrolls up, or by itself after a tail read with too few
-/// messages: the phone keeps all of it. No load starts
+/// when the user scrolls up: the phone keeps all of it. No load starts
 /// once this much came; the last one can bring more, up to [transcriptTail]
 /// or the line it ends in.
 const maxEarlierBytes = 18 * 1024 * 1024;
@@ -364,8 +357,7 @@ class TranscriptView {
 
 /// The conversation of the agent session (Claude Code or Codex) in one
 /// pane, read from its transcript: the last [transcriptFirstTail] bytes
-/// first from a tail read where the link has one (more while they show
-/// fewer than [firstReadMessages] prompts and replies), else the last
+/// first from a tail read where the link has one, else the last
 /// [transcriptTail] bytes with the rest, then each record as the agent
 /// adds it. A new read of the same session, after a new link or
 /// while the chat was hidden, goes on where the last one stopped. When the
@@ -557,42 +549,6 @@ class TranscriptStream {
     _show(kept);
   }
 
-  /// Loads earlier lines in front of what [kept] holds, as [loadEarlier]
-  /// does, while it shows fewer than [firstReadMessages] prompts and
-  /// replies and can load more. Done for [kept] once it has enough, starts
-  /// at the start of the file, or a load failed or brought nothing.
-  ///
-  /// It pauses, to go on when a read is live again, once the chat is hidden
-  /// or a load runs already, as when the user scrolled up. It ends once
-  /// [kept] is not the chat any more.
-  Future<void> _fillUp(_Kept kept) async {
-    if (kept.filled || kept.filling) return;
-    kept.filling = true;
-    try {
-      while (!_closed &&
-          _running &&
-          identical(_kept, kept) &&
-          kept.earlier == EarlierLoad.idle) {
-        if (!kept.cut ||
-            kept.transcript.items
-                    .where((i) => i is ChatPrompt || i is ChatReply)
-                    .length >=
-                firstReadMessages) {
-          kept.filled = true;
-          return;
-        }
-        final start = kept.start;
-        await loadEarlier();
-        if (kept.start == start) {
-          kept.filled = true;
-          return;
-        }
-      }
-    } finally {
-      kept.filling = false;
-    }
-  }
-
   /// Shows what [kept] holds.
   void _show(_Kept kept) {
     kept.shown = true;
@@ -750,9 +706,6 @@ class TranscriptStream {
       _show(kept!);
       // After the read ended, what it brought shows, but nothing follows.
       live.value = current() && _channel != null;
-      // Once live: earlier loads before would hold up the live read's
-      // start on a slow link.
-      if (live.value) unawaited(_fillUp(kept!));
     }
 
     /// Starts a new transcript of the file with [inode], read from [start].
@@ -814,7 +767,6 @@ class TranscriptStream {
           start = tail.start;
           inode = tail.inode;
           begin();
-          kept!.filled = false;
           var sinceYield = 0;
           for (final (:bytes, size: length) in ByteLines().add(tail.bytes)) {
             if (!await take(bytes, length)) return;
@@ -982,11 +934,6 @@ class _Kept {
 
   /// The view showed it: what the read started with all came.
   bool shown = false;
-
-  /// [TranscriptStream._fillUp] is done with it, or runs on it now. Only
-  /// a transcript that starts from a tail read is filled up.
-  bool filled = true;
-  bool filling = false;
 
   /// Where the last read stopped; null while a read cannot go on from it.
   /// While it is set, [transcript] holds exactly the lines before its

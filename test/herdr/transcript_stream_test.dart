@@ -1524,8 +1524,7 @@ void main() {
     });
 
     test(
-      'a cut tail with too few messages loads the earlier ones by itself, '
-      'from its first whole line',
+      'a cut tail loads earlier messages from its first whole line',
       () async {
         final ranges = FakeTranscriptRanges()..file = file;
         rangeReader = ranges.read;
@@ -1534,10 +1533,9 @@ void main() {
           ..start = lineStart(1) + 2;
         tailed.running = true;
         await until(() => transcripts.opened.isNotEmpty, 'the live read');
-        await Future<void>.delayed(_settle);
-        expect(ranges.asked, isEmpty, reason: 'not before the read is live');
-        transcripts.last.serve(file);
-        await until(() => !tailed.view.value.startsCut, 'the earlier load');
+        expect(tailed.view.value.startsCut, isTrue);
+        expect(shown(), const [ChatPrompt('m2')]);
+        await tailed.loadEarlier();
         expect(ranges.asked, hasLength(1));
         expect(ranges.asked.first.$2.to, lineStart(2));
         expect(shown(), const [
@@ -1545,129 +1543,39 @@ void main() {
           ChatPrompt('m1'),
           ChatPrompt('m2'),
         ]);
+        expect(tailed.view.value.startsCut, isFalse);
       },
     );
 
-    test('a cut tail with enough messages loads earlier ones only when '
-        'asked', () async {
-      final many = [
-        for (var i = 0; i <= firstReadMessages; i++) claudeUser('n$i'),
+    test('a tail inside one long record shows it once an earlier load '
+        'brings its start, and the live read adds it no second time', () async {
+      final long = [
+        claudeUser('short'),
+        claudeUser('long ${'x' * (transcriptFirstTail + 1000)}'),
       ];
-      final manyFile = transcriptFile(many);
-      final ranges = FakeTranscriptRanges()..file = manyFile;
+      final longFile = transcriptFile(long);
+      final ranges = FakeTranscriptRanges()..file = longFile;
       rangeReader = ranges.read;
-      tails
-        ..files['s1'] = manyFile
-        ..start = transcriptFile(many.take(1).toList()).length - 1;
+      tails.files['s1'] = longFile;
       tailed.running = true;
       await until(() => transcripts.opened.isNotEmpty, 'the live read');
-      transcripts.last.serve(manyFile);
+      expect(shown(), isEmpty);
+      expect(tailed.view.value.startsCut, isTrue);
+      transcripts.last.serve(longFile);
       await until(() => tailed.live.value, 'live');
-      await Future<void>.delayed(_settle);
-      expect(ranges.asked, isEmpty);
-      expect(shown(), hasLength(firstReadMessages));
-      expect(tailed.view.value.startsCut, isTrue);
       await tailed.loadEarlier();
-      expect(shown(), hasLength(firstReadMessages + 1));
-      expect(shown()!.first, const ChatPrompt('n0'));
-    });
-
-    test('a tail inside one long record loads earlier until it shows '
-        'enough messages, then stops', () async {
-      // Each record longer than the first tail: a load of transcriptTail
-      // bytes brings a few.
-      final big = [
-        for (var i = 0; i < 30; i++)
-          claudeUser('b$i ${'x' * (transcriptFirstTail + 1000)}'),
-      ];
-      final bigFile = transcriptFile(big);
-      final ranges = FakeTranscriptRanges()..file = bigFile;
-      rangeReader = ranges.read;
-      tails.files['s1'] = bigFile;
-      tailed.running = true;
-      await until(() => transcripts.opened.isNotEmpty, 'the live read');
-      transcripts.last.serve(bigFile);
-      await until(
-        () => (shown()?.length ?? 0) >= firstReadMessages,
-        'enough messages',
-      );
-      await Future<void>.delayed(_settle);
-      final loads = ranges.asked.length;
-      expect(loads, greaterThan(1), reason: 'one load brings too few');
-      expect(shown()!.length, lessThan(big.length));
-      expect(tailed.view.value.startsCut, isTrue);
       final whole = Transcript(AgentKind.claude);
-      big.forEach(whole.add);
-      expect(shown(), whole.items.sublist(big.length - shown()!.length));
-      // It stopped there.
-      await Future<void>.delayed(_settle);
-      expect(ranges.asked, hasLength(loads));
-    });
-
-    test('a hidden chat loads no more earlier lines by itself; shown again, '
-        'it goes on once live', () async {
-      final big = [
-        for (var i = 0; i < 30; i++)
-          claudeUser('b$i ${'x' * (transcriptFirstTail + 1000)}'),
-      ];
-      final bigFile = transcriptFile(big);
-      final ranges = FakeTranscriptRanges()
-        ..file = bigFile
-        ..hold = Completer();
-      rangeReader = ranges.read;
-      tails.files['s1'] = bigFile;
-      tailed.running = true;
-      await until(() => transcripts.opened.isNotEmpty, 'the live read');
-      transcripts.last.serve(bigFile);
-      await until(() => ranges.asked.length == 1, 'the first load');
-      tailed.running = false;
-      ranges.hold!.complete();
-      await until(
-        () => tailed.view.value.earlier == EarlierLoad.idle,
-        'the first load done',
-      );
-      await Future<void>.delayed(_settle);
-      expect(ranges.asked, hasLength(1));
-      expect(shown()!.length, lessThan(firstReadMessages));
-
-      tailed.running = true;
-      await until(() => transcripts.opened.length == 2, 'the read again');
-      await Future<void>.delayed(_settle);
-      expect(ranges.asked, hasLength(1), reason: 'not before it is live');
-      transcripts.last.serve(bigFile);
-      await until(
-        () => shown()!.length >= firstReadMessages,
-        'enough messages',
-      );
-      expect(ranges.asked.length, greaterThan(1));
-    });
-
-    test('a failed earlier load stops loading by itself', () async {
-      final ranges = FakeTranscriptRanges()
-        ..file = file
-        ..failNext = StateError('link stalled');
-      rangeReader = ranges.read;
-      tails
-        ..files['s1'] = file
-        ..start = lineStart(1) + 2;
-      tailed.running = true;
-      await until(() => transcripts.opened.isNotEmpty, 'the live read');
-      transcripts.last.serve(file);
-      await until(
-        () => tailed.view.value.earlier == EarlierLoad.failed,
-        'the failed load',
-      );
-      await Future<void>.delayed(_settle);
-      expect(ranges.asked, hasLength(1));
-      expect(shown(), const [ChatPrompt('m2')]);
+      long.forEach(whole.add);
+      expect(shown(), whole.items);
+      transcripts.last.text('${claudeUser('next')}\n');
+      await until(() => shown()!.length == 3, 'the next record');
+      expect(shown()!.last, const ChatPrompt('next'));
     });
 
     // The oracle is the whole file's chat: for any transcript, the chat
-    // that the tail read, the loads after it and the live read show is its
-    // end, with enough messages unless it is all of it.
+    // that the tail read and the live read after it show is its end.
     test('property: the end of the chat of the whole file', () async {
       var cuts = 0;
-      var fills = 0;
       for (var seed = 0; seed < 40; seed++) {
         final random = Random(seed);
         final lines = [
@@ -1697,13 +1605,6 @@ void main() {
         );
         transcripts.opened.lastWhere((c) => c.session == session).serve(file);
         await until(() => tailed.live.value, 'seed $seed: live');
-        await until(
-          () =>
-              tailed.view.value.earlier != EarlierLoad.loading &&
-              (!tailed.view.value.startsCut ||
-                  shown()!.length >= firstReadMessages),
-          'seed $seed: enough messages',
-        );
 
         final items = shown()!;
         expect(
@@ -1712,12 +1613,11 @@ void main() {
           reason: 'seed $seed',
         );
         expect(
-          items.length,
-          greaterThanOrEqualTo(min(messages, firstReadMessages)),
+          tailed.view.value.startsCut,
+          file.length > transcriptFirstTail + 1,
           reason: 'seed $seed',
         );
-        if (file.length > transcriptFirstTail + 1) cuts++;
-        if (ranges.asked.isNotEmpty) fills++;
+        if (tailed.view.value.startsCut) cuts++;
         // Scrolled to the top, the chat is the whole file's.
         while (tailed.view.value.startsCut) {
           await tailed.loadEarlier();
@@ -1731,7 +1631,6 @@ void main() {
         tailed.running = false;
       }
       expect(cuts, greaterThan(3), reason: 'transcripts past the tail');
-      expect(fills, greaterThan(3), reason: 'tails with too few messages');
     });
   });
 }
