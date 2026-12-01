@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../../ssh/ssh_exec.dart';
+import '../../timing.dart';
 import '../agent_kind.dart';
 import '../api/herdr_client.dart';
 import '../earlier_load.dart';
@@ -616,6 +617,8 @@ class TranscriptStream {
     var received = 0;
     Object? failure;
     Timer? firstLine;
+    final watch = Stopwatch()..start();
+    var backlogLogged = false;
     void publish() {
       _publish = null;
       _show(kept!);
@@ -650,6 +653,7 @@ class TranscriptStream {
             );
             if (at == null) continue;
             header = true;
+            logTiming('transcript header', watch);
             if (unavailable.value) {
               // A try after a failure: the read works again. The pane
               // screen runs the chat now, if it shows it.
@@ -719,6 +723,10 @@ class TranscriptStream {
         // The last record of the file may not have ended yet: its bytes
         // count, so that the records before it show.
         if (header && !check && received + splitter.pending >= initial) {
+          if (!backlogLogged) {
+            backlogLogged = true;
+            logTiming('transcript backlog ($initial bytes)', watch);
+          }
           _publish ??= Timer(Duration.zero, publish);
         }
       }

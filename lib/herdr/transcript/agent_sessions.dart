@@ -19,6 +19,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../ssh/ssh_exec.dart';
+import '../../timing.dart';
 
 /// Finds the session of an agent's process for each process in [pids] on
 /// the remote host, by pid; a process without one is left out.
@@ -111,7 +112,10 @@ class AgentSessions {
         _asked.addAll(pids);
         final Map<int, String> found;
         try {
-          found = await _lookup(pids);
+          found = await timed(
+            '$name session lookup (${pids.length} pids)',
+            () => _lookup(pids),
+          );
         } catch (e) {
           debugPrint('shellherd: $name session lookup failed: $e');
           return;

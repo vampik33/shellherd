@@ -17,7 +17,8 @@ The full `flutter test` takes about two minutes.
 ## Layout
 
 - lib/main.dart (start-up, notifier set-up and retry), lib/app.dart
-  (`AppServices`: the stores and connector the screens share)
+  (`AppServices`: the stores and connector the screens share),
+  lib/timing.dart (timing logs, with `--dart-define=SHELLHERD_TIMING=true`)
 - lib/ssh: hosts, keys, known_hosts, secret store, SshConnector (password,
   key, Tailscale `none` auth), ssh_exec (bounded `sshExec`/`openExec`,
   streaming `SshExecChannel`), json_file (`JsonFile`, the store writer)
@@ -32,7 +33,8 @@ The full `flutter test` takes about two minutes.
 - lib/notify: AgentWatcher per host, WatchHub; on Android it runs in a
   foreground-service isolate (background_service.dart)
 - lib/ui: host list, host form, host-key and Tailscale check dialogs
-- test/support: fakes, throwaway servers and wait helpers for the tests
+- test/support: fakes, throwaway servers, wait helpers and `NetProxy` (a
+  poor network: latency, rate cap, stall, reset) for the tests
 - integration_test: the run check of the real Linux app (verify skill)
 
 ## Rules

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dartssh2/dartssh2.dart';
 
 import '../ssh/ssh_exec.dart';
+import '../timing.dart';
 import 'api/herdr_client.dart';
 import 'pane_stream.dart';
 
@@ -139,7 +140,7 @@ Future<T> remoteValue<T extends Object>(
   final String out;
   final int? code;
   try {
-    (out, code) = await sshExec(ssh, cmd, timeout);
+    (out, code) = await timed(what, () => sshExec(ssh, cmd, timeout));
   } on TimeoutException {
     throw HerdrTimeoutException(what, timeout);
   } catch (e) {

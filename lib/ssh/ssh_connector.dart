@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 
+import '../timing.dart';
 import 'host.dart';
 import 'key_store.dart';
 import 'known_hosts.dart';
@@ -157,11 +158,15 @@ class SshConnector {
   /// every key and throws [_HostKeySeen] with the key the server showed.
   Future<SSHClient> _client(Host host, _Login login, HostKey? expected) async {
     final Socket socket;
+    final watch = Stopwatch()..start();
     try {
       socket = await Socket.connect(host.address, host.port, timeout: timeout);
     } catch (e) {
+      logTiming('${host.label}: tcp connect', watch, failed: true);
       throw SshNetworkException(host, e);
     }
+    logTiming('${host.label}: tcp connect', watch);
+    watch.reset();
     HostKey? seen;
     final password = login.password;
     // dartssh2 tries each method once, and the password method first, even
@@ -217,11 +222,16 @@ class SshConnector {
     _peers[client] = socket.remoteAddress;
     try {
       await client.authenticated;
+      if (expected != null) logTiming('${host.label}: ssh login', watch);
       return client;
     } on SSHAuthFailError catch (e) {
+      logTiming('${host.label}: ssh login', watch, failed: true);
       client.close();
       throw SshAuthFailed(host, e);
     } catch (e) {
+      if (expected != null) {
+        logTiming('${host.label}: ssh login', watch, failed: true);
+      }
       client.close();
       if (seen case final key? when key != expected) {
         throw expected == null
