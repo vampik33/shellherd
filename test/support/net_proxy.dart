@@ -120,6 +120,11 @@ class _Link {
   int get held => _pipes.fold(0, (sum, pipe) => sum + pipe.held);
 
   void start() {
+    // A write to a side that closed fails on its done future, as a broken
+    // pipe: unheard, it would fail the test that runs then.
+    for (final socket in [_client, _server]) {
+      unawaited(socket.done.then((_) {}, onError: (Object _) => destroy()));
+    }
     for (final pipe in _pipes) {
       pipe.start();
     }

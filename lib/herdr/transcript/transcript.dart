@@ -7,13 +7,14 @@
 /// the id only for a SessionStart of `clear` or `resume`, and sends no event
 /// for it, so a new session shows at the next snapshot refresh (15 s). Claude
 /// Code writes the transcript with the first message, so the read waits for it;
-/// until then the pane shows its text. A read starts with the last 2 MiB, in
-/// one exec that ends (`transcriptTailCommand`), then follows the file from
-/// the last line of those in another (`transcriptCommand`); scrolling up
-/// loads the 2 MiB before (`transcriptRangeCommand`; more reads only to find
-/// the start of a longer line), until about 18 MiB more have come. Both
-/// come gzipped where the PC has gzip (JSONL shrinks to a fifth or less):
-/// the app sees no SSH compression.
+/// until then the pane shows its text. A read starts with the last 256 KiB, in
+/// one exec that ends (`transcriptTailCommand`), then follows the file from the
+/// last line of those in another (`transcriptCommand`), which can go on from up
+/// to 2 MiB behind the end. Scrolling up, or a chat too short to fill the
+/// screen, loads the 2 MiB before (`transcriptRangeCommand`; more reads only
+/// to find the start of a longer line), until about 18 MiB more have come.
+/// Both come gzipped where the PC has gzip (JSONL shrinks to a fifth or
+/// less): the app sees no SSH compression.
 library;
 
 import 'dart:convert';

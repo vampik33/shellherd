@@ -811,12 +811,12 @@ void main() {
       test('a big transcript comes from its last part, a fraction of it on the '
           'wire', () async {
         final content = big();
-        expect(content.length, greaterThan(transcriptTail + 1));
+        expect(content.length, greaterThan(transcriptFirstTail + 1));
         final inode = await inodeOf(await transcript(content));
         final (out, code, err) = await run();
         expect(code, 0, reason: err);
         final tail = transcriptTailBody(out)!;
-        final start = content.length - transcriptTail - 1;
+        final start = content.length - transcriptFirstTail - 1;
         expect(
           (tail.size, tail.start, tail.inode),
           (content.length, start, inode),

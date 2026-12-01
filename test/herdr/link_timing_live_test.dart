@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
+import 'package:shellherd/herdr/socket_paths.dart';
 import 'package:shellherd/ssh/host.dart';
 import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/key_store.dart';
@@ -83,7 +84,7 @@ Future<void> main() async {
     await dir.delete(recursive: true);
   }
 
-  Host host(HerdrKind kind, String session) => Host(
+  Host host(HerdrKind kind, String session, {String? socket}) => Host(
     id: 'h1',
     label: 'slowbox',
     address: '127.0.0.1',
@@ -92,7 +93,27 @@ Future<void> main() async {
     keyId: keyId,
     herdrKind: kind,
     herdrSession: session,
+    herdrSocket: socket,
   );
+
+  /// Opens a link to [target] with [paths] until it is live, closes it, and
+  /// gives the logs it made.
+  Future<List<String>> linkOnce(Host target, SocketPaths paths) async {
+    final from = logs.length;
+    final once = HerdrConnection(
+      sshLinkOpener(connector, target, socketPaths: paths),
+      name: 'slowbox',
+    )..connect();
+    try {
+      await until(() => once.state.value is LinkLive, 'live');
+    } finally {
+      once.dispose();
+    }
+    return logs.sublist(from);
+  }
+
+  bool looksUp(List<String> logs, String lookup) =>
+      logs.any((l) => l.startsWith('$lookup: '));
 
   /// The milliseconds of the first log that starts with [step].
   int ms(String step) {
@@ -147,6 +168,14 @@ Future<void> main() async {
       ]);
       expectLatencyShows();
     });
+
+    test('a second link to the same session skips the lookup', () async {
+      final paths = SocketPaths();
+      final target = host(HerdrKind.herdr, herdr.name);
+      expect(looksUp(await linkOnce(target, paths), 'config dir lookup'), isTrue);
+      expect(paths[target], isNotNull);
+      expect(looksUp(await linkOnce(target, paths), 'config dir lookup'), isFalse);
+    });
   });
 
   group('herdr-core', skip: hcSkip ?? false, () {
@@ -176,6 +205,36 @@ Future<void> main() async {
         'slowbox: link live',
       ]);
       expectLatencyShows();
+    });
+
+    test('a second link to the same session skips the lookup', () async {
+      final paths = SocketPaths();
+      final target = host(HerdrKind.herdrApp, core.name);
+      expect(looksUp(await linkOnce(target, paths), 'socket dir lookup'), isTrue);
+      expect(paths[target], core.socketPath);
+      expect(looksUp(await linkOnce(target, paths), 'socket dir lookup'), isFalse);
+    });
+
+    test('a kept path where no core listens is looked up again, in the same '
+        'attempt', () async {
+      final paths = SocketPaths();
+      final target = host(HerdrKind.herdrApp, core.name);
+      paths[target] = '${dir.path}/moved.sock';
+      final made = await linkOnce(target, paths);
+      expect(looksUp(made, 'socket dir lookup'), isTrue);
+      expect(made.where((l) => l.startsWith('slowbox: link attempt')), isEmpty);
+      expect(paths[target], core.socketPath);
+    });
+
+    test('a socket set by hand is not kept', () async {
+      final paths = SocketPaths();
+      final target = host(
+        HerdrKind.herdrApp,
+        core.name,
+        socket: core.socketPath,
+      );
+      expect(looksUp(await linkOnce(target, paths), 'socket dir lookup'), isFalse);
+      expect(paths[target], isNull);
     });
 
     test('a failed attempt is logged as failed', () async {

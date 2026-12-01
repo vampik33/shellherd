@@ -1536,6 +1536,7 @@ void main() {
         expect(tailed.view.value.startsCut, isTrue);
         expect(shown(), const [ChatPrompt('m2')]);
         await tailed.loadEarlier();
+        expect(ranges.asked, hasLength(1));
         expect(ranges.asked.first.$2.to, lineStart(2));
         expect(shown(), const [
           ChatPrompt('m0'),
@@ -1546,10 +1547,34 @@ void main() {
       },
     );
 
-    // The oracle is a read without a tail read: for any transcript, the
-    // chat that the tail read and the live read after it show is the one
-    // that read shows.
-    test('property: the same chat as a read of it all', () async {
+    test('a tail inside one long record shows it once an earlier load '
+        'brings its start, and the live read adds it no second time', () async {
+      final long = [
+        claudeUser('short'),
+        claudeUser('long ${'x' * (transcriptFirstTail + 1000)}'),
+      ];
+      final longFile = transcriptFile(long);
+      final ranges = FakeTranscriptRanges()..file = longFile;
+      rangeReader = ranges.read;
+      tails.files['s1'] = longFile;
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      expect(shown(), isEmpty);
+      expect(tailed.view.value.startsCut, isTrue);
+      transcripts.last.serve(longFile);
+      await until(() => tailed.live.value, 'live');
+      await tailed.loadEarlier();
+      final whole = Transcript(AgentKind.claude);
+      long.forEach(whole.add);
+      expect(shown(), whole.items);
+      transcripts.last.text('${claudeUser('next')}\n');
+      await until(() => shown()!.length == 3, 'the next record');
+      expect(shown()!.last, const ChatPrompt('next'));
+    });
+
+    // The oracle is the whole file's chat: for any transcript, the chat
+    // that the tail read and the live read after it show is its end.
+    test('property: the end of the chat of the whole file', () async {
       var cuts = 0;
       for (var seed = 0; seed < 40; seed++) {
         final random = Random(seed);
@@ -1567,16 +1592,11 @@ void main() {
         session = claudeSession(id);
         change();
         tails.files[id] = file;
-
-        final plain = FakeTranscripts();
-        final oracle = TranscriptStream(
-          () => plain.open,
-          () => claudeSession(id),
-          changes: ValueNotifier(0),
-        )..running = true;
-        await until(() => plain.opened.isNotEmpty, 'seed $seed: the read');
-        plain.last.serve(file);
-        await until(() => oracle.live.value, 'seed $seed: the read is live');
+        final ranges = FakeTranscriptRanges()..file = file;
+        rangeReader = ranges.read;
+        final whole = Transcript(AgentKind.claude);
+        lines.forEach(whole.add);
+        final messages = whole.items.length;
 
         tailed.running = true;
         await until(
@@ -1586,15 +1606,19 @@ void main() {
         transcripts.opened.lastWhere((c) => c.session == session).serve(file);
         await until(() => tailed.live.value, 'seed $seed: live');
 
-        expect(shown(), oracle.view.value.items, reason: 'seed $seed');
+        final items = shown()!;
         expect(
-          tailed.view.value.startsCut,
-          oracle.view.value.startsCut,
+          items,
+          whole.items.sublist(messages - items.length),
           reason: 'seed $seed',
         );
-        if (oracle.view.value.startsCut) cuts++;
+        expect(
+          tailed.view.value.startsCut,
+          file.length > transcriptFirstTail + 1,
+          reason: 'seed $seed',
+        );
+        if (tailed.view.value.startsCut) cuts++;
         // Scrolled to the top, the chat is the whole file's.
-        rangeReader = (FakeTranscriptRanges()..file = file).read;
         while (tailed.view.value.startsCut) {
           await tailed.loadEarlier();
           expect(
@@ -1603,10 +1627,7 @@ void main() {
             reason: 'seed $seed',
           );
         }
-        final whole = Transcript(AgentKind.claude);
-        lines.forEach(whole.add);
         expect(shown(), whole.items, reason: 'seed $seed: from the top');
-        oracle.dispose();
         tailed.running = false;
       }
       expect(cuts, greaterThan(3), reason: 'transcripts past the tail');

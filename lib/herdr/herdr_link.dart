@@ -70,20 +70,29 @@ class HerdrLink {
   }) async {
     final path =
         socketPath ??
-        herdrSocketPath(
-          await remoteDir(
-            ssh,
-            r'${XDG_CONFIG_HOME:-$HOME/.config}',
-            what: 'config dir lookup',
-            timeout: timeout,
-          ),
-          session: session,
-        );
+        await herdrSocketLookup(ssh, session: session, timeout: timeout);
     final client = HerdrClient(sshDialer(ssh, path), timeout: timeout);
     final server = await withSocketPath(path, client.ping);
     return HerdrLink._(path, client, server);
   }
 }
+
+/// Finds the socket of herdr [session] (the default session if null) on
+/// the remote host, as [HerdrLink.connect] does without a path. Throws as
+/// [remoteDir] does, and [ArgumentError] for a session name herdr refuses.
+Future<String> herdrSocketLookup(
+  SSHClient ssh, {
+  String? session,
+  required Duration timeout,
+}) async => herdrSocketPath(
+  await remoteDir(
+    ssh,
+    r'${XDG_CONFIG_HOME:-$HOME/.config}',
+    what: 'config dir lookup',
+    timeout: timeout,
+  ),
+  session: session,
+);
 
 /// Runs [connect], and names [socketPath] when no server listens there:
 /// the channel to it did not open, which is a [HerdrNoSocketException].

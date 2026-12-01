@@ -39,6 +39,14 @@ typedef TranscriptOpener = Future<TranscriptChannel> Function(
 /// the last stopped. Transcripts grow to hundreds of megabytes.
 const transcriptTail = 2 * 1024 * 1024;
 
+/// How much of the end of a transcript the tail read of a read that starts
+/// over brings (one byte more, the end of the line before, whose line is
+/// dropped): less than [transcriptTail],
+/// so that the chat shows sooner on a slow link. A chat too short to
+/// fill the screen loads earlier messages by itself, as its earlier row
+/// shows.
+const transcriptFirstTail = 256 * 1024;
+
 /// How many bytes of a tail read's lines are parsed before the UI gets a
 /// turn.
 const _tailSlice = 64 * 1024;
@@ -211,7 +219,7 @@ class TranscriptRangeFailed implements Exception {
   String toString() => 'TranscriptRangeFailed: $why';
 }
 
-/// How much more than the first read's [transcriptTail] the chat loads
+/// How much more than the first read the chat loads
 /// when the user scrolls up: the phone keeps all of it. No load starts
 /// once this much came; the last one can bring more, up to [transcriptTail]
 /// or the line it ends in.
@@ -348,8 +356,9 @@ class TranscriptView {
 }
 
 /// The conversation of the agent session (Claude Code or Codex) in one
-/// pane, read from its transcript: the last [transcriptTail] bytes first,
-/// from a tail read where the link has one, then each record as the agent
+/// pane, read from its transcript: the last [transcriptFirstTail] bytes
+/// first from a tail read where the link has one, else the last
+/// [transcriptTail] bytes with the rest, then each record as the agent
 /// adds it. A new read of the same session, after a new link or
 /// while the chat was hidden, goes on where the last one stopped. When the
 /// line it starts with is not the last line read, the file changed under

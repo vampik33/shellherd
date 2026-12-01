@@ -209,7 +209,11 @@ Route<void> herdrRoute(AppServices services, Host host, {String? openPane}) {
     builder: (context) => HerdrScreen(
       host: host,
       createConnection: () => HerdrConnection(
-        sshLinkOpener(services.connector, host),
+        sshLinkOpener(
+          services.connector,
+          host,
+          socketPaths: services.socketPaths,
+        ),
         name: host.label,
         wake: services.linkWake,
       ),

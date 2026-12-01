@@ -16,6 +16,7 @@ import 'herdr_cache.dart';
 import 'herdr_link.dart';
 import 'pane_stream.dart';
 import 'server_api.dart';
+import 'socket_paths.dart';
 import 'transcript/agent_sessions.dart';
 import 'transcript/claude_sessions.dart';
 import 'transcript/codex_sessions.dart';
@@ -195,24 +196,41 @@ typedef LinkOpener = Future<OpenLink> Function();
 /// Opens a link to [host] over a new SSH connection, which it owns.
 ///
 /// With [chat] false, as for a watcher that shows no pane, a link to the
-/// Herdr app does not look up Claude Code or Codex sessions.
+/// Herdr app does not look up Claude Code or Codex sessions. With
+/// [socketPaths], a link goes to the socket path an earlier one found (see
+/// [SocketPaths.connect]).
 LinkOpener sshLinkOpener(
   SshConnector connector,
   Host host, {
   Duration timeout = const Duration(seconds: 15),
   bool chat = true,
+  SocketPaths? socketPaths,
 }) => () async {
   final ssh = await connector.open(host);
+  /// What [connect] gives at the socket path of [host]: set by hand, kept
+  /// in [socketPaths], or found by [lookup].
+  Future<T> atSocket<T>(
+    Future<String> Function() lookup,
+    Future<T> Function(String path) connect,
+  ) async {
+    if (host.herdrSocket case final path?) return connect(path);
+    if (socketPaths == null) return connect(await lookup());
+    return socketPaths.connect(host, lookup, connect);
+  }
+
   try {
     switch (host.herdrKind) {
       case HerdrKind.herdr:
         final link = await timed(
           '${host.label}: herdr connect',
-          () => HerdrLink.connect(
-            ssh,
-            session: host.herdrSession,
-            socketPath: host.herdrSocket,
-            timeout: timeout,
+          () => atSocket(
+            () => herdrSocketLookup(
+              ssh,
+              session: host.herdrSession,
+              timeout: timeout,
+            ),
+            (path) =>
+                HerdrLink.connect(ssh, socketPath: path, timeout: timeout),
           ),
         );
         return OpenLink.herdr(
@@ -228,11 +246,13 @@ LinkOpener sshLinkOpener(
       case HerdrKind.herdrApp:
         final client = await timed(
           '${host.label}: herdr-core connect',
-          () => connectHc(
-            ssh,
-            session: host.herdrSession,
-            socketPath: host.herdrSocket,
-            timeout: timeout,
+          () => atSocket(
+            () => hcSocketLookup(
+              ssh,
+              session: host.herdrSession,
+              timeout: timeout,
+            ),
+            (path) => connectHc(ssh, socketPath: path, timeout: timeout),
           ),
         );
         return OpenLink.hc(

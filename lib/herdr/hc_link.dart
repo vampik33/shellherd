@@ -18,19 +18,31 @@ Future<HcClient> connectHc(
   String? socketPath,
   Duration timeout = const Duration(seconds: 15),
 }) async {
-  final name = socketPath == null ? hcSessionName(session) : null;
   final path =
       socketPath ??
-      await remoteValue(
-        ssh,
-        hcSocketBase,
-        (base) => hcSocketPath(base, name!),
-        what: 'socket dir lookup',
-        timeout: timeout,
-      );
+      await hcSocketLookup(ssh, session: session, timeout: timeout);
   return withSocketPath(
     path,
     () => HcClient.connect(sshDialer(ssh, path), timeout: timeout),
+  );
+}
+
+/// Finds the herdr-core socket of [session] (the default session if null)
+/// on the remote host, as [connectHc] does without a path. Throws as
+/// [remoteValue] does, and [ArgumentError], before the lookup, when
+/// [session] cannot be an hc session name.
+Future<String> hcSocketLookup(
+  SSHClient ssh, {
+  String? session,
+  required Duration timeout,
+}) {
+  final name = hcSessionName(session);
+  return remoteValue(
+    ssh,
+    hcSocketBase,
+    (base) => hcSocketPath(base, name),
+    what: 'socket dir lookup',
+    timeout: timeout,
   );
 }
 

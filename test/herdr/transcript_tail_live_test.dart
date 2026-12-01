@@ -80,8 +80,8 @@ void main() {
   }
 
   group('the first read of a chat', skip: skip ?? false, () {
-    test('brings a fraction of the end of a big transcript, the same chat as '
-        'a read of it all, and follows the file', () async {
+    test('brings a fraction of the end of a big transcript, the end of the '
+        'chat of a read of it all, and follows the file', () async {
       final file = File('${dir.path}/big.jsonl')
         ..writeAsStringSync(lines.map((l) => '$l\n').join());
       final size = file.lengthSync();
@@ -91,7 +91,10 @@ void main() {
       final (tailed, tailBytes) = await firstRead('big', tails: true);
       expect(plainBytes, greaterThan(transcriptTail), reason: 'the baseline');
       expect(tailBytes, lessThan(plainBytes ~/ 4));
-      expect(tailed.view.value.items, plain.view.value.items);
+      final all = plain.view.value.items!;
+      final end = tailed.view.value.items!;
+      expect(end.length, inInclusiveRange(1, all.length - 1));
+      expect(end, all.sublist(all.length - end.length));
       expect(tailed.view.value.startsCut, isTrue);
 
       // The read from the mark follows the file.

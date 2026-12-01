@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
+import 'herdr/socket_paths.dart';
 import 'herdr/ui/chat_details.dart';
 import 'notify/notifier.dart';
 import 'notify/notify_control.dart';
@@ -48,6 +49,10 @@ class AppServices {
 
   /// Whether chats show thinking and tool calls; main loads it.
   final ChatDetails chatDetails;
+
+  /// The socket paths that the screens' links found, for the next link to
+  /// the same host and session.
+  final socketPaths = SocketPaths();
 
   /// main sets the one of the platform before the first screen, and may
   /// replace it later, when notifications come to work. A new one learns
