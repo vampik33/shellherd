@@ -5,6 +5,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:xterm/xterm.dart';
 
 import '../bounded_open.dart';
+import '../ssh/ssh_connector.dart';
 import 'terminal_binding.dart';
 
 /// How a shell session ended. [lost] means the connection dropped.
@@ -32,10 +33,11 @@ abstract interface class ShellSession {
 ///
 /// The session owns its [SSHClient] and closes it when the shell ends.
 ///
-/// dartssh2 notices a closed connection but not a stalled one: its keepalive
-/// waits for each reply with no deadline. So the session pings every
-/// [pingEvery] itself, and a ping that gets no reply within [pingTimeout]
-/// ends it as lost. While the app is away ([appPaused]) it does not judge:
+/// dartssh2 notices a closed connection but not a stalled one. Besides the
+/// connection's own liveness check (see [SshConnector]), the session pings
+/// every [pingEvery] itself, and a ping that gets no reply within
+/// [pingTimeout] ends it as lost. While the app is away ([appPaused])
+/// neither judges:
 /// Android can freeze the app, and a deadline that ran out meanwhile says
 /// nothing about the link.
 class SshShellSession implements ShellSession {
@@ -150,11 +152,13 @@ class SshShellSession implements ShellSession {
     _pinger = null;
     _epoch++;
     _checking = false;
+    sshLiveness(_client)?.pause();
   }
 
   /// Pings at once with a full deadline, and every [pingEvery] again.
   @override
   Future<void> appResumed() {
+    sshLiveness(_client)?.resume();
     _startPinger();
     return checkLink();
   }

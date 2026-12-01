@@ -40,8 +40,8 @@ The full `flutter test` takes about two minutes.
 ## Rules
 
 - Bound every SSH channel open and exec with `boundedOpen`
-  (lib/bounded_open.dart): dartssh2 keepalive has no reply deadline, so a
-  stalled link hangs forever.
+  (lib/bounded_open.dart): dartssh2 has no deadline of its own, and
+  `LinkLiveness` ends a stalled connection only after about 20 s.
 - Never touch the user's own herdr or herdr-core, in tests or by hand: run
   `hc` without the `HC_TERMINAL_*` variables and with `HC_SESSION=<name>`
   (`HcTestSession` does).

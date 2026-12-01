@@ -10,6 +10,7 @@ import 'package:shellherd/ssh/host.dart';
 import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/key_store.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
+import 'package:shellherd/ssh/link_wake.dart';
 import 'package:shellherd/ssh/secret_store.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
 
@@ -280,6 +281,58 @@ void main() {
       await live();
     });
 
+    test('a wake during a wait retries at once', () async {
+      final wake = LinkWake();
+      addTearDown(wake.dispose);
+      link = HerdrConnection(
+        () async {
+          opens++;
+          if (opens == 1) throw SshNetworkException(_host, 'down');
+          return (FakeLink()..herdr).open;
+        },
+        wake: wake,
+        backoff: (_) => const Duration(minutes: 5),
+        debounce: const Duration(milliseconds: 1),
+      );
+      link.connect();
+      await until(
+        () => switch (link.state.value) {
+          LinkReconnecting(retryAt: _?) => true,
+          _ => false,
+        },
+        'the wait',
+      );
+      wake.wake();
+      await live();
+      expect(opens, 2);
+    });
+
+    test('a wake does not start a link that is offline or failed', () async {
+      final wake = LinkWake();
+      addTearDown(wake.dispose);
+      link = HerdrConnection(() async {
+        opens++;
+        throw SshAuthFailed(_host, 'no');
+      }, wake: wake);
+      wake.wake();
+      expect(link.state.value, isA<LinkOffline>());
+      link.connect();
+      await until(() => link.state.value is LinkFailed, 'failed');
+      wake.wake();
+      await Future<void>.delayed(_settle);
+      expect(link.state.value, isA<LinkFailed>());
+      expect(opens, 1);
+    });
+
+    test('dispose stops listening to the wake', () async {
+      final wake = _CountingWake();
+      addTearDown(wake.dispose);
+      final other = HerdrConnection(() async => FakeLink().open, wake: wake);
+      expect(wake.listening, isTrue);
+      other.dispose();
+      expect(wake.listening, isFalse);
+    });
+
     for (final (name, error) in <(String, Object)>[
       ('changed key', SshHostKeyChanged(_host, _key, _key)),
       ('declined key', SshHostKeyRejected(_host, _key)),
@@ -482,4 +535,9 @@ void main() {
       );
     });
   });
+}
+
+/// A [LinkWake] that tells whether anyone listens.
+class _CountingWake extends LinkWake {
+  bool get listening => hasListeners;
 }

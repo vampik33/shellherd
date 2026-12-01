@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart';
 
 import '../timing.dart';
 import 'host.dart';
 import 'key_store.dart';
 import 'known_hosts.dart';
+import 'link_liveness.dart';
 import 'secret_store.dart';
 
 /// Asks the user whether to trust [key], the first key seen for [host].
@@ -43,6 +44,10 @@ class TailscaleCheck {
 /// connection to a new host only reads its key and closes; the user decides
 /// with no handshake timer running, and a trusted key is checked again on a
 /// second connection.
+///
+/// Each connection it opens ends itself when it goes silent (see
+/// [LinkLiveness], with [liveIdle] and [liveDeadline]); [checkLinks] pings
+/// them all at once.
 class SshConnector {
   SshConnector({
     required this.knownHosts,
@@ -52,6 +57,8 @@ class SshConnector {
     this.onTailscaleCheck,
     this.timeout = const Duration(seconds: 15),
     this.checkTimeout = const Duration(minutes: 3),
+    this.liveIdle = LinkLiveness.defaultIdle,
+    this.liveDeadline = LinkLiveness.defaultDeadline,
   });
 
   final KnownHosts knownHosts;
@@ -72,6 +79,45 @@ class SshConnector {
   /// user to approve a check in a browser.
   final Duration checkTimeout;
 
+  /// See [LinkLiveness.idle] and [LinkLiveness.deadline].
+  final Duration liveIdle;
+  final Duration liveDeadline;
+
+  /// The liveness of each open connection.
+  final _open = <LinkLiveness>{};
+  var _paused = false;
+
+  /// Stops judging the open connections, and those opened later, until
+  /// [resumeLinks]: while the app is in the background, Android can freeze
+  /// it, and the screens that use them are not seen.
+  void pauseLinks() {
+    _paused = true;
+    for (final liveness in _open) {
+      liveness.pause();
+    }
+  }
+
+  /// Judges the connections again, and pings each at once.
+  void resumeLinks() {
+    _paused = false;
+    for (final liveness in [..._open]) {
+      liveness.resume();
+    }
+  }
+
+  /// Pings every open connection now: those that get no answer within
+  /// [liveDeadline] end. For when the app comes back to the front or the
+  /// network changed.
+  void checkLinks() {
+    for (final liveness in [..._open]) {
+      liveness.check();
+    }
+  }
+
+  /// The pings sent on the connections open now, for tests.
+  @visibleForTesting
+  int get livePings => _open.fold(0, (sum, l) => sum + l.pings);
+
   /// This connector with no one to ask: it trusts no new key, and a login
   /// that needs a Tailscale check fails at once. For a connection that no
   /// screen waits for, such as the one that ends a mosh-server after its
@@ -82,6 +128,8 @@ class SshConnector {
     askTrust: (_, _) async => false,
     timeout: timeout,
     checkTimeout: checkTimeout,
+    liveIdle: liveIdle,
+    liveDeadline: liveDeadline,
   );
 
   /// Throws a [SshConnectException]. The caller closes the client.
@@ -185,6 +233,7 @@ class SshConnector {
     final tailscale = host.auth == SshAuth.tailscale && expected != null;
     Uri? checkUrl;
     late final SSHClient client;
+    LinkLiveness? liveness;
     void onBanner(String banner) {
       if (checkUrl != null) return; // one check per login
       final url = tailscaleCheckUrl(banner);
@@ -202,7 +251,7 @@ class SshConnector {
     }
 
     client = SSHClient(
-      _NativeSocket(socket),
+      _NativeSocket(socket, onData: () => liveness?.received()),
       username: host.user,
       identities: login.identities,
       onPasswordRequest: password == null ? null : () => password,
@@ -218,11 +267,31 @@ class SshConnector {
       onUserauthBanner: tailscale ? onBanner : null,
       handshakeTimeout: timeout,
       authTimeout: tailscale ? checkTimeout : timeout,
+      // [LinkLiveness] pings instead, with a deadline.
+      keepAliveInterval: null,
     );
     _peers[client] = socket.remoteAddress;
     try {
       await client.authenticated;
       if (expected != null) logTiming('${host.label}: ssh login', watch);
+      final watched = liveness = LinkLiveness(
+        ping: client.ping,
+        close: client.close,
+        idle: liveIdle,
+        deadline: liveDeadline,
+      );
+      _open.add(watched);
+      _liveness[client] = watched;
+      unawaited(
+        client.done
+            .whenComplete(() {
+              watched.stop();
+              _open.remove(watched);
+            })
+            .catchError((Object _) {}),
+      );
+      watched.start();
+      if (_paused) watched.pause();
       return client;
     } on SSHAuthFailError catch (e) {
       logTiming('${host.label}: ssh login', watch, failed: true);
@@ -263,14 +332,25 @@ InternetAddress? sshPeerAddress(SSHClient client) => _peers[client];
 
 final _peers = Expando<InternetAddress>();
 
-/// dartssh2's own socket, which does not tell its peer address.
+/// The liveness check of [client], when an [SshConnector] made it: a
+/// screen that must not judge its link while the app is away pauses it.
+LinkLiveness? sshLiveness(SSHClient client) => _liveness[client];
+
+final _liveness = Expando<LinkLiveness>();
+
+/// dartssh2's own socket, which does not tell its peer address. [onData]
+/// runs for each chunk that arrives.
 class _NativeSocket implements SSHSocket {
-  _NativeSocket(this._socket);
+  _NativeSocket(this._socket, {required void Function() onData})
+    : stream = _socket.map((bytes) {
+        onData();
+        return bytes;
+      });
 
   final Socket _socket;
 
   @override
-  Stream<Uint8List> get stream => _socket;
+  final Stream<Uint8List> stream;
 
   @override
   StreamSink<List<int>> get sink => _socket;

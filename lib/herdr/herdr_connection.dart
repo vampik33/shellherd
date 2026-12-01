@@ -264,12 +264,19 @@ class HerdrConnection {
   HerdrConnection(
     this._open, {
     this.name = 'herdr',
+    Listenable? wake,
     this.refreshEvery = HerdrCache.defaultRefreshEvery,
     this.backoff = linkBackoff,
     this.debounce = HerdrCache.defaultDebounce,
-  });
+  }) : _linkWake = wake {
+    _linkWake?.addListener(_onWake);
+  }
 
   final LinkOpener _open;
+
+  /// Tells when the network may be back, as when the app comes to the
+  /// front or the network changed: a retry that waits starts at once.
+  final Listenable? _linkWake;
 
   /// Names the link in the timing logs (see [logTiming]).
   final String name;
@@ -343,7 +350,12 @@ class HerdrConnection {
     state.value = const LinkOffline();
   }
 
+  void _onWake() {
+    if (state.value is LinkReconnecting) _endWait();
+  }
+
   void dispose() {
+    _linkWake?.removeListener(_onWake);
     close();
     state.dispose();
     snapshot.dispose();

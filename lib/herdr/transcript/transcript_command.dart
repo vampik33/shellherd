@@ -171,18 +171,16 @@ const claudeConfigDir = r'${CLAUDE_CONFIG_DIR:-$HOME/.claude}';
 const codexHome = r'${CODEX_HOME:-$HOME/.codex}';
 
 /// A [TranscriptRangeReader] that runs [transcriptRangeCommand] on the
-/// remote host. A range can take a while over a slow link: the read may
-/// take [readTimeout].
+/// remote host. A range can take a while over a slow link: only silence
+/// for [timeout] ends the read.
 TranscriptRangeReader sshTranscriptRangeReader(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 15),
-  Duration readTimeout = const Duration(seconds: 60),
 }) => (session, range) async {
   final (out, code) = await sshExecBytes(
     ssh,
     transcriptRangeCommand(session, range),
     timeout,
-    readTimeout: readTimeout,
     maxBytes: range.to - range.from + _maxNoise,
   );
   if (code == 65) {

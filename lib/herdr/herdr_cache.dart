@@ -47,8 +47,9 @@ const _maxRejections = 5;
 ///
 /// It also reads a snapshot every [refreshEvery]. herdr sends no event for
 /// a renamed pane or a new working directory. And a stalled network never
-/// ends a subscription, and dartssh2's keepalive has no reply deadline, so
-/// only a request that gets no answer shows the stall.
+/// ends a subscription by itself: the SSH connection's [LinkLiveness] ends
+/// it, and over a link without one only a request that gets no answer
+/// shows the stall.
 class HerdrCache extends DebouncedCache {
   HerdrCache(
     this._client, {
