@@ -15,6 +15,7 @@ import 'package:shellherd/herdr/ui/herdr_screen.dart';
 import 'package:shellherd/herdr/ui/pane_screen.dart';
 import 'package:shellherd/notify/notifier.dart';
 import 'package:shellherd/notify/notify_control.dart';
+import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/ssh/host.dart';
 import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
@@ -1952,6 +1953,42 @@ void main() {
       find.textContaining('Cannot read the saved hosts'),
     );
     await untilGone(tester, find.byTooltip('Add host'));
+  });
+
+  group('saved lists', () {
+    final snapshot = HerdrSnapshot.fromJson({
+      'version': '1',
+      'protocol': 1,
+      'workspaces': [
+        {'workspace_id': 'w1', 'label': 'api', 'pane_count': 1, 'agent_status': 'idle'},
+      ],
+    });
+    File savedFile(String id) => File('${dir.path}/snapshots/$id.json');
+
+    test('a disconnect deletes them, and none are saved until the host '
+        'opens again', () async {
+      final host = await savedHost();
+      await services.snapshots.save(host, snapshot, DateTime.now());
+      expect(savedFile('h1').existsSync(), isTrue);
+      await services.setDisconnected('h1', true);
+      await poll.until(() => !savedFile('h1').existsSync(), 'the delete');
+      // As from a screen of the host that closes after the disconnect.
+      await services.snapshots.save(host, snapshot, DateTime.now(), always: true);
+      expect(savedFile('h1').existsSync(), isFalse);
+      await services.setDisconnected('h1', false);
+      await services.snapshots.save(host, snapshot, DateTime.now());
+      expect(savedFile('h1').existsSync(), isTrue);
+    });
+
+    test('removing the host deletes them', () async {
+      final host = await savedHost();
+      await services.snapshots.save(host, snapshot, DateTime.now());
+      final left = await services.removeHost(host);
+      expect(left, isEmpty);
+      expect(savedFile('h1').existsSync(), isFalse);
+      await services.snapshots.save(host, snapshot, DateTime.now(), always: true);
+      expect(savedFile('h1').existsSync(), isFalse);
+    });
   });
 }
 

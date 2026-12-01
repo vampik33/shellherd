@@ -569,8 +569,14 @@ if want run; then
   [ "$(jq -r '[.hosts[].label] | sort | join(" ")' "$out/run/hosts-after-form.json" 2>/dev/null)" = "hcbox sshbox" ] ||
     fail run-inspect /dev/null "hosts-after-form.json does not hold exactly hcbox and sshbox: $(head -c 300 "$out/run/hosts-after-form.json" 2>/dev/null)"
   secret='PRIVATE KEY|BEGIN OPENSSH|"(password|pem|privateKey)"'
-  if grep -qiE "$secret" "$data"/*.json "$out/run/hosts-after-form.json"; then
-    fail run-inspect /dev/null "key material in $(grep -liE "$secret" "$data"/*.json "$out/run/hosts-after-form.json" | tr '\n' ' ')"
+  if grep -qiE "$secret" "$data"/*.json "$data"/snapshots/*.json "$out/run/hosts-after-form.json"; then
+    fail run-inspect /dev/null "key material in $(grep -liE "$secret" "$data"/*.json "$data"/snapshots/*.json "$out/run/hosts-after-form.json" | tr '\n' ' ')"
+  fi
+  # The lists of hcbox's last herdr screen: the lists' fields, no agent session.
+  jq -e '.v == 1 and (.snapshot.workspaces | length) > 0' "$data/snapshots/hcbox.json" >/dev/null 2>&1 ||
+    fail run-inspect /dev/null "snapshots/hcbox.json is missing or holds no spaces: $(head -c 300 "$data/snapshots/hcbox.json" 2>/dev/null)"
+  if grep -q 'agent_session' "$data"/snapshots/*.json; then
+    fail run-inspect /dev/null "a saved snapshot holds an agent session"
   fi
   port=$(jq -r '.hosts[0].port' "$data/hosts.json")
   jq -e --arg k "127.0.0.1:$port" '.[$k].type == "ssh-ed25519"' "$data/known_hosts.json" >/dev/null 2>&1 ||

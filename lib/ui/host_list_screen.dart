@@ -221,6 +221,7 @@ Route<void> herdrRoute(AppServices services, Host host, {String? openPane}) {
           Navigator.of(context).push(terminalRoute(services, host)),
       openPane: openPane,
       chatDetails: services.chatDetails,
+      snapshots: services.snapshots,
       onPaneShown: (paneId, shown) =>
           services.paneShown(PaneTarget(host.id, paneId), shown),
       onDisconnect: () => unawaited(services.setDisconnected(host.id, true)),

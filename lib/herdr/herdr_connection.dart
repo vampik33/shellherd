@@ -16,6 +16,7 @@ import 'herdr_cache.dart';
 import 'herdr_link.dart';
 import 'pane_stream.dart';
 import 'server_api.dart';
+import 'snapshot_store.dart';
 import 'socket_paths.dart';
 import 'transcript/agent_sessions.dart';
 import 'transcript/claude_sessions.dart';
@@ -326,6 +327,16 @@ class HerdrConnection {
   /// The last state of the session; null until the first sync.
   final snapshot = ValueNotifier<HerdrSnapshot?>(null);
 
+  /// A snapshot an earlier screen saved, for the lists to show, dimmed and
+  /// read-only, until the first sync; null once [snapshot] is set. Nothing
+  /// else reads it: it is no state of this link.
+  final saved = ValueNotifier<SavedSnapshot?>(null);
+
+  /// When the last live link ended; null while none did. [snapshot] is as
+  /// of then while the link is not live.
+  DateTime? get liveUntil => _liveUntil;
+  DateTime? _liveUntil;
+
   /// The live link; null while there is none.
   OpenLink? _live;
 
@@ -378,6 +389,7 @@ class HerdrConnection {
 
   /// Drops the link and stays offline, keeping the [snapshot].
   void close() {
+    if (state.value is LinkLive) _liveUntil = DateTime.now();
     _runId++;
     _live = null;
     _endWait();
@@ -406,6 +418,7 @@ class HerdrConnection {
     close();
     state.dispose();
     snapshot.dispose();
+    saved.dispose();
   }
 
   void _endWait() {
@@ -431,7 +444,9 @@ class HerdrConnection {
         state.value = const LinkSyncing();
         cache = link.cache(
           (s) {
-            if (current()) snapshot.value = s;
+            if (!current()) return;
+            snapshot.value = s;
+            saved.value = null;
           },
           debounce: debounce,
           refreshEvery: refreshEvery,
@@ -455,7 +470,10 @@ class HerdrConnection {
         if (current()) logTiming('$name: link attempt', watch, failed: true);
         cause = e;
       } finally {
-        if (identical(_live, link)) _live = null;
+        if (identical(_live, link)) {
+          _live = null;
+          if (current()) _liveUntil = DateTime.now();
+        }
         await cache?.close();
         link?.close();
       }
