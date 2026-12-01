@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../ssh/host.dart';
 import '../ssh/ssh_connector.dart';
+import '../ssh/ssh_pool.dart';
 import '../timing.dart';
 import 'api/herdr_client.dart';
 import 'api/hc_client.dart';
@@ -102,7 +103,7 @@ class OpenLink {
   factory OpenLink.herdr(
     HerdrClient client, {
     required Future<void> done,
-    required void Function() close,
+    required void Function({bool broken}) close,
     ScreenOpener? screens,
     TranscriptOpener? transcripts,
     TranscriptRangeReader? transcriptRanges,
@@ -135,7 +136,7 @@ class OpenLink {
   factory OpenLink.hc(
     HcClient client, {
     required Future<void> done,
-    required void Function() close,
+    required void Function({bool broken}) close,
     HerdrAppRunner? herdrApp,
     TranscriptOpener? transcripts,
     TranscriptRangeReader? transcriptRanges,
@@ -188,13 +189,17 @@ class OpenLink {
 
   /// Completes, with or without an error, when the link ends.
   final Future<void> done;
-  final void Function() close;
+
+  /// Ends the link. With broken, as after it failed or was lost, its SSH
+  /// connection is not used again (see [SshLease.release]).
+  final void Function({bool broken}) close;
 }
 
 /// Opens a link, or throws.
 typedef LinkOpener = Future<OpenLink> Function();
 
-/// Opens a link to [host] over a new SSH connection, which it owns.
+/// Opens a link to [host] over a new SSH connection, which it owns, or
+/// over one shared in [pool] (see [SshPool]).
 ///
 /// With [chat] false, as for a watcher that shows no pane, a link to the
 /// Herdr app does not look up Claude Code or Codex sessions. With
@@ -206,8 +211,12 @@ LinkOpener sshLinkOpener(
   Duration timeout = const Duration(seconds: 15),
   bool chat = true,
   SocketPaths? socketPaths,
+  SshPool? pool,
 }) => () async {
-  final ssh = await connector.open(host);
+  final lease = pool != null
+      ? await pool.lease(host)
+      : SshLease.owned(await connector.open(host));
+  final ssh = lease.client;
   /// What [connect] gives at the socket path of [host]: set by hand, kept
   /// in [socketPaths], or found by [lookup].
   Future<T> atSocket<T>(
@@ -242,7 +251,7 @@ LinkOpener sshLinkOpener(
           transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
           done: ssh.done,
-          close: ssh.close,
+          close: ({broken = false}) => lease.release(broken: broken),
         );
       case HerdrKind.herdrApp:
         final client = await timed(
@@ -270,11 +279,11 @@ LinkOpener sshLinkOpener(
               : null,
           herdrApp: herdrAppDrives(host) ? sshHerdrApp(ssh) : null,
           done: ssh.done,
-          close: ssh.close,
+          close: ({broken = false}) => lease.release(broken: broken),
         );
     }
   } catch (_) {
-    ssh.close();
+    lease.release(broken: true);
     rethrow;
   }
 };
@@ -476,7 +485,8 @@ class HerdrConnection {
           if (current()) _snapshotAt = DateTime.now();
         }
         await cache?.close();
-        link?.close();
+        // Still current: the link failed or was lost, not closed.
+        link?.close(broken: current());
       }
       if (!current()) return;
       final finalState = _finalState(cause);

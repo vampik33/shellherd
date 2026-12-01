@@ -21,6 +21,7 @@ import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
 import 'package:shellherd/ssh/secret_store.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
+import 'package:shellherd/ssh/ssh_pool.dart';
 import 'package:shellherd/terminal/terminal_screen.dart';
 import 'package:shellherd/ui/host_form_screen.dart';
 import 'package:shellherd/ui/host_list_screen.dart';
@@ -1897,6 +1898,16 @@ void main() {
       expect((await services.hosts.list()).single.address, 'new.example');
     });
 
+    testWidgets('closes the shared connection of the host as it was', (
+      tester,
+    ) async {
+      final host = await savedHost();
+      final pool = services.sshPool = _RecordingPool(services.connector);
+      await pumpApp(tester);
+      await editEndpoint(tester, host, address: 'new.example');
+      expect(pool.evicted, ['host h1']);
+    });
+
     testWidgets('keeps the server key of the same server', (tester) async {
       final host = await savedHost();
       await services.knownHosts.trust(host.address, 22, trusted);
@@ -1911,6 +1922,7 @@ void main() {
   ) async {
     final host = await savedHost();
     await services.knownHosts.trust(host.address, 22, trusted);
+    final pool = services.sshPool = _RecordingPool(services.connector);
     await pumpApp(tester);
     await openEdit(tester, host);
     await untilFound(tester, find.textContaining(trusted.fingerprint));
@@ -1920,6 +1932,7 @@ void main() {
     await tapText(tester, 'Forget');
     await untilGone(tester, find.text('Forget server key'));
     expect(await services.knownHosts.lookup(host.address, 22), isNull);
+    expect(pool.evicted, ['server pc.example:22'], reason: 'no shared one');
   });
 
   testWidgets('Save checks a field that is scrolled out of view', (
@@ -1990,6 +2003,78 @@ void main() {
       expect(savedFile('h1').existsSync(), isFalse);
     });
   });
+
+  group('shared connection', () {
+    test('a disconnect closes it, a reconnect does not', () async {
+      await savedHost();
+      final pool = services.sshPool = _RecordingPool(services.connector);
+      await services.setDisconnected('h1', true);
+      expect(pool.evicted, ['host h1']);
+      await services.setDisconnected('h1', false);
+      expect(pool.evicted, ['host h1']);
+    });
+
+    testWidgets('the herdr screen takes its connection from it', (
+      tester,
+    ) async {
+      // Port 1 refuses at once.
+      final host = await savedHost(address: '127.0.0.1', port: 1);
+      final pool = services.sshPool = _RecordingPool(services.connector);
+      await pumpApp(tester);
+      await tapText(tester, host.label);
+      await untilFound(tester, find.byType(HerdrScreen));
+      await until(tester, () => pool.leased.isNotEmpty, 'a lease');
+      expect(pool.leased.toSet(), {'h1'});
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    for (final mosh in [false, true]) {
+      testWidgets('${mosh ? 'a mosh' : 'an SSH'} terminal ${mosh ? 'starts '
+          'its server over it' : 'opens its own'}', (tester) async {
+        final host = await savedHost(address: '127.0.0.1', port: 1, mosh: mosh);
+        final pool = services.sshPool = _RecordingPool(services.connector);
+        await pumpApp(tester);
+        await untilFound(tester, find.byTooltip('Terminal on ${host.label}'));
+        await tester.tap(find.byTooltip('Terminal on ${host.label}'));
+        await untilFound(tester, find.byType(TerminalScreen));
+        await untilFound(tester, find.text('closed'));
+        expect(pool.leased, mosh ? ['h1'] : isEmpty);
+      });
+    }
+
+    test('removing the host closes it', () async {
+      final host = await savedHost();
+      final pool = services.sshPool = _RecordingPool(services.connector);
+      expect(await services.removeHost(host), isEmpty);
+      expect(pool.evicted, ['host h1']);
+    });
+  });
+}
+
+/// Records what the app evicts from the shared connections.
+class _RecordingPool extends SshPool {
+  _RecordingPool(super.connector) : super.of();
+
+  final evicted = <String>[];
+  final leased = <String>[];
+
+  @override
+  Future<SshLease> lease(Host host, {bool unattended = false}) {
+    leased.add('${host.id}${unattended ? ' unattended' : ''}');
+    return super.lease(host, unattended: unattended);
+  }
+
+  @override
+  void evictHost(String hostId) {
+    evicted.add('host $hostId');
+    super.evictHost(hostId);
+  }
+
+  @override
+  void evictServer(String address, int port) {
+    evicted.add('server $address:$port');
+    super.evictServer(address, port);
+  }
 }
 
 /// An in-memory store whose reads and writes can wait, whose reads can

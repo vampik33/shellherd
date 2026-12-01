@@ -282,6 +282,8 @@ class _HostFormScreenState extends State<HostFormScreen> {
         rethrow;
       }
       _unsavedKeys.remove(keyId); // the host owns it now
+      // A shared connection of the host as it was is not used again.
+      _services.sshPool.evictHost(host.id);
       await _services.keys.inUse(keyId: keyId, passwordSlot: host.passwordSlot);
       // The host is saved: what fails from here on is only left behind.
       final left = <String>[];
@@ -365,6 +367,7 @@ class _HostFormScreenState extends State<HostFormScreen> {
     }
     await _run('Cannot forget the key', () async {
       await _services.knownHosts.forget(host.address, host.port);
+      _services.sshPool.evictServer(host.address, host.port);
       if (mounted) setState(() => _trusted = null);
     });
   }

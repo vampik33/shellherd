@@ -12,6 +12,7 @@ import 'package:shellherd/ssh/json_file.dart';
 import 'package:shellherd/ssh/key_store.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
 import 'package:shellherd/ssh/ssh_connector.dart';
+import 'package:shellherd/ssh/ssh_pool.dart';
 import 'package:shellherd/terminal/mosh_shell_session.dart';
 import 'package:xterm/xterm.dart';
 
@@ -66,10 +67,13 @@ Future<void> main() async {
       expect(left, isEmpty, reason: 'a mosh-server was left running');
     });
 
+    /// A connection of its own to the sshd, which its release closes.
+    Future<SshLease> owned() async => SshLease.owned(await sshd.connect());
+
     Future<MoshShellSession> start([Host? on]) async {
       final s = await MoshShellSession.start(
-        ssh: sshd.connect,
-        quietSsh: sshd.connect,
+        ssh: owned,
+        quietSsh: owned,
         host: on ?? host,
         terminal: terminal,
         timeout: const Duration(seconds: 5),
@@ -136,9 +140,9 @@ Future<void> main() async {
       final session = await MoshShellSession.start(
         ssh: () {
           asking++;
-          return sshd.connect();
+          return owned();
         },
-        quietSsh: sshd.connect,
+        quietSsh: owned,
         host: host,
         terminal: terminal,
         timeout: const Duration(seconds: 5),
@@ -192,8 +196,8 @@ Future<void> main() async {
         client.close();
 
         final session = await MoshShellSession.start(
-          ssh: () => connector.open(byName),
-          quietSsh: () => connector.open(byName),
+          ssh: () async => SshLease.owned(await connector.open(byName)),
+          quietSsh: () async => SshLease.owned(await connector.open(byName)),
           host: byName,
           terminal: terminal,
           timeout: const Duration(seconds: 5),

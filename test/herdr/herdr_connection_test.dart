@@ -475,6 +475,16 @@ void main() {
       link.connect();
       await until(() => opens == 2 && link.state.value is LinkLive, 'return');
       expect(bad.closed, isTrue);
+      expect(bad.closedBroken, isTrue, reason: 'its SSH is not used again');
+    });
+
+    test('a dropped link is closed as broken', () async {
+      link.connect();
+      await live();
+      final dropped = links.single;
+      dropped.done.complete();
+      await until(() => dropped.closed, 'the dropped link to close');
+      expect(dropped.closedBroken, isTrue);
     });
 
     test('a drop that leads to no server stops there', () async {
@@ -494,6 +504,7 @@ void main() {
       link.close();
       expect(link.state.value, isA<LinkOffline>());
       await until(() => links.single.closed, 'the link to close');
+      expect(links.single.closedBroken, isFalse, reason: 'its SSH may serve on');
       expect(links.single.herdr.subscriptions.single.closed, isTrue);
       await Future<void>.delayed(_settle);
       expect(opens, 1);
@@ -524,6 +535,7 @@ void main() {
       final late = FakeLink();
       slow.complete(late);
       await until(() => late.closed, 'the late link to close');
+      expect(late.closedBroken, isFalse);
       expect(link.state.value, isA<LinkOffline>());
     });
 
@@ -561,6 +573,7 @@ void main() {
       final open = links.single;
       link.dispose();
       await until(() => open.closed, 'the link to close');
+      expect(open.closedBroken, isFalse);
       link = HerdrConnection(() async => FakeLink().open); // for tearDown
     });
   });

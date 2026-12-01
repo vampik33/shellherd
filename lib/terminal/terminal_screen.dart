@@ -5,6 +5,7 @@ import 'package:xterm/xterm.dart';
 
 import '../ssh/host.dart';
 import '../ssh/ssh_connector.dart';
+import '../ssh/ssh_pool.dart';
 import '../ui/link_status.dart';
 import '../ui/palette.dart';
 import 'key_bar.dart';
@@ -17,12 +18,17 @@ class TerminalScreen extends StatefulWidget {
     super.key,
     required this.host,
     required this.connector,
+    this.pool,
     this.mosh = false,
     this.onDisconnect,
   });
 
   final Host host;
   final SshConnector connector;
+
+  /// Shares the connection that starts and ends mosh-server (see
+  /// [SshPool]); null to open one each time. The SSH shell never shares.
+  final SshPool? pool;
 
   /// Over mosh: SSH only starts mosh-server.
   final bool mosh;
@@ -96,8 +102,8 @@ class _TerminalScreenState extends State<TerminalScreen> {
     try {
       session = widget.mosh
           ? await MoshShellSession.start(
-              ssh: () => widget.connector.open(widget.host),
-              quietSsh: () => widget.connector.unattended.open(widget.host),
+              ssh: _lease,
+              quietSsh: () => _lease(unattended: true),
               host: widget.host,
               terminal: _terminal,
             )
@@ -117,6 +123,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
     });
     final end = await session.done;
     if (current()) setState(() => _phase = _Ended(end));
+  }
+
+  /// A connection to start or end mosh-server; [unattended] asks the user
+  /// nothing.
+  Future<SshLease> _lease({bool unattended = false}) async {
+    final host = widget.host;
+    if (widget.pool case final pool?) {
+      return pool.lease(host, unattended: unattended);
+    }
+    final connector = unattended ? widget.connector.unattended : widget.connector;
+    return SshLease.owned(await connector.open(host));
   }
 
   Future<ShellSession> _startSsh() async =>

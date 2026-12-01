@@ -311,7 +311,7 @@ Future<void> main() async {
           link.client,
           transcripts: sshTranscriptOpener(ssh),
           done: Completer<void>().future,
-          close: () {},
+          close: ({broken = false}) {},
         ),
       )..connect();
       addTearDown(connection.dispose);

@@ -17,6 +17,7 @@ import 'ssh/link_wake.dart';
 import 'ssh/port_probe.dart';
 import 'ssh/secret_store.dart';
 import 'ssh/ssh_connector.dart';
+import 'ssh/ssh_pool.dart';
 import 'ui/host_key_dialog.dart';
 import 'ui/host_list_screen.dart';
 import 'ui/palette.dart';
@@ -112,6 +113,10 @@ class AppServices {
     },
   );
 
+  /// The connection that the herdr screens and mosh share per host; the
+  /// terminal's SSH shell and the watchers keep their own.
+  late SshPool sshPool = SshPool.of(connector);
+
   /// [NotifyControl.sync] for callers that cannot show a failure.
   Future<void> syncNotify() async {
     try {
@@ -124,9 +129,11 @@ class AppServices {
   /// Saves whether the user disconnected [hostId], and updates the
   /// watchers if that changed. A failure shows on the screen open then.
   /// A disconnect also deletes the host's saved lists, and saves none
-  /// until the host is opened again.
+  /// until the host is opened again, and closes its shared connection
+  /// once no screen holds it.
   Future<void> setDisconnected(String hostId, bool value) async {
     if (value) {
+      sshPool.evictHost(hostId);
       // Not awaited: the disconnect is saved at once. No save of the lists
       // starts after forget, which marks the host before it returns.
       unawaited(cleanUp([], 'the saved lists', () => snapshots.forget(hostId)));
@@ -210,6 +217,7 @@ class AppServices {
     // to the next start.
     await keys.mayBeUnused(keyId: host.keyId, passwordSlot: host.passwordSlot);
     await hosts.remove(host.id, expected: host);
+    sshPool.evictHost(host.id);
     final left = <String>[];
     if (host.keyId case final keyId?) {
       await cleanUp(left, 'its private key', () => keys.delete(keyId));
