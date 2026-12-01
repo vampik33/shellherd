@@ -27,6 +27,7 @@ class WatchHub {
     loadHosts: hosts.list,
     connect: (host) => HerdrConnection(
       sshLinkOpener(connector, host, chat: false),
+      name: 'watch ${host.label}',
       refreshEvery: refreshEvery,
     ),
     notifier: notifier,

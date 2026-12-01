@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../ssh/host.dart';
 import '../ssh/ssh_connector.dart';
+import '../timing.dart';
 import 'api/herdr_client.dart';
 import 'api/hc_client.dart';
 import 'hc_cache.dart';
@@ -196,11 +197,14 @@ LinkOpener sshLinkOpener(
   try {
     switch (host.herdrKind) {
       case HerdrKind.herdr:
-        final link = await HerdrLink.connect(
-          ssh,
-          session: host.herdrSession,
-          socketPath: host.herdrSocket,
-          timeout: timeout,
+        final link = await timed(
+          '${host.label}: herdr connect',
+          () => HerdrLink.connect(
+            ssh,
+            session: host.herdrSession,
+            socketPath: host.herdrSocket,
+            timeout: timeout,
+          ),
         );
         return OpenLink.herdr(
           link.client,
@@ -212,11 +216,14 @@ LinkOpener sshLinkOpener(
           close: ssh.close,
         );
       case HerdrKind.herdrApp:
-        final client = await connectHc(
-          ssh,
-          session: host.herdrSession,
-          socketPath: host.herdrSocket,
-          timeout: timeout,
+        final client = await timed(
+          '${host.label}: herdr-core connect',
+          () => connectHc(
+            ssh,
+            session: host.herdrSession,
+            socketPath: host.herdrSocket,
+            timeout: timeout,
+          ),
         );
         return OpenLink.hc(
           client,
@@ -256,12 +263,16 @@ Duration linkBackoff(int failures) =>
 class HerdrConnection {
   HerdrConnection(
     this._open, {
+    this.name = 'herdr',
     this.refreshEvery = HerdrCache.defaultRefreshEvery,
     this.backoff = linkBackoff,
     this.debounce = HerdrCache.defaultDebounce,
   });
 
   final LinkOpener _open;
+
+  /// Names the link in the timing logs (see [logTiming]).
+  final String name;
 
   /// See [HerdrCache.refreshEvery].
   final Duration refreshEvery;
@@ -352,9 +363,11 @@ class HerdrConnection {
       OpenLink? link;
       SnapshotCache? cache;
       Object cause;
+      final watch = Stopwatch()..start();
       try {
         link = await _open();
         if (!current()) return;
+        logTiming('$name: link open', watch);
         state.value = const LinkSyncing();
         cache = link.cache(
           (s) {
@@ -365,6 +378,7 @@ class HerdrConnection {
         );
         await cache.start();
         if (!current()) return;
+        logTiming('$name: link live', watch);
         failures = 0;
         _live = link;
         state.value = const LinkLive();
@@ -378,6 +392,7 @@ class HerdrConnection {
           ),
         ]);
       } catch (e) {
+        if (current()) logTiming('$name: link attempt', watch, failed: true);
         cause = e;
       } finally {
         if (identical(_live, link)) _live = null;
