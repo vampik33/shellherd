@@ -148,6 +148,23 @@ Future<void> main() async {
       await until(() => proxy.connections == 0, 'the connection to close');
     });
 
+    test('a closed link ends its herdr-core channels; the connection '
+        'lingers', () async {
+      // The core's end of each open channel: a connected socket at its
+      // path.
+      int coreChannels() => (Process.runSync('ss', ['-xH']).stdout as String)
+          .split('\n')
+          .where((l) => l.contains(' ESTAB ') && l.contains(core.socketPath))
+          .length;
+      // Long enough that only the link's close can end the channels.
+      pool = SshPool.of(connector, linger: const Duration(minutes: 1));
+      final link = await live();
+      expect(coreChannels(), greaterThan(0));
+      drop(link);
+      await until(() => coreChannels() == 0, 'no channel to the core');
+      expect(proxy.connections, 1, reason: 'the connection lingers');
+    });
+
     test('evictHost closes the idle connection at once', () async {
       drop(await live());
       expect(proxy.connections, 1, reason: 'it lingers');

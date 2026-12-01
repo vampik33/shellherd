@@ -34,6 +34,18 @@ class _Client implements SSHClient {
     die();
   }
 
+  /// What the next ping does: fail with this, or wait for [pingHold].
+  Object? pingError;
+  Completer<void>? pingHold;
+  var pings = 0;
+
+  @override
+  Future<void> ping() async {
+    pings++;
+    await pingHold?.future;
+    if (pingError case final e?) throw e;
+  }
+
   /// Every exec fails, as on a connection that died.
   @override
   Future<SSHSession> execute(
@@ -388,15 +400,89 @@ void main() {
       });
     });
 
-    test('an unattended lease waits for a login under way', () {
+    test('an unattended lease does not wait for a login under way, which '
+        'may be asking', () {
       clocked((async) {
         final held = open.hold = Completer();
         final a = pool.lease(_host());
-        final b = pool.lease(_host(), unattended: true);
-        async.flushMicrotasks();
+        final b = result(async, pool.lease(_host(), unattended: true));
+        expect(open.unattended, [false, true]);
         held.complete();
-        expect(result(async, b).client, same(result(async, a).client));
-        expect(open.unattended, [false]);
+        expect(b.client, isNot(same(result(async, a).client)));
+        b.release();
+        async.flushMicrotasks();
+        expect((b.client as _Client).closed, isTrue, reason: 'its own, closed');
+        expect(pool.size, 1);
+      });
+    });
+
+    group('after a wake', () {
+      test('an idle connection answers a ping, then is shared', () {
+        clocked((async) {
+          final a = lease(async, _host());
+          a.release();
+          pool.wake();
+          final b = lease(async, _host());
+          expect(b.client, same(a.client));
+          expect(open.clients[0].pings, 1);
+          b.release();
+          expect(lease(async, _host()).client, same(a.client));
+          expect(open.clients[0].pings, 1, reason: 'once per wake');
+        });
+      });
+
+      test('one that fails the ping is closed, and a new one opens', () {
+        clocked((async) {
+          lease(async, _host()).release();
+          open.clients[0].pingError = StateError('dead');
+          pool.wake();
+          final b = lease(async, _host());
+          expect(open.clients[0].closed, isTrue);
+          expect(b.client, same(open.clients[1]));
+          expect(pool.size, 1);
+        });
+      });
+
+      test('one that does not answer in time is closed, and a new one '
+          'opens', () {
+        clocked((async) {
+          final p = SshPool(open.call, pingDeadline: const Duration(seconds: 5));
+          result(async, p.lease(_host())).release();
+          open.clients[0].pingHold = Completer();
+          p.wake();
+          SshLease? b;
+          p.lease(_host()).then((l) => b = l);
+          async.elapse(const Duration(seconds: 4));
+          expect(b, isNull, reason: 'waits for the ping');
+          async.elapse(const Duration(seconds: 2));
+          expect(b?.client, same(open.clients[1]));
+          expect(open.clients[0].closed, isTrue);
+        });
+      });
+
+      test('two leases share one ping', () {
+        clocked((async) {
+          lease(async, _host()).release();
+          final hold = open.clients[0].pingHold = Completer();
+          pool.wake();
+          final a = pool.lease(_host());
+          final b = pool.lease(_host());
+          async.flushMicrotasks();
+          hold.complete();
+          expect(result(async, a).client, same(result(async, b).client));
+          expect(open.clients[0].pings, 1);
+          expect(open.clients, hasLength(1));
+        });
+      });
+
+      test('a held connection is its holder\'s to judge: no ping', () {
+        clocked((async) {
+          final a = lease(async, _host());
+          pool.wake();
+          a.release();
+          expect(lease(async, _host()).client, same(a.client));
+          expect(open.clients[0].pings, 0);
+        });
       });
     });
 
@@ -447,7 +533,11 @@ void main() {
           final leases = <SshLease>[];
           final log = <String>[];
           for (var step = 0; step < 40; step++) {
-            switch (random.nextInt(6)) {
+            switch (random.nextInt(7)) {
+              case 6:
+                // Every ping answers: a wake changes nothing in the model.
+                log.add('wake');
+                pool.wake();
               case 0 || 1:
                 final host = hosts[random.nextInt(hosts.length)];
                 final unattended = random.nextInt(4) == 0;

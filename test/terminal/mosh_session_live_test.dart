@@ -157,6 +157,32 @@ Future<void> main() async {
       expect(asking, 1, reason: 'only the start may ask the user');
     });
 
+    test('close tries the end of mosh-server again over a new connection '
+        'when the first one is dead', () async {
+      var kills = 0;
+      final session = await MoshShellSession.start(
+        ssh: owned,
+        quietSsh: () async {
+          if (++kills > 1) return owned();
+          final dead = await sshd.connect();
+          dead.close();
+          await dead.done;
+          return SshLease.owned(dead);
+        },
+        host: host,
+        terminal: terminal,
+        timeout: const Duration(seconds: 5),
+      );
+      sessions.add(session);
+      await runs('before-retry');
+      session.close();
+      await until(
+        () => moshServers(sshd.port).difference(before).isEmpty,
+        'no server',
+      );
+      expect(kills, 2);
+    });
+
     test('a session lives through a new local socket', () async {
       final session = await start();
       await runs('old-socket');

@@ -168,6 +168,7 @@ class AppServices {
     ..addListener(() {
       connector.checkLinks();
       watchConnector.checkLinks();
+      sshPool.wake();
     });
 
   /// Wakes [linkWake] when the app comes back to the front, and on

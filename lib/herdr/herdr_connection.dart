@@ -279,7 +279,12 @@ LinkOpener sshLinkOpener(
               : null,
           herdrApp: herdrAppDrives(host) ? sshHerdrApp(ssh) : null,
           done: ssh.done,
-          close: ({broken = false}) => lease.release(broken: broken),
+          close: ({broken = false}) {
+            // The connection can serve on: its channels go with the link,
+            // and so does input that herdr-core still holds.
+            unawaited(client.close().catchError((Object _) {}));
+            lease.release(broken: broken);
+          },
         );
     }
   } catch (_) {

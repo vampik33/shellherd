@@ -56,7 +56,11 @@ class SshLease {
 /// connections, as on Disconnect, removal, an edit or a forgotten server
 /// key; those that no one holds close at once.
 class SshPool {
-  SshPool(this._open, {this.linger = const Duration(seconds: 60)});
+  SshPool(
+    this._open, {
+    this.linger = const Duration(seconds: 60),
+    this.pingDeadline = const Duration(seconds: 5),
+  });
 
   /// A pool of [connector]'s connections. An unattended lease that finds
   /// none opens one through [SshConnector.unattended], which is not kept.
@@ -69,6 +73,11 @@ class SshPool {
 
   final SshOpener _open;
   final Duration linger;
+
+  /// How long a connection that lingered through a [wake] has to answer a
+  /// ping before it is handed out; one that does not is closed, and a new
+  /// one opens.
+  final Duration pingDeadline;
 
   final _entries = <String, _Entry>{};
 
@@ -90,19 +99,25 @@ class SshPool {
   /// A connection to [host]: the shared one, or a new one that others can
   /// share. Two leases at once wait for one login; a failed login is not
   /// kept, and each of them gets its error. With [unattended] it starts no
-  /// login that may ask the user: with no shared connection it opens its
-  /// own, which [SshLease.release] closes. Throws what
-  /// [SshConnector.open] throws.
+  /// login that may ask the user, and waits on none: with no shared
+  /// connection whose login is done it opens its own, which
+  /// [SshLease.release] closes. After a [wake], a connection that no one
+  /// held answers a ping first. Throws what [SshConnector.open] throws.
   Future<SshLease> lease(Host host, {bool unattended = false}) async {
     final key = keyOf(host);
-    final entry = _entries[key] ?? (unattended ? null : _Entry(key));
-    if (entry == null) {
+    final shared = _entries[key];
+    if (shared != null && shared.suspect) {
+      shared.check ??= _check(shared);
+      await shared.check;
+      // Shared now, or forgotten: look again.
+      return lease(host, unattended: unattended);
+    }
+    // An unattended lease never waits on a login that may be asking.
+    if (unattended && !(shared?.ready ?? false)) {
       return SshLease.owned(await _open(host, unattended: true));
     }
-    if (!_entries.containsKey(key)) {
-      _entries[key] = entry;
-      entry.client = _connect(entry, host);
-    }
+    final entry = shared ?? (_entries[key] = _Entry(key));
+    if (shared == null) entry.client = _connect(entry, host);
     entry.holders++;
     entry.linger?.cancel();
     entry.linger = null;
@@ -124,10 +139,34 @@ class SshPool {
       _forget(entry);
       rethrow;
     }
+    entry.ready = true;
     unawaited(
       client.done.whenComplete(() => _forget(entry)).catchError((Object _) {}),
     );
     return client;
+  }
+
+  /// The network may have changed, or the app was away: each connection
+  /// that no one holds answers a ping before it is handed out again. One
+  /// that a screen holds is that screen's to judge (see [LinkLiveness]).
+  void wake() {
+    for (final entry in _entries.values) {
+      if (entry.holders == 0 && entry.ready) entry.suspect = true;
+    }
+  }
+
+  /// Pings the connection of [entry] within [pingDeadline]; one that does
+  /// not answer is handed out no more, and closes unless someone holds it.
+  Future<void> _check(_Entry entry) async {
+    try {
+      await (await entry.client).ping().timeout(pingDeadline);
+      entry.suspect = false;
+    } catch (_) {
+      _forget(entry);
+      if (entry.holders == 0) unawaited(_closeWhenOpen(entry));
+    } finally {
+      entry.check = null;
+    }
   }
 
   void _release(_Entry entry, bool broken) {
@@ -194,4 +233,12 @@ class _Entry {
   late final Future<SSHClient> client;
   var holders = 0;
   Timer? linger;
+
+  /// The login is done.
+  var ready = false;
+
+  /// Lingered through a [SshPool.wake]: it answers a ping before it is
+  /// handed out; [check] is that ping.
+  var suspect = false;
+  Future<void>? check;
 }

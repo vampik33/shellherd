@@ -2042,6 +2042,13 @@ void main() {
       });
     }
 
+    test('a wake of the links makes its idle connections answer a ping',
+        () async {
+      final pool = services.sshPool = _RecordingPool(services.connector);
+      services.linkWake.wake();
+      expect(pool.evicted, ['wake']);
+    });
+
     test('removing the host closes it', () async {
       final host = await savedHost();
       final pool = services.sshPool = _RecordingPool(services.connector);
@@ -2068,6 +2075,12 @@ class _RecordingPool extends SshPool {
   void evictHost(String hostId) {
     evicted.add('host $hostId');
     super.evictHost(hostId);
+  }
+
+  @override
+  void wake() {
+    evicted.add('wake');
+    super.wake();
   }
 
   @override

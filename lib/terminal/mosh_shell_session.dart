@@ -192,16 +192,23 @@ class MoshShellSession implements ShellSession {
     } finally {
       lease.release(broken: broken);
     }
+    // A shared connection can have died with the network; the second
+    // try gets a new one.
     Future<void> kill() async {
       final pid = started.pid;
       if (pid == null) return;
-      final lease = await quietSsh();
-      var broken = true;
-      try {
-        await sshExec(lease.client, moshKillCommand(pid, id), timeout);
-        broken = false;
-      } finally {
-        lease.release(broken: broken);
+      for (var tries = 1; ; tries++) {
+        final lease = await quietSsh();
+        var broken = true;
+        try {
+          await sshExec(lease.client, moshKillCommand(pid, id), timeout);
+          broken = false;
+          return;
+        } catch (_) {
+          if (tries == 2) rethrow;
+        } finally {
+          lease.release(broken: broken);
+        }
       }
     }
 
