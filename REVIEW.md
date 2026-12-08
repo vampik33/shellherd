@@ -19,8 +19,9 @@ trigger matches the diff.
 
 Trigger: `paths:` globs match the diff's file names; `diff contains:` is a `grep -E` regex over its added
 and removed lines; an item with both needs both. `\|` in this table is the regex `|`. New items
-need a diff-readable trigger, a source, and either two occurrences or one miss by review
-(`~/.claude/rules/review.md`). Retired IDs are not reused: SH-1 (one clear occurrence), SH-9 (misattributed source), SH-11 (one fix in two commits of one PR).
+need a diff-readable trigger, a source, and either two occurrences or one miss by review; a second
+reviewer tries to refute it, and the user approves it. Retired IDs are not reused: SH-1 (one clear
+occurrence), SH-9 (misattributed source), SH-11 (one fix in two commits of one PR).
 
 | ID | Trigger | Check | Source |
 |---|---|---|---|
