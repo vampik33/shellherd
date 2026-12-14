@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -123,8 +124,10 @@ class AgentWatcher {
   final HerdrConnection connection;
   final Notifier notifier;
 
-  /// How often to look again for a herdr server that was not running.
-  /// [HerdrConnection] does not retry that by itself.
+  /// How long to wait before looking again for a herdr server that was not
+  /// running; [HerdrConnection] does not retry that by itself. Each look
+  /// is a new SSH login, so the wait doubles with each look that finds no
+  /// server, up to 16 times this, and starts over once the link is live.
   final Duration noServerRetry;
 
   Map<String, AgentStatus>? _last;
@@ -139,6 +142,9 @@ class AgentWatcher {
   final _idleAtStart = <String>{};
   String? _shown;
   Timer? _retry;
+
+  /// The looks that found no server since the link was last live.
+  var _noServer = 0;
   var _disposed = false;
 
   void start() {
@@ -240,8 +246,11 @@ class AgentWatcher {
   void _onState() {
     _retry?.cancel();
     _retry = null;
-    if (connection.state.value is LinkNoServer) {
-      _retry = Timer(noServerRetry, connection.connect);
+    final state = connection.state.value;
+    if (state is LinkLive) _noServer = 0;
+    if (state is LinkNoServer) {
+      final wait = noServerRetry * (1 << min(_noServer++, 4));
+      _retry = Timer(wait, connection.connect);
     }
   }
 

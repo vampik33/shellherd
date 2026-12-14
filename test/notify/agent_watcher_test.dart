@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
@@ -972,6 +973,58 @@ void main() {
         body: 'workbox',
       ));
     });
+  });
+
+  test('the wait for a server doubles up to 16 minutes', () {
+    fakeAsync((async) {
+      final links = _Links({})
+        ..failWith = HerdrConnectException('ping', SSHChannelOpenError(2, 'x'));
+      final watcher = AgentWatcher(
+        _host('h'),
+        links.connection(),
+        notifier: RecordingNotifier(),
+      )..start();
+      async.flushMicrotasks();
+      expect(links.attempts, 1);
+      // Each look comes at the end of its wait, not before.
+      for (final m in [1, 2, 4, 8, 16, 16]) {
+        final before = links.attempts;
+        async.elapse(Duration(minutes: m) - const Duration(seconds: 1));
+        expect(links.attempts, before, reason: 'within $m min');
+        async.elapse(const Duration(seconds: 1));
+        expect(links.attempts, before + 1, reason: 'after $m min');
+      }
+      watcher.dispose();
+    });
+  });
+
+  test('the wait for a server starts over once the link is live', () async {
+    final noServer = HerdrConnectException('ping', SSHChannelOpenError(2, 'x'));
+    final links = _Links({})..failWith = noServer;
+    final watcher = AgentWatcher(
+      _host('h'),
+      links.connection(),
+      notifier: RecordingNotifier(),
+      noServerRetry: const Duration(milliseconds: 20),
+    )..start();
+    addTearDown(watcher.dispose);
+    // Waits of 20, 40, 80 and 160 ms: the next would be 320.
+    await until(() => links.attempts == 5, 'five looks');
+    links.failWith = null;
+    await until(
+      () => watcher.connection.state.value is LinkLive,
+      'the server found',
+    );
+    links.failWith = noServer;
+    links.opened.last.open.close();
+    await until(
+      () => watcher.connection.state.value is LinkNoServer,
+      'no server again',
+    );
+    final looks = links.attempts;
+    final wait = Stopwatch()..start();
+    await until(() => links.attempts > looks, 'the next look');
+    expect(wait.elapsed, lessThan(const Duration(milliseconds: 200)));
   });
 
   test('a stale timer does not survive dispose', () async {
