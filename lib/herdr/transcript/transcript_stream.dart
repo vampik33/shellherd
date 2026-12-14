@@ -465,7 +465,13 @@ class TranscriptStream {
   set running(bool value) {
     if (value == _running) return;
     _running = value;
-    value ? _start() : _stop();
+    if (value) {
+      _start();
+    } else if (!unavailable.value) {
+      // While [unavailable], the only read is a try, which runs whether
+      // the chat does or not, and ends at its header: see [_heal].
+      _stop();
+    }
   }
 
   /// Whether a read can start: the link has an opener, the pane a
