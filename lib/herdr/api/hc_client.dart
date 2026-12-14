@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'hc_events.dart';
 import 'hc_models.dart';
 import 'herdr_client.dart';
 import 'json_fields.dart';
 
+export 'hc_events.dart';
 export 'hc_models.dart';
 
 /// Client for the herdr-core (`hc`) JSON-RPC 2.0 API: the core of the
@@ -164,18 +166,17 @@ class HcClient {
   }
 
   /// Opens a subscription to every change of every terminal and of the
-  /// documents. Returns after herdr-core acknowledges it; changes after
-  /// that come as notifications.
+  /// documents. Returns after herdr-core acknowledges it, with the
+  /// terminals as of then; changes after that come as notifications.
   Future<HcSubscription> subscribe() async {
     const method = 'events.subscribe';
     final rpc = _Rpc(await openChannel(_dial, timeout, method));
     try {
-      await rpc.call(method, const {}, timeout);
+      return HcSubscription._(rpc, await rpc.call(method, const {}, timeout));
     } catch (_) {
       await rpc.close();
       rethrow;
     }
-    return HcSubscription._(rpc);
   }
 
   /// Closes the request channel and the channels of single requests,
@@ -189,14 +190,17 @@ class HcClient {
 /// A live subscription. [notes] ends when the connection ends, with an
 /// error first if the connection failed.
 class HcSubscription {
-  HcSubscription._(this._rpc);
+  HcSubscription._(this._rpc, this.snapshot);
 
   final _Rpc _rpc;
 
-  /// The method of each notification: `event` (a fact changed),
-  /// `heartbeat` (every 15 s) or `missed` (this subscriber fell behind).
-  /// Single-subscription.
-  Stream<String> get notes => _rpc.notes;
+  /// The terminals when it began, and the sequence they are current at:
+  /// `{seq, terminals}`, see [HcTerminalEvents].
+  final Map<String, Object?> snapshot;
+
+  /// Each notification: `event` (a fact changed), `heartbeat` (every
+  /// 15 s) or `missed` (this subscriber fell behind). Single-subscription.
+  Stream<HcNote> get notes => _rpc.notes;
 
   Future<void> close() => _rpc.close();
 }
@@ -223,11 +227,11 @@ class _Rpc {
   final HerdrChannel _channel;
   late final StreamSubscription<Map<String, Object?>> _lines;
   final _pending = <int, (String, Completer<Map<String, Object?>>)>{};
-  final _notes = StreamController<String>();
+  final _notes = StreamController<HcNote>();
   final _done = Completer<void>();
   var _seq = 0;
 
-  Stream<String> get notes => _notes.stream;
+  Stream<HcNote> get notes => _notes.stream;
 
   Future<void> get done => _done.future;
 
@@ -272,7 +276,13 @@ class _Rpc {
     final id = line['id'];
     if (id == null) {
       if (line['method'] case final String method) {
-        if (!_notes.isClosed) _notes.add(method);
+        final params = line['params'];
+        if (!_notes.isClosed) {
+          _notes.add((
+            method: method,
+            params: params is Map<String, Object?> ? params : const {},
+          ));
+        }
       } else {
         _end(const HerdrProtocolException('a line with no id and no method'));
       }

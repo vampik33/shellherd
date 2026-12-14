@@ -223,14 +223,29 @@ void main() {
       final client = await hc.connect();
       final sub = await client.subscribe();
       expect(hc.dialer.channels, hasLength(2));
-      final notes = <String>[];
+      expect(sub.snapshot, {'seq': 0, 'terminals': hc.terminals});
+      final notes = <HcNote>[];
       final ended = Completer<void>();
       sub.notes.listen(notes.add, onDone: ended.complete);
       hc.note('heartbeat');
-      hc.note('event');
+      hc.event('title', terminal: 't1', data: {'title': 'vim'});
       hc.subscriptions.single.end();
       await ended.future;
-      expect(notes, ['heartbeat', 'event']);
+      expect(notes.map((n) => [n.method, n.params]), [
+        [
+          'heartbeat',
+          {'seq': 0},
+        ],
+        [
+          'event',
+          {
+            'seq': 1,
+            'type': 'title',
+            'terminal': 't1',
+            'data': {'title': 'vim'},
+          },
+        ],
+      ]);
       // The request channel lives on.
       expect((await client.read('t1', lines: 0)).text, 'hello');
     });

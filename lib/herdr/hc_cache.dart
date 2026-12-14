@@ -11,10 +11,13 @@ import 'transcript/agent_sessions.dart';
 
 /// Keeps a copy of the Herdr app's session current, over one link.
 ///
-/// As [HerdrCache] does, every change only marks the copy as old; the new
-/// state comes from a whole read of the terminals and the layout. The
-/// subscription starts before the first read, so no change falls between
-/// them.
+/// The terminals come with the subscription, and each event changes them
+/// in place ([HcTerminalEvents]), so a change costs no request. The layout
+/// is a document of the core, whose event carries no value: it is read at
+/// the start, after a change of it, and after `missed`, which may have
+/// hidden one. The subscription starts before that first read, so no
+/// change falls between them. Changes that come close together give one
+/// new snapshot, after [debounce].
 ///
 /// herdr-core sends a heartbeat every 15 s. A stalled network ends no
 /// connection by itself (the SSH connection's [LinkLiveness] does, sooner),
@@ -69,6 +72,13 @@ class HcCache extends DebouncedCache {
   HcSubscription? _subscription;
   Timer? _stall;
 
+  /// The terminals as the events tell them; set by [start].
+  late HcTerminalEvents _terminals;
+
+  /// The layout last read, and whether it needs a read.
+  var _layout = const HcLayout([]);
+  var _layoutStale = true;
+
   /// The pauses begun so far: a read that spans one may have been frozen.
   var _pauses = 0;
 
@@ -85,6 +95,7 @@ class HcCache extends DebouncedCache {
       await subscription.close();
       return;
     }
+    _terminals = HcTerminalEvents(subscription.snapshot);
     subscription.notes.listen(
       _onNote,
       onError: lose,
@@ -99,10 +110,17 @@ class HcCache extends DebouncedCache {
     await syncExclusive();
   }
 
-  void _onNote(String method) {
+  void _onNote(HcNote note) {
     _watchStall();
-    if (method == 'heartbeat') return;
-    markStale();
+    final HcChanged changed;
+    try {
+      changed = _terminals.apply(note);
+    } on HerdrException catch (e) {
+      lose(e);
+      return;
+    }
+    if (changed.layout) _layoutStale = true;
+    if (changed.terminals || changed.layout) markStale();
   }
 
   void _watchStall() {
@@ -128,29 +146,30 @@ class HcCache extends DebouncedCache {
   @override
   Future<void> sync() async {
     stale = false;
-    final pauses = _pauses;
-    final pausedBefore = _isPaused;
-    final List<HcTerminal> terminals;
-    final HcLayout layout;
-    try {
-      // Both requests go out at once; an error of the second still reaches
-      // the await below.
-      final layoutRead = _client.layout()..ignore();
-      terminals = await _client.terminals();
-      layout = await layoutRead;
-    } on HerdrTimeoutException {
-      // Android may have frozen the app across the read, and on thaw fired
-      // its deadline before taking the reply that came meanwhile: no loss,
-      // the heartbeat judges the link. The read comes again once resumed.
-      if (!pausedBefore && pauses == _pauses && !_isPaused) rethrow;
-      if (_isPaused) {
-        _readAgain = true;
-      } else {
-        markStale();
+    if (_layoutStale) {
+      // Before the read: a change during it brings another.
+      _layoutStale = false;
+      final pauses = _pauses;
+      final pausedBefore = _isPaused;
+      try {
+        _layout = await _client.layout();
+      } on HerdrTimeoutException {
+        _layoutStale = true;
+        // Android may have frozen the app across the read, and on thaw
+        // fired its deadline before taking the reply that came meanwhile:
+        // no loss, the heartbeat judges the link. The read comes again
+        // once resumed.
+        if (!pausedBefore && pauses == _pauses && !_isPaused) rethrow;
+        if (_isPaused) {
+          _readAgain = true;
+        } else {
+          markStale();
+        }
+        return;
       }
-      return;
     }
     if (closed) return;
+    final terminals = _terminals.terminals();
     final pids = {for (final kind in _sessions.keys) kind: <int>{}};
     for (final a in terminals.map(agentPid).nonNulls) {
       pids[a.kind]?.add(a.pid);
@@ -160,7 +179,7 @@ class HcCache extends DebouncedCache {
       hcSnapshot(
         _client.hello,
         terminals,
-        layout,
+        _layout,
         sessions: {
           for (final MapEntry(:key, :value) in _sessions.entries)
             key: value.known,
