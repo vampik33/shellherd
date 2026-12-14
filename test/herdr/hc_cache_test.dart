@@ -99,51 +99,46 @@ void main() {
     expect(lost, isFalse);
   });
 
-  test('a deadline that ran out while frozen waits for the heartbeat', () async {
-    await start(stallAfter: const Duration(milliseconds: 60));
-    var lost = false;
-    unawaited(cache.lost.then((_) => lost = true));
-    // Frozen: the deadline runs out and nothing runs. On thaw the overdue
-    // timer comes first, before the heartbeat that arrived meanwhile.
-    sleep(const Duration(milliseconds: 100));
-    await Future<void>.delayed(Duration.zero);
-    for (var i = 0; i < 4; i++) {
-      hc.note('heartbeat');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-    }
-    expect(lost, isFalse);
-  });
-
-  test('a grace that ran out while frozen again waits once more', () async {
-    await start(stallAfter: const Duration(milliseconds: 60));
-    var lost = false;
-    unawaited(cache.lost.then((_) => lost = true));
-    sleep(const Duration(milliseconds: 100));
-    await Future<void>.delayed(Duration.zero); // the deadline: grace starts
-    sleep(const Duration(milliseconds: 400)); // frozen again in the grace
-    await Future<void>.delayed(Duration.zero);
-    for (var i = 0; i < 4; i++) {
-      hc.note('heartbeat');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-    }
-    expect(lost, isFalse);
-  });
-
-  test('a grace frozen for less than twice its length waits too', () async {
+  /// Freezes the app for each of [freezes] in turn, letting the overdue
+  /// timers fire after each, as on thaw; then heartbeats. True when the
+  /// link was lost.
+  Future<bool> frozenThenBeats(
+    List<int> freezes, {
+    Duration stallGrace = const Duration(milliseconds: 20),
+  }) async {
     await start(
       stallAfter: const Duration(milliseconds: 60),
-      stallGrace: const Duration(milliseconds: 400),
+      stallGrace: stallGrace,
     );
     var lost = false;
     unawaited(cache.lost.then((_) => lost = true));
-    sleep(const Duration(milliseconds: 100));
-    await Future<void>.delayed(Duration.zero); // the deadline: grace starts
-    sleep(const Duration(milliseconds: 700)); // frozen for 1.75 graces
-    await Future<void>.delayed(Duration.zero);
+    for (final ms in freezes) {
+      sleep(Duration(milliseconds: ms));
+      await Future<void>.delayed(Duration.zero);
+    }
     for (var i = 0; i < 4; i++) {
       hc.note('heartbeat');
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
+    return lost;
+  }
+
+  test('a deadline that ran out while frozen waits for the heartbeat', () async {
+    // On thaw the overdue deadline comes first, before the heartbeat that
+    // arrived meanwhile.
+    expect(await frozenThenBeats([100]), isFalse);
+  });
+
+  test('a grace that ran out while frozen again waits once more', () async {
+    // The deadline starts the grace; then frozen again in the grace.
+    expect(await frozenThenBeats([100, 400]), isFalse);
+  });
+
+  test('a grace frozen for less than twice its length waits too', () async {
+    final lost = await frozenThenBeats([
+      100,
+      700, // 1.75 graces
+    ], stallGrace: const Duration(milliseconds: 400));
     expect(lost, isFalse);
   });
 
