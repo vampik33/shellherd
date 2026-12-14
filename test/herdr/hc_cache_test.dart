@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show sleep;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
@@ -20,12 +21,14 @@ void main() {
 
   Future<HcCache> start({
     Duration stallAfter = const Duration(minutes: 1),
+    Duration stallGrace = const Duration(milliseconds: 20),
   }) async {
     cache = HcCache(
       client,
       onSnapshot: published.add,
       debounce: const Duration(milliseconds: 5),
       stallAfter: stallAfter,
+      stallGrace: stallGrace,
     );
     await cache.start();
     return cache;
@@ -92,6 +95,54 @@ void main() {
     for (var i = 0; i < 6; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       hc.note('heartbeat');
+    }
+    expect(lost, isFalse);
+  });
+
+  test('a deadline that ran out while frozen waits for the heartbeat', () async {
+    await start(stallAfter: const Duration(milliseconds: 60));
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    // Frozen: the deadline runs out and nothing runs. On thaw the overdue
+    // timer comes first, before the heartbeat that arrived meanwhile.
+    sleep(const Duration(milliseconds: 100));
+    await Future<void>.delayed(Duration.zero);
+    for (var i = 0; i < 4; i++) {
+      hc.note('heartbeat');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    expect(lost, isFalse);
+  });
+
+  test('a grace that ran out while frozen again waits once more', () async {
+    await start(stallAfter: const Duration(milliseconds: 60));
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    sleep(const Duration(milliseconds: 100));
+    await Future<void>.delayed(Duration.zero); // the deadline: grace starts
+    sleep(const Duration(milliseconds: 400)); // frozen again in the grace
+    await Future<void>.delayed(Duration.zero);
+    for (var i = 0; i < 4; i++) {
+      hc.note('heartbeat');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    expect(lost, isFalse);
+  });
+
+  test('a grace frozen for less than twice its length waits too', () async {
+    await start(
+      stallAfter: const Duration(milliseconds: 60),
+      stallGrace: const Duration(milliseconds: 400),
+    );
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    sleep(const Duration(milliseconds: 100));
+    await Future<void>.delayed(Duration.zero); // the deadline: grace starts
+    sleep(const Duration(milliseconds: 700)); // frozen for 1.75 graces
+    await Future<void>.delayed(Duration.zero);
+    for (var i = 0; i < 4; i++) {
+      hc.note('heartbeat');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
     }
     expect(lost, isFalse);
   });
