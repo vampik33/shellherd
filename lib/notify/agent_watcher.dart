@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
 import '../herdr/api/herdr_client.dart';
 import '../herdr/herdr_connection.dart';
+import '../herdr/transcript/transcript_stream.dart' show retryWait;
 import '../ssh/host.dart';
 import 'notifier.dart';
 
@@ -249,7 +249,7 @@ class AgentWatcher {
     final state = connection.state.value;
     if (state is LinkLive) _noServer = 0;
     if (state is LinkNoServer) {
-      final wait = noServerRetry * (1 << min(_noServer++, 4));
+      final wait = retryWait(++_noServer, noServerRetry, noServerRetry * 16);
       _retry = Timer(wait, connection.connect);
     }
   }

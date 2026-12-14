@@ -235,6 +235,14 @@ void main() {
       return service.handler!;
     }
 
+    /// Presses the Stop button of the first start, and waits for the stop.
+    Future<void> pressStop(TaskHandler handler) async {
+      handler.onNotificationButtonPressed(
+        service.starts.first.buttons!.single.id,
+      );
+      await until(() => service.stops == 1, 'the stop');
+    }
+
     test('only its own Stop button stops it', () async {
       final handler = await started();
       handler.onNotificationButtonPressed('another');
@@ -243,10 +251,7 @@ void main() {
         'the press of another id',
       );
       expect(service.stops, 0);
-      handler.onNotificationButtonPressed(
-        service.starts.single.buttons!.single.id,
-      );
-      await until(() => service.stops == 1, 'the stop');
+      await pressStop(handler);
     });
 
     test('after Stop, only a new start of the app or a sync that asks '
@@ -255,10 +260,7 @@ void main() {
       final handler = await started();
       final notify = ServiceNotify(hosts);
       await notify.sync(); // the app's start: running, so a reload
-      handler.onNotificationButtonPressed(
-        service.starts.single.buttons!.single.id,
-      );
-      await until(() => service.stops == 1, 'the stop');
+      await pressStop(handler);
       // A host disconnected, a key trusted, a host removed.
       await hosts.setDisconnected('a', true);
       await notify.sync();
@@ -276,10 +278,7 @@ void main() {
       final handler = await started();
       final notify = ServiceNotify(hosts);
       await notify.sync();
-      handler.onNotificationButtonPressed(
-        service.starts.single.buttons!.single.id,
-      );
-      await until(() => service.stops == 1, 'the stop');
+      await pressStop(handler);
       await notify.sync(ask: true);
       expect(service.starts, hasLength(2));
       await service.stopService(); // not by its button
@@ -306,10 +305,7 @@ void main() {
 
     test('a Stop pressed as the app starts holds', () async {
       final handler = await started();
-      handler.onNotificationButtonPressed(
-        service.starts.single.buttons!.single.id,
-      );
-      await until(() => service.stops == 1, 'the stop');
+      await pressStop(handler);
       // The app's first sync saw the service still ending.
       service.running = true;
       final notify = ServiceNotify(hosts);

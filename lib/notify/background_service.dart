@@ -107,7 +107,7 @@ class ServiceNotify implements NotifyControl {
         await FlutterForegroundTask.getData<bool>(key: _stoppedKey) == true) {
       _log('stopped with its Stop button: not started again');
     } else {
-      await FlutterForegroundTask.removeData(key: _stoppedKey);
+      if (ask) await FlutterForegroundTask.removeData(key: _stoppedKey);
       final stopButton = await _stopButtonId();
       _check(
         'start',
