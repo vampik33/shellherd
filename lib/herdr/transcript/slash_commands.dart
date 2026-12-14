@@ -1514,45 +1514,39 @@ bool? yamlHasCollectionKey(String text) {
   // For each open collection: in a mapping, whether its next node is a
   // key; null in a sequence.
   final keyNext = <bool?>[];
-  // Whether each anchor, as last defined, is on a scalar.
-  final scalarAnchor = <String, bool>{};
+  // The anchors that, as last defined, are on a scalar.
+  final scalarAnchors = <String>{};
+  // Whether a node that starts here is a key that is a collection.
+  bool collectionKey({required bool collection}) {
+    final isKey = keyNext.lastOrNull;
+    if (isKey == null) return false;
+    keyNext.last = !isKey;
+    return isKey && collection;
+  }
+
   try {
     while (!parser.isDone) {
-      final event = parser.parse();
-      final type = event.type;
-      switch (type) {
-        case EventType.scalar ||
-            EventType.alias ||
-            EventType.sequenceStart ||
-            EventType.mappingStart:
-          if (keyNext.isNotEmpty && keyNext.last != null) {
-            final isKey = keyNext.last!;
-            final collection = switch (event) {
-              ScalarEvent() => false,
-              AliasEvent(:final name) => scalarAnchor[name] != true,
-              _ => true,
-            };
-            if (isKey && collection) return true;
-            keyNext.last = !isKey;
-          }
-          switch (event) {
-            case ScalarEvent(anchor: final anchor?):
-              scalarAnchor[anchor] = true;
-            case SequenceStartEvent(anchor: final anchor?) ||
-                MappingStartEvent(anchor: final anchor?):
-              scalarAnchor[anchor] = false;
-          }
-          if (type == EventType.sequenceStart) keyNext.add(null);
-          if (type == EventType.mappingStart) keyNext.add(true);
-          if (keyNext.length > _maxYamlDepth) return null;
-        case EventType.sequenceEnd || EventType.mappingEnd:
+      switch (parser.parse()) {
+        case ScalarEvent(:final anchor):
+          collectionKey(collection: false);
+          if (anchor != null) scalarAnchors.add(anchor);
+        case AliasEvent(:final name):
+          final collection = !scalarAnchors.contains(name);
+          if (collectionKey(collection: collection)) return true;
+        case SequenceStartEvent(:final anchor):
+          if (collectionKey(collection: true)) return true;
+          if (anchor != null) scalarAnchors.remove(anchor);
+          keyNext.add(null);
+        case MappingStartEvent(:final anchor):
+          if (collectionKey(collection: true)) return true;
+          if (anchor != null) scalarAnchors.remove(anchor);
+          keyNext.add(true);
+        case Event(type: EventType.sequenceEnd || EventType.mappingEnd):
           keyNext.removeLast();
-        case EventType.streamStart ||
-            EventType.streamEnd ||
-            EventType.documentStart ||
-            EventType.documentEnd:
+        case _:
           break;
       }
+      if (keyNext.length > _maxYamlDepth) return null;
     }
   } on Exception {
     // A YamlException, or a FormatException from a %YAML directive.

@@ -113,13 +113,14 @@ void main() {
       expect(parseFrontmatter('description: {a: b}'), isEmpty);
     });
 
-    String chained(int n, String tail) {
+    String chained(int n, String tail, {String a = 'a', bool name = true}) {
       // Each anchor is a list of two aliases of the one before.
-      final b = StringBuffer('name: ok\na0: &a0 [x]\n');
+      final b = StringBuffer(name ? 'name: ok\n' : '')
+        ..writeln('${a}0: &${a}0 [x]');
       for (var i = 1; i <= n; i++) {
-        b.writeln('a$i: &a$i [*a${i - 1}, *a${i - 1}]');
+        b.writeln('$a$i: &$a$i [*$a${i - 1}, *$a${i - 1}]');
       }
-      return '$b${tail.replaceAll('LAST', 'a$n')}';
+      return '$b${tail.replaceAll('LAST', '$a$n')}';
     }
 
     test('a key that is a collection or an alias takes no time', () {
@@ -308,9 +309,12 @@ void main() {
           'n$i: ${'[' * depth}a${']' * depth}\n',
           '${'? ' * depth}[n$i]\n',
           'n$i: [${'?[' * depth}a${']' * (depth + 1)}\n',
-          chained(5 + random.nextInt(17), '*LAST : n$i\n')
-              .replaceFirst('name: ok\n', '')
-              .replaceAll('a', 'a${i}_'),
+          chained(
+            5 + random.nextInt(17),
+            '*LAST : n$i\n',
+            a: 'a${i}_',
+            name: false,
+          ),
         ]);
       }
 
