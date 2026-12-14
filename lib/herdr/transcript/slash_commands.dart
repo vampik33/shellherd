@@ -1469,14 +1469,17 @@ const _maxListValue = 1000;
 /// A list of scalars becomes its items, each in brackets, cut at
 /// [_maxListValue] characters: `argument-hint: [file]` is YAML for a
 /// list. A nested list or a map has no value: aliases could make it huge.
-/// Where the YAML does not parse, as for `argument-hint: [a] [b]`, each
-/// `key: value` line counts, without its quotes.
+/// Where the YAML does not parse, as for `argument-hint: [a] [b]`, or
+/// could take long to ([_yamlCostly]), each `key: value` line counts,
+/// without its quotes.
 Map<String, String> parseFrontmatter(String text) {
   Object? yaml;
-  try {
-    yaml = loadYaml(text);
-  } on Exception {
-    yaml = null;
+  if (!_yamlCostly(text)) {
+    try {
+      yaml = loadYaml(text);
+    } on Exception {
+      yaml = null;
+    }
   }
   if (yaml is YamlMap) {
     return {
@@ -1492,6 +1495,43 @@ Map<String, String> parseFrontmatter(String text) {
         if (_frontmatterKeys.contains(m[1])) m[1]!: _unquote(m[2]!.trim()),
   };
 }
+
+/// Where a node, and so an indicator, can start: a line, whitespace, a
+/// flow collection or entry, or a flow value after a JSON-like key.
+const _nodeStart = r'''(^|[\s\[{,]|["'\]}]:)''';
+
+/// What could make a mapping key a collection or an alias: an explicit key,
+/// a flow collection or an alias before a colon, or a flow mapping, whose
+/// keys need no colon. Matched in the raw text, quotes and comments
+/// included, so that nothing hides there. A comment must run to its line's
+/// end: one that could end anywhere would let the match backtrack through
+/// every split of a run of `#`.
+final _maybeCollectionKey = RegExp(
+  _nodeStart +
+      r'\?(?=\s|$)|[\]}](?:\s|#[^\n]*\n)*:|' +
+      _nodeStart +
+      r'\*[^\s\[\]{},]*?\s*:|\{',
+  multiLine: true,
+);
+
+/// An alias, or text that could be one.
+final _maybeAlias = RegExp(_nodeStart + r'\*[^\s\[\]{},]', multiLine: true);
+
+/// What can nest a key in a key; the count bounds how deep they nest.
+final _keyNesting = RegExp(r'[\[{]|' + _nodeStart + r'\?(?=\s|$)', multiLine: true);
+
+/// How deep [parseFrontmatter] lets keys nest: a 10 KiB key nested 5 deep
+/// took about 0.15 s.
+const _maxKeyNesting = 6;
+
+/// Whether package:yaml (3.1.4) could take long to read [text]: it hashes
+/// each mapping key deeply, with no memo, twice for each key nested in a
+/// key and again through every alias, so a few lines can take minutes.
+/// Only a key that is a collection or an alias costs that.
+bool _yamlCostly(String text) =>
+    _maybeCollectionKey.hasMatch(text) &&
+    (_maybeAlias.hasMatch(text) ||
+        _keyNesting.allMatches(text).length > _maxKeyNesting);
 
 /// A scalar, or a list of scalars (null among them), as a string.
 String? _value(Object? value) {

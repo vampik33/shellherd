@@ -111,6 +111,111 @@ void main() {
       expect(parseFrontmatter('description: {a: b}'), isEmpty);
     });
 
+    String chained(int n, String tail) {
+      // Each anchor is a list of two aliases of the one before.
+      final b = StringBuffer('name: ok\na0: &a0 [x]\n');
+      for (var i = 1; i <= n; i++) {
+        b.writeln('a$i: &a$i [*a${i - 1}, *a${i - 1}]');
+      }
+      return '$b${tail.replaceAll('LAST', 'a$n')}';
+    }
+
+    test('a key that is a collection or an alias takes no time', () {
+      // package:yaml hashes each key deeply: twice per key nested in a key,
+      // and through every alias. Each of these took seconds.
+      final bombs = {
+        'explicit key': chained(21, '? *LAST\n: x\n'),
+        'alias key': chained(21, '*LAST : x\n'),
+        'flow key': chained(21, '[*LAST]: x\n'),
+        'tagged key': chained(21, '!!seq [*LAST]: x\n'),
+        'alias key in a flow map': chained(21, 'x: {*LAST : 1}\n'),
+        'nested alias key': chained(21, 'x:\n  *LAST : 1\n'),
+        'alias key in a sequence': chained(21, 'x:\n  - *LAST : 1\n'),
+        'alias after a JSON-like key': chained(21, '? {"k":*LAST}\n: x\n'),
+        'nested flow keys': 'name: ok\nx: ${'{' * 14}a: 1${'}' * 14}\n',
+        'nested explicit keys': 'name: ok\n${'? ' * 13}[x]\n',
+        // Not YAML's cost but that of telling which text could be costly.
+        'hashes after a bracket': 'name: ok\nx: ]${'#' * 16000}\n',
+        'hashes after an alias': 'name: ok\nx: *a${'#' * 16000}\n',
+      };
+      for (final MapEntry(key: what, value: text) in bombs.entries) {
+        final watch = Stopwatch()..start();
+        final front = parseFrontmatter(text);
+        expect(watch.elapsed, lessThan(const Duration(seconds: 1)), reason: what);
+        expect(front['name'], 'ok', reason: what);
+      }
+    });
+
+    test('a command with a question, tool patterns and a list stays YAML', () {
+      expect(
+        parseFrontmatter(
+          'description: >\n'
+          '  Commit? Stage and commit\n'
+          '  the changes.\n'
+          'allowed-tools: Bash(git add:*), Bash(git commit:*)\n'
+          'argument-hint: [message]',
+        ),
+        {
+          'description': 'Commit? Stage and commit the changes.\n',
+          'argument-hint': '[message]',
+        },
+      );
+    });
+
+    test('property: random frontmatter takes no time, and its keys come back', () {
+      final random = Random(7);
+      String pick(List<String> from) => from[random.nextInt(from.length)];
+      String word() => String.fromCharCodes(
+        List.generate(1 + random.nextInt(8), (_) => 97 + random.nextInt(26)),
+      );
+      // Quoted, so YAML and the line fallback read the same value.
+      String quoted() {
+        const chars = 'ab {}[]?*:#&!,-';
+        final text = String.fromCharCodes(
+          List.generate(
+            1 + random.nextInt(20),
+            (_) => chars.codeUnitAt(random.nextInt(chars.length)),
+          ),
+        ).trim();
+        return text.isEmpty ? 'x' : text;
+      }
+
+      String noise(int i) {
+        final depth = 1 + random.nextInt(16);
+        return pick([
+          'n$i: 12\n',
+          'n$i: [p, q]\n',
+          'n$i: &k$i [p, q]\nm$i: *k$i\n',
+          'n$i: {k: v}\n',
+          'n$i: ${'{' * depth}a: 1${'}' * depth}\n',
+          'n$i: ${'[' * depth}a${']' * depth}\n',
+          '${'? ' * depth}[n$i]\n',
+          chained(5 + random.nextInt(17), '*LAST : n$i\n')
+              .replaceFirst('name: ok\n', '')
+              .replaceAll('a', 'a${i}_'),
+        ]);
+      }
+
+      for (var round = 0; round < 300; round++) {
+        final name = word();
+        final description = quoted();
+        final hint = quoted();
+        final entries = [
+          'name: $name\n',
+          "description: '$description'\n",
+          'argument-hint: "$hint"\n',
+          for (var i = random.nextInt(4); i > 0; i--) noise(i),
+        ]..shuffle(random);
+        final text = entries.join();
+        final watch = Stopwatch()..start();
+        final front = parseFrontmatter(text);
+        expect(watch.elapsed, lessThan(const Duration(seconds: 1)), reason: text);
+        expect(front['name'], name, reason: text);
+        expect(front['description'], description, reason: text);
+        expect(front['argument-hint'], hint, reason: text);
+      }
+    });
+
     test('aliases make no long value, and take no time', () {
       // Each level is a list of ten aliases of the one before: 10^9 items.
       final yaml = StringBuffer(
