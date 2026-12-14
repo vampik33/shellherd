@@ -45,6 +45,17 @@ void main() {
     fail('opened');
   }
 
+  test('linksPaused follows pauseLinks and resumeLinks', () {
+    final c = connector();
+    final seen = <bool>[];
+    c.linksPaused.addListener(() => seen.add(c.linksPaused.value));
+    expect(c.linksPaused.value, isFalse);
+    c.pauseLinks();
+    c.resumeLinks();
+    expect(seen, [true, false]);
+    expect(c.unattended.linksPaused.value, isFalse);
+  });
+
   group('SshConnector before the network', () {
     for (final (what, content) in [
       ('is no JSON', 'x'),

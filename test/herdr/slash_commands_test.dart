@@ -338,6 +338,16 @@ void main() {
       }
     });
 
+    test('nesting that overflows the stack drops only its value', () async {
+      // 16 KiB on one line, as much as one read brings, overflows the
+      // stack of an isolate like the one the commands are parsed in.
+      for (final deep in ['[' * 16000, '[' * 8000 + ']' * 8000]) {
+        final text = 'argument-hint: [file]\ndescription: $deep';
+        final front = await Isolate.run(() => parseFrontmatter(text));
+        expect(front, containsPair('argument-hint', '[file]'));
+      }
+    });
+
     test('aliases make no long value, and take no time', () {
       // Each level is a list of ten aliases of the one before: 10^9 items.
       final yaml = StringBuffer(

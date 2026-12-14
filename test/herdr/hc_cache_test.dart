@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
@@ -20,12 +21,14 @@ void main() {
 
   Future<HcCache> start({
     Duration stallAfter = const Duration(minutes: 1),
+    ValueListenable<bool>? paused,
   }) async {
     cache = HcCache(
       client,
       onSnapshot: published.add,
       debounce: const Duration(milliseconds: 5),
       stallAfter: stallAfter,
+      paused: paused,
     );
     await cache.start();
     return cache;
@@ -94,6 +97,39 @@ void main() {
       hc.note('heartbeat');
     }
     expect(lost, isFalse);
+  });
+
+  test('silence while paused loses nothing', () async {
+    final paused = ValueNotifier(true);
+    await start(stallAfter: const Duration(milliseconds: 60), paused: paused);
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    hc.note('heartbeat');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(lost, isFalse);
+  });
+
+  test('a pause stops the deadline; a resume gives a full one', () async {
+    final paused = ValueNotifier(false);
+    await start(stallAfter: const Duration(milliseconds: 300), paused: paused);
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    paused.value = true;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    paused.value = false;
+    // The old deadline had 100 ms left; the new one has 300.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(lost, isFalse, reason: 'within the new deadline');
+    expect(await cache.lost, isA<HerdrTimeoutException>());
+  });
+
+  test('a close lets go of the pause', () async {
+    final paused = _Paused();
+    await start(paused: paused);
+    expect(paused.listened, isTrue);
+    await cache.close();
+    expect(paused.listened, isFalse);
   });
 
   test('the end of the subscription loses the link', () async {
@@ -267,4 +303,10 @@ void main() {
       expect(panes.map((p) => p.agentSession), everyElement(isNull));
     });
   });
+}
+
+class _Paused extends ValueNotifier<bool> {
+  _Paused() : super(false);
+
+  bool get listened => hasListeners;
 }

@@ -132,7 +132,8 @@ class OpenLink {
   /// needs no periodic read. herdr-core does not know an agent's Claude
   /// Code or Codex session: with [claudeSessions] and [codexSessions], the
   /// cache finds them. Spaces change through the Herdr app's window, over
-  /// [herdrApp]; without it they cannot.
+  /// [herdrApp]; without it they cannot. While [paused] holds, the cache
+  /// does not count silence as a lost link (see [HcCache.paused]).
   factory OpenLink.hc(
     HcClient client, {
     required Future<void> done,
@@ -144,6 +145,7 @@ class OpenLink {
     AgentSessionLookup? claudeSessions,
     AgentSessionLookup? codexSessions,
     SlashCommandLookup? slashCommands,
+    ValueListenable<bool>? paused,
   }) => OpenLink(
     api: HcPaneApi(client),
     control: HcSessionControl(client, herdrApp),
@@ -157,6 +159,7 @@ class OpenLink {
       debounce: debounce,
       claudeSessions: claudeSessions,
       codexSessions: codexSessions,
+      paused: paused,
     ),
     done: done,
     close: close,
@@ -278,6 +281,7 @@ LinkOpener sshLinkOpener(
               ? sshCodexSessionLookup(ssh, timeout: timeout)
               : null,
           herdrApp: herdrAppDrives(host) ? sshHerdrApp(ssh) : null,
+          paused: connector.linksPaused,
           done: ssh.done,
           close: ({broken = false}) {
             // The connection can serve on: its channels go with the link,
