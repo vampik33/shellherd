@@ -369,6 +369,10 @@ TranscriptTail? transcriptTailBody(List<int> output) {
     if (at.size < at.start) {
       throw const TranscriptRangeFailed('a start past the end');
     }
+    // The gzip's cap comes from this header: no more than the command reads.
+    if (at.size - at.start > transcriptFirstTail + 1) {
+      throw const TranscriptRangeFailed('a tail longer than the first read');
+    }
     return (
       size: at.size,
       start: at.start,
