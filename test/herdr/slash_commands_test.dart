@@ -183,11 +183,14 @@ void main() {
 
     test('nesting too deep is read line by line, in no time', () async {
       final text = 'description: ok\nx: ${'[' * 8000}${']' * 8000}\n';
-      final watch = Stopwatch()..start();
       // In an isolate like the one the commands are parsed in, whose
-      // stack this nesting overflows.
-      final front = await Isolate.run(() => parseFrontmatter(text));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+      // stack this nesting overflows. Timed there: the spawn is no part of
+      // the parse, and takes long with the whole suite running.
+      final (front, took) = await Isolate.run(() {
+        final watch = Stopwatch()..start();
+        return (parseFrontmatter(text), watch.elapsed);
+      });
+      expect(took, lessThan(const Duration(seconds: 1)));
       expect(front, {'description': 'ok'});
     });
 
