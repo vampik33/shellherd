@@ -762,7 +762,10 @@ class TranscriptStream {
     }
 
     try {
-      if (from == null) {
+      // A read that waited for the file showed all of it, with no mark to go
+      // on from: the next reads it all again, where a tail read would cut
+      // what the chat shows.
+      if (from == null && (kept == null || kept?.inode != null)) {
         // A read that starts over takes the end of the file from a tail
         // read, smaller on the wire, and then goes on from its last line.
         final tail = await _readTail(session);

@@ -88,9 +88,10 @@ class ServiceNotify implements NotifyControl {
     ).wait;
     final watch = hosts.any((h) => h.watched);
     if (!_synced) {
-      // The app started again: a Stop before it holds no more.
       _synced = true;
-      await FlutterForegroundTask.removeData(key: _stoppedKey);
+      // The app started again: a Stop before it holds no more. Not while the
+      // service runs: a Stop pressed now, as it ends, holds.
+      if (!running) await FlutterForegroundTask.removeData(key: _stoppedKey);
     }
     if (!watch) {
       if (running) _check('stop', await FlutterForegroundTask.stopService());

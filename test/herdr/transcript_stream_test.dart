@@ -1372,8 +1372,8 @@ void main() {
       expect(transcripts.last.from, isNull);
     });
 
-    test('a read that waited for the file takes tail reads again once a '
-        'line of it came', () async {
+    test('a read that waited for the file keeps its chat on the next read, '
+        'and later reads take tail reads again', () async {
       tailed.running = true;
       await until(() => transcripts.opened.isNotEmpty, 'the live read');
       transcripts.last
@@ -1384,12 +1384,19 @@ void main() {
       tailed.running = false;
       tailed.running = true;
       await until(() => transcripts.opened.length == 2, 'the next read');
-      expect(tails.asked, hasLength(2));
-      expect(transcripts.last.from, (
-        inode: '1',
-        line: lineStart(2),
-        offset: file.length,
-      ));
+      expect(tails.asked, hasLength(1), reason: 'a tail would cut the chat');
+      expect(transcripts.last.from, isNull);
+      transcripts.last.serve(file);
+      await until(() => tailed.live.value, 'live');
+      expect(shown(), hasLength(3));
+      // Another file under the mark: the read starts over, from a tail.
+      final other = transcriptFile([lines[0], lines[1], claudeUser('mX')]);
+      tails.files['s1'] = other;
+      tailed.running = false;
+      tailed.running = true;
+      await until(() => transcripts.opened.length == 3, 'the read after');
+      transcripts.last.serve(other);
+      await until(() => tails.asked.length == 2, 'a tail read');
     });
 
     test('a read that waited for the file and got none of it takes no '

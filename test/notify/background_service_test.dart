@@ -304,6 +304,21 @@ void main() {
       },
     );
 
+    test('a Stop pressed as the app starts holds', () async {
+      final handler = await started();
+      handler.onNotificationButtonPressed(
+        service.starts.single.buttons!.single.id,
+      );
+      await until(() => service.stops == 1, 'the stop');
+      // The app's first sync saw the service still ending.
+      service.running = true;
+      final notify = ServiceNotify(hosts);
+      await notify.sync();
+      service.running = false;
+      await notify.sync();
+      expect(service.starts, hasLength(1));
+    });
+
     test('a stop not by its button does not hold', () async {
       final handler = await started();
       final notify = ServiceNotify(hosts);

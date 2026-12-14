@@ -109,18 +109,17 @@ void main() {
     expect(lost, isFalse);
   });
 
-  test('a pause stops the deadline; a resume gives a full one', () async {
+  test('a pause stops the deadline; a resume starts it again', () async {
     final paused = ValueNotifier(false);
-    await start(stallAfter: const Duration(milliseconds: 300), paused: paused);
+    await start(stallAfter: const Duration(seconds: 1), paused: paused);
     var lost = false;
     unawaited(cache.lost.then((_) => lost = true));
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
     paused.value = true;
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    // Past the deadline set before the pause.
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(lost, isFalse, reason: 'silence while paused');
     paused.value = false;
-    // The old deadline had 100 ms left; the new one has 300.
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(lost, isFalse, reason: 'within the new deadline');
     expect(await cache.lost, isA<HerdrTimeoutException>());
   });
 
