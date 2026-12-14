@@ -25,24 +25,32 @@ class HerdrAppException implements Exception {
 
 /// A [HerdrAppRunner] over an SSH exec on the PC. The window must be open
 /// there: `herdr-app do` talks to it, not to herdr-core. A link that fails
-/// or does not answer is a [HerdrAppException] too.
+/// or does not answer is a [HerdrAppException] too. A command waits
+/// [timeout], one that starts a terminal [launchTimeout]: see
+/// [herdrAppTimeout].
 HerdrAppRunner sshHerdrApp(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 30),
+  Duration launchTimeout = const Duration(seconds: 50),
 }) => (command, args) async {
+  final wait = herdrAppTimeout(
+    command,
+    timeout: timeout,
+    launch: launchTimeout,
+  );
   final String out;
   final int? code;
   try {
     (out, code) = await sshExec(
       ssh,
       herdrAppCommand(command, args),
-      timeout,
+      wait,
       maxBytes: 64 * 1024,
       allowMalformed: true,
     );
   } on TimeoutException {
     throw HerdrAppException(
-      'The Herdr app did not answer within ${timeout.inSeconds} s. It may '
+      'The Herdr app did not answer within ${wait.inSeconds} s. It may '
       'have happened anyway.',
     );
   } on SSHError catch (e) {
@@ -52,6 +60,21 @@ HerdrAppRunner sshHerdrApp(
   }
   checkHerdrAppReply(out, code);
 };
+
+/// The commands that start a terminal: the window gives each 45 s (two
+/// folders, each with a shell to fall back to, at up to 10 s a call), and
+/// `herdr-app do` waits 5 s more for its reply.
+const _launches = {'space.new', 'tab.new', 'pane.split', 'terminal.open'};
+
+/// How long to wait for [command]: [launch] for one that starts a terminal,
+/// which must outlast the 50 s that `herdr-app do` waits for the window,
+/// so that a slow start does not read as lost and get tried again;
+/// [timeout] for the others.
+Duration herdrAppTimeout(
+  String command, {
+  required Duration timeout,
+  required Duration launch,
+}) => _launches.contains(command) ? launch : timeout;
 
 /// App commands are dotted words, such as `space.new`.
 final _command = RegExp(r'^[a-z_]+(\.[a-z_]+)*$');

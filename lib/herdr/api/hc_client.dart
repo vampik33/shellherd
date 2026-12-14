@@ -28,7 +28,8 @@ class HcClient {
 
   /// Dials the request channel and says `hello`. Throws a
   /// [HerdrConnectException] when the dial fails, and a
-  /// [HerdrProtocolException] for a core of another generation.
+  /// [HerdrProtocolException] for a core of another generation, which
+  /// refuses the `hello` with `unsupported_generation`.
   static Future<HcClient> connect(
     HerdrDialer dial, {
     Duration timeout = const Duration(seconds: 15),
@@ -36,9 +37,17 @@ class HcClient {
     const method = 'hello';
     final rpc = _Rpc(await openChannel(dial, timeout, method));
     try {
-      final hello = HcHello.fromJson(
-        await rpc.call(method, {'generation': generation}, timeout),
-      );
+      final Map<String, Object?> reply;
+      try {
+        reply = await rpc.call(method, {'generation': generation}, timeout);
+      } on HerdrApiException catch (e) {
+        if (e.code != 'unsupported_generation') rethrow;
+        throw HerdrProtocolException(
+          'herdr-core does not speak generation $generation, as this app '
+          'does: ${e.message}${e.hint == null ? '' : ' (${e.hint})'}',
+        );
+      }
+      final hello = HcHello.fromJson(reply);
       if (hello.generation != generation) {
         throw HerdrProtocolException(
           'herdr-core speaks generation ${hello.generation}, '
@@ -100,13 +109,13 @@ class HcClient {
   }
 
   /// The screen of [terminal] plus [lines] of history, as plain text.
-  Future<String> read(String terminal, {required int lines}) async {
-    final r = await _callAlone('terminal.read', {
-      'terminal': terminal,
-      'lines': lines,
-    }, timeout);
-    return jsonField<String>(r, 'text');
-  }
+  Future<HcRead> read(String terminal, {required int lines}) async =>
+      HcRead.fromJson(
+        await _callAlone('terminal.read', {
+          'terminal': terminal,
+          'lines': lines,
+        }, timeout),
+      );
 
   /// Presses key names such as `esc`, `enter`, `ctrl+c` or `a`, once a
   /// person on the PC has stopped typing for a moment.
@@ -193,7 +202,10 @@ class HcSubscription {
 }
 
 /// The herdr code for an error `kind` of herdr-core, where the app tells
-/// the two apart: a terminal that is gone, and a blocked program.
+/// the two apart: a terminal that is gone, and a blocked program. Other
+/// kinds stay as they are, such as `unavailable`: a terminal whose program
+/// herdr-core starts again, or has not heard started yet, takes no input
+/// for now.
 String herdrCodeOf(String kind) => switch (kind) {
   'not_found' || 'finished' => 'pane_not_found',
   'blocked' => 'agent_blocked',
@@ -281,17 +293,21 @@ class _Rpc {
     }
   }
 
-  /// `{"code": -32602, "message": "...", "data": {"kind": "invalid_params"}}`.
+  /// `{"code": -32602, "message": "...", "data": {"kind": "invalid_params",
+  /// "hint": "..."}}`.
   static HerdrApiException _apiException(
     String method,
     Map<String, Object?> error,
   ) {
     final data = error['data'];
-    final kind = data is Map<String, Object?> ? data['kind'] : null;
+    final (kind, hint) = data is Map<String, Object?>
+        ? (data['kind'], data['hint'])
+        : (null, null);
     return HerdrApiException(
       method,
       herdrCodeOf(kind is String ? kind : 'unknown'),
       error['message'] is String ? error['message']! as String : '',
+      hint: hint is String ? hint : null,
     );
   }
 

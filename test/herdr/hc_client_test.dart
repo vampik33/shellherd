@@ -31,7 +31,7 @@ void main() {
 
     test('reads and input go each on a channel of its own, closed after', () async {
       final client = await hc.connect();
-      expect(await client.read('t1', lines: 400), 'hello');
+      expect((await client.read('t1', lines: 400)).text, 'hello');
       await client.keys('t1', ['esc']);
       await client.send('t1', 'hi');
       await pumpEventQueue();
@@ -50,7 +50,7 @@ void main() {
       final send = client.send('t1', 'hi').then((_) => sent = true);
       await pumpEventQueue();
       await client.terminals();
-      expect(await client.read('t1', lines: 0), 'hello');
+      expect((await client.read('t1', lines: 0)).text, 'hello');
       expect(sent, isFalse);
       hc.holdSends!.complete();
       await send;
@@ -81,9 +81,37 @@ void main() {
     });
 
     test('a core of another generation is a protocol error', () async {
+      // It refuses the hello, with a hint.
       hc.generation = 2;
-      await expectLater(hc.connect(), throwsA(isA<HerdrProtocolException>()));
+      await expectLater(
+        hc.connect(),
+        throwsA(
+          isA<HerdrProtocolException>().having(
+            (e) => e.message,
+            'message',
+            contains('this core speaks generation 2'),
+          ),
+        ),
+      );
       expect(hc.dialer.channels.single.closed, isTrue);
+    });
+
+    test("an error keeps herdr-core's hint, and says it", () async {
+      final client = await hc.connect();
+      hc.errors['terminal.send'] = ['unavailable', 'invalid_params'];
+      hc.hints['unavailable'] = 'lost, waiting for its new shell';
+      Future<HerdrApiException> failure() => client
+          .send('t1', 'hi')
+          .then<HerdrApiException>(
+            (_) => fail('sent'),
+            onError: (Object e) => e as HerdrApiException,
+          );
+      final hinted = await failure();
+      expect(hinted.hint, 'lost, waiting for its new shell');
+      expect('$hinted', endsWith('fake (lost, waiting for its new shell)'));
+      final plain = await failure();
+      expect(plain.hint, isNull);
+      expect('$plain', endsWith('invalid_params: fake'));
     });
 
     test('a failed dial is a connect error', () async {
@@ -204,7 +232,7 @@ void main() {
       await ended.future;
       expect(notes, ['heartbeat', 'event']);
       // The request channel lives on.
-      expect(await client.read('t1', lines: 0), 'hello');
+      expect((await client.read('t1', lines: 0)).text, 'hello');
     });
 
     test('close releases the request channel', () async {
@@ -337,6 +365,53 @@ void main() {
       expect(hc.methods.skip(1), ['terminal.send']);
     });
   });
+  group('HcPaneApi.read', () {
+    late FakeHc hc;
+    late HcClient client;
+    late HcPaneApi api;
+
+    setUp(() async {
+      hc = FakeHc();
+      client = await hc.connect();
+      api = HcPaneApi(client);
+    });
+
+    tearDown(() => client.close());
+
+    Future<PaneText> history() =>
+        api.read('t1', source: ReadSource.recentUnwrapped, lines: 2000);
+
+    test('the history of a busy full-screen program waits for it', () async {
+      for (final why in ['working', 'blocked', 'error']) {
+        hc.historyRead = {'complete': false, 'how': 'screen', 'why': why};
+        final r = await history();
+        expect((r.text, r.historyWaits), ('hello', true), reason: why);
+      }
+    });
+
+    test('other reads do not wait', () async {
+      for (final fields in <Map<String, Object?>>[
+        {'complete': true, 'how': 'history'},
+        // Older than the scrollback keeps.
+        {'complete': false, 'how': 'history'},
+        {'complete': true, 'how': 'stitched'},
+        {'complete': false, 'how': 'stitched', 'why': 'gap'},
+        // A full-screen program it cannot scroll: only ever its screen.
+        {'complete': false, 'how': 'screen'},
+        // A core that says nothing more.
+        {},
+      ]) {
+        hc.historyRead = fields;
+        expect((await history()).historyWaits, isFalse, reason: '$fields');
+      }
+      // The screen alone asks for no history.
+      hc.historyRead = {'complete': false, 'how': 'screen', 'why': 'working'};
+      final screen = await api.read('t1', source: ReadSource.visible);
+      expect(screen.historyWaits, isFalse);
+      expect(hc.requests.last.$2['lines'], 0);
+    });
+  });
+
   group('HcPaneApi.markSeen', () {
     late FakeHc hc;
 

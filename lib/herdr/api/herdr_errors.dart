@@ -7,8 +7,9 @@ sealed class HerdrException implements Exception {
 ///
 /// Codes seen on herdr 0.9.5 include `pane_not_found`, `agent_not_found`,
 /// `agent_blocked`, `invalid_request` and, on a subscription, `events_lost`.
+/// herdr-core's errors come as these too (see `herdrCodeOf`).
 class HerdrApiException extends HerdrException {
-  const HerdrApiException(this.method, this.code, this.message);
+  const HerdrApiException(this.method, this.code, this.message, {this.hint});
 
   /// From the wire `error` object: `{"code": "...", "message": "..."}`.
   factory HerdrApiException.fromJson(String method, Map<String, Object?> e) =>
@@ -21,8 +22,15 @@ class HerdrApiException extends HerdrException {
   final String code;
   final String message;
 
+  /// What to do about it, where the server says: herdr-core's `data.hint`.
+  final String? hint;
+
   @override
-  String toString() => 'HerdrApiException($method): $code: $message';
+  String toString() {
+    final hint = this.hint;
+    final more = hint == null || hint.isEmpty ? '' : ' ($hint)';
+    return 'HerdrApiException($method): $code: $message$more';
+  }
 }
 
 /// herdr sent something this client cannot read: bad JSON, a wrong id, a

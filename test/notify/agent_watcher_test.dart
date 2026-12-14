@@ -150,6 +150,34 @@ void main() {
       );
     });
 
+    test('a sub-agent never alerts, and counts as gone', () {
+      final s = _snap({'w1:p1': 'blocked', 'w1:p2': 'done'});
+      final now = HerdrSnapshot(
+        version: s.version,
+        protocol: s.protocol,
+        workspaces: s.workspaces,
+        tabs: s.tabs,
+        panes: s.panes,
+        agents: [
+          for (final a in s.agents)
+            Agent(
+              paneId: a.paneId,
+              workspaceId: a.workspaceId,
+              tabId: a.tabId,
+              status: a.status,
+              agent: a.agent,
+              subAgent: a.paneId == 'w1:p2',
+            ),
+        ],
+      );
+      final c = agentChanges({
+        'w1:p1': AgentStatus.working,
+        'w1:p2': AgentStatus.blocked,
+      }, now);
+      expect([for (final a in c.show) a.paneId], ['w1:p1']);
+      expect(c.cancel, ['w1:p2']);
+    });
+
     test('does not alert again for the same status', () {
       final c = agentChanges({
         'w1:p1': AgentStatus.blocked,

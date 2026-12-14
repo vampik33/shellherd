@@ -18,7 +18,8 @@ shellherd is an independent project and is not affiliated with herdr.
   panes; a herdr pane's screen updates live as it changes.
 - A Claude Code or Codex agent in herdr or the Herdr app shows as a
   chat: its prompts, replies and tool calls, read from its transcript. Other panes show their text; scroll to its top to load older lines (herdr gives at
-  most 1000, the Herdr app up to 10,000). Thinking and tool calls are
+  most 1000, the Herdr app up to 10,000 of a shell's, and 1000 of a
+  full-screen program's, which it reads only while that program is idle). Thinking and tool calls are
   hidden until you show them with the switch in the chat's top bar; the
   app remembers your choice. A long conversation opens at its end; scroll
   up to load older messages.

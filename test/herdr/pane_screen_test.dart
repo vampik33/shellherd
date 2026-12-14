@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
+import 'package:shellherd/herdr/pane_history.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/herdr/ui/pane_screen.dart';
 import 'package:shellherd/herdr/ui/slash_menu.dart';
@@ -1581,6 +1582,51 @@ void main() {
         ),
       );
       expect(find.text('Reading the commands on the host…'), findsNothing);
+      await closeHc(tester);
+    });
+
+    testWidgets('the older lines of a busy program load once it is idle', (
+      tester,
+    ) async {
+      await openHc(tester);
+      int deeper() => [
+        for (final (m, p) in hc.requests)
+          if (m == 'terminal.read' && p['lines'] == historySteps.first) p,
+      ].length;
+      hc.historyRead = const {
+        'complete': false,
+        'how': 'screen',
+        'why': 'working',
+      };
+      const note = 'Older lines load once the agent is idle. Tap to try again.';
+      await untilFound(tester, find.text(note));
+      expect(deeper(), 0, reason: 'nothing asks while it is busy');
+      // A try while it is still busy says the same.
+      await tester.tap(find.text(note));
+      await until(tester, () => deeper() == 1, 'the try');
+      await settle(tester);
+      expect(find.text(note), findsOneWidget);
+      // Idle again: the next read brings the history.
+      hc
+        ..historyRead = const {'complete': true, 'how': 'stitched'}
+        ..text = 'older line\nhello';
+      await untilFound(tester, paneText('older line'));
+      expect(find.text(note), findsNothing);
+      await closeHc(tester);
+    });
+
+    testWidgets('text for a terminal that starts its program again stays', (
+      tester,
+    ) async {
+      await openHc(tester);
+      hc.errors['terminal.send'] = ['unavailable'];
+      await type(tester, 'precious');
+      await tester.tap(find.byTooltip('Send'));
+      await untilFound(
+        tester,
+        find.textContaining('This terminal is starting its program again.'),
+      );
+      expect(typed(tester), 'precious');
       await closeHc(tester);
     });
 

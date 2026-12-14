@@ -481,6 +481,13 @@ class _PaneScreenState extends State<PaneScreen> {
       'The agent is not running in this pane now. Your text was not sent.',
       null,
     ),
+    // herdr-core starts the program of a kept terminal again, or has not
+    // heard yet that it started.
+    HerdrApiException(code: 'unavailable') => (
+      'This terminal is starting its program again. Your text was not '
+          'sent; try again in a moment.',
+      '$e',
+    ),
     HerdrTimeoutException() || HerdrConnectionClosedException() => (
       'No answer from ${widget.server}. The input may have arrived anyway.',
       '$e',
@@ -708,6 +715,7 @@ class _PaneScreenState extends State<PaneScreen> {
           ? _ExactScreen(text)
           : _ReflowedText(
               text,
+              historyWaits: view.historyWaits,
               readHistory: _readHistory,
               screenRows: _paneSize()?.rows ?? 0,
             ),
@@ -716,7 +724,7 @@ class _PaneScreenState extends State<PaneScreen> {
 
   /// The pane's text with up to [lines] lines, for the text view's older
   /// lines.
-  Future<String> _readHistory(int lines) async {
+  Future<PaneText> _readHistory(int lines) async {
     final api = widget.connection.api;
     if (api == null) throw StateError('no link to ${widget.server}');
     return api.read(
@@ -928,18 +936,23 @@ class _Answers extends StatelessWidget {
 /// bottom. While the user reads further up, the text stays still; at the
 /// top of a text of [PanePoller.historyLines] lines, older lines load
 /// above, the steps of [historySteps] at a time, deeper in one load where
-/// a step finds none.
+/// a step finds none. While the program is busy and herdr-core gives only
+/// its screen ([PaneText.historyWaits]), they load once it is idle.
 class _ReflowedText extends StatefulWidget {
   const _ReflowedText(
     this.text, {
     required this.readHistory,
+    this.historyWaits = false,
     this.screenRows = 0,
   });
 
   final String text;
 
+  /// [text] is only the screen of a busy program.
+  final bool historyWaits;
+
   /// Reads the pane's text with up to the given number of lines.
-  final Future<String> Function(int lines) readHistory;
+  final Future<PaneText> Function(int lines) readHistory;
 
   /// The rows of the pane's screen: herdr counts the blank lines at its
   /// end in a read, but leaves them out of the text.
@@ -959,6 +972,9 @@ class _ReflowedTextState extends State<_ReflowedText> {
 
   /// The pane may have lines older than [_shown].
   var _older = false;
+
+  /// [_shown] is only the screen of a busy program.
+  var _shownWaits = false;
   var _earlier = EarlierLoad.idle;
 
   /// Bumped when [_shown] changes: a load for an older one is dropped.
@@ -966,14 +982,23 @@ class _ReflowedTextState extends State<_ReflowedText> {
 
   /// Shows [text], read with up to [depth] lines; [older] when it may
   /// not hold the oldest. A text with fewer lines than it asked for, by
-  /// more than [_ReflowedText.screenRows], holds them all.
-  void _show(String text, {int depth = PanePoller.historyLines, bool? older}) {
+  /// more than [_ReflowedText.screenRows], holds them all, unless it
+  /// [waits]: only the screen of a busy program came.
+  void _show(
+    String text, {
+    int depth = PanePoller.historyLines,
+    bool? older,
+    bool waits = false,
+  }) {
     _shownAs(
       text,
       parseAnsi(text),
       depth: depth,
-      older: older ?? _full('\n'.allMatches(text).length + 1, depth),
+      older:
+          waits || (older ?? _full('\n'.allMatches(text).length + 1, depth)),
     );
+    _shownWaits = waits;
+    if (waits) _earlier = EarlierLoad.later;
     while (_lines.isNotEmpty && _lines.last.children!.isEmpty) {
       _lines.removeLast();
     }
@@ -988,6 +1013,7 @@ class _ReflowedTextState extends State<_ReflowedText> {
   }) {
     _depth = depth;
     _older = older;
+    _shownWaits = false;
     _shown = text;
     _lines = lines;
     _earlier = EarlierLoad.idle;
@@ -999,7 +1025,8 @@ class _ReflowedTextState extends State<_ReflowedText> {
   /// hold the start of [_shown], or nothing before it, goes on to the next
   /// step; [_shown] never takes a read that does not hold its start. Where
   /// no step is left, or a short read holds nothing more, the older lines
-  /// are not loaded.
+  /// are not loaded. A read of only the screen of a busy program is no
+  /// answer: they load once it is idle.
   Future<void> _loadOlder() async {
     if (!_older || _earlier == EarlierLoad.loading) return;
     final version = _version;
@@ -1007,8 +1034,13 @@ class _ReflowedTextState extends State<_ReflowedText> {
     setState(() => _earlier = EarlierLoad.loading);
     for (final depth in historySteps.where((d) => d > _depth)) {
       try {
-        final read = await widget.readHistory(depth);
+        final reply = await widget.readHistory(depth);
         if (!mounted || version != _version) return;
+        if (reply.historyWaits) {
+          setState(() => _earlier = EarlierLoad.later);
+          return;
+        }
+        final read = reply.text;
         final readLines = read.split('\n');
         final full = _full(readLines.length, depth);
         final older = olderLines(shownLines, readLines);
@@ -1054,19 +1086,27 @@ class _ReflowedTextState extends State<_ReflowedText> {
   @override
   void initState() {
     super.initState();
-    _show(widget.text);
+    _show(widget.text, waits: widget.historyWaits);
     _scroll.addListener(_release);
   }
 
   @override
   void didUpdateWidget(_ReflowedText old) {
     super.didUpdateWidget(old);
-    if (widget.text != old.text && !_scrolledUp) _show(widget.text);
+    final changed =
+        widget.text != old.text || widget.historyWaits != old.historyWaits;
+    if (changed && !_scrolledUp) {
+      _show(widget.text, waits: widget.historyWaits);
+    }
   }
 
+  /// The widget has a read that [_shown] is not.
+  bool get _isNew =>
+      _shown != widget.text || _shownWaits != widget.historyWaits;
+
   void _release() {
-    if (_shown == widget.text || _scrolledUp) return;
-    setState(() => _show(widget.text));
+    if (!_isNew || _scrolledUp) return;
+    setState(() => _show(widget.text, waits: widget.historyWaits));
   }
 
   @override

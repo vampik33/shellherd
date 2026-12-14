@@ -106,6 +106,14 @@ class FakeHc {
   /// Error kinds to answer the next requests of a method with.
   final errors = <String, List<String>>{};
 
+  /// The `hint` of each error kind, where it has one.
+  final hints = <String, String>{};
+
+  /// What `terminal.read` says besides its text when history is asked
+  /// for, as for a busy full-screen program:
+  /// `{'complete': false, 'how': 'screen', 'why': 'working'}`.
+  Map<String, Object?> historyRead = const {'complete': true, 'how': 'history'};
+
   /// While set, `terminal.list` replies wait for it.
   Completer<void>? holdLists;
 
@@ -161,17 +169,26 @@ class FakeHc {
     methods.add(method);
     requests.add((method, params));
     if (silent.contains(method)) return;
+    void fail(String kind) => c.reply({
+      'jsonrpc': '2.0',
+      'id': id,
+      'error': {
+        'code': -32000,
+        'message': 'fake',
+        'data': {'kind': kind, 'hint': ?hints[kind]},
+      },
+    });
     final queued = errors[method];
     if (queued != null && queued.isNotEmpty) {
-      c.reply({
-        'jsonrpc': '2.0',
-        'id': id,
-        'error': {
-          'code': -32000,
-          'message': 'fake',
-          'data': {'kind': queued.removeAt(0)},
-        },
-      });
+      fail(queued.removeAt(0));
+      return;
+    }
+    // As herdr-core refuses a caller of another generation.
+    if (params['generation'] case final int g
+        when method == 'hello' && g != generation) {
+      hints['unsupported_generation'] ??=
+          'this core speaks generation $generation';
+      fail('unsupported_generation');
       return;
     }
     final Map<String, Object?> result;
@@ -197,7 +214,11 @@ class FakeHc {
       case 'doc.get':
         result = {'value': layout, 'version': layout == null ? 0 : 1};
       case 'terminal.read':
-        result = {'text': text, 'complete': true, 'how': 'screen'};
+        final history = (params['lines'] as int? ?? 0) > 0;
+        result = {
+          'text': text,
+          ...history ? historyRead : const {'complete': true, 'how': 'screen'},
+        };
       case 'terminal.keys':
         result = {'turn': 0};
       case 'terminal.label':

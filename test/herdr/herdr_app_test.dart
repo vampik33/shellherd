@@ -46,6 +46,20 @@ void main() {
     );
   }
 
+  test('a command that starts a terminal waits for the launch', () {
+    Duration wait(String command) => herdrAppTimeout(
+      command,
+      timeout: const Duration(seconds: 30),
+      launch: const Duration(seconds: 50),
+    );
+    for (final command in ['space.new', 'tab.new', 'pane.split', 'terminal.open']) {
+      expect(wait(command), const Duration(seconds: 50), reason: command);
+    }
+    for (final command in ['space.close', 'tab.close', 'terminal.kill']) {
+      expect(wait(command), const Duration(seconds: 30), reason: command);
+    }
+  });
+
   group('herdrAppCommand', () {
     test('runs herdr-app do with the arguments as one JSON object', () async {
       await fakeApp('${dir.path}/bin/herdr-app');
@@ -166,7 +180,11 @@ void main() {
 
     test('no answer says that it may have happened anyway', () async {
       await expectLater(
-        sshHerdrApp(_Ssh(null), timeout: const Duration(seconds: 1))(
+        sshHerdrApp(
+          _Ssh(null),
+          timeout: const Duration(seconds: 1),
+          launchTimeout: const Duration(seconds: 1),
+        )(
           'space.new',
           {'name': 'api'},
         ),

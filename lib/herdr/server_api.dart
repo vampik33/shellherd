@@ -8,6 +8,20 @@ import 'agent_kind.dart';
 import 'api/herdr_client.dart';
 import 'herdr_app.dart';
 
+/// What a read of a pane gave.
+class PaneText {
+  const PaneText(this.text, {this.historyWaits = false});
+
+  /// With escape sequences where the server keeps them.
+  final String text;
+
+  /// History was asked for, but only the screen came, because the program
+  /// is busy: herdr-core reads a full-screen program's history by scrolling
+  /// it, which it does not while the program works, is blocked or has an
+  /// error. A read once it is idle can bring it.
+  final bool historyWaits;
+}
+
 /// What a pane screen asks of the server: its text, and input to it.
 ///
 /// Errors are [HerdrException]s; a pane that is gone is a
@@ -15,9 +29,12 @@ import 'herdr_app.dart';
 /// with `agent_blocked`.
 abstract interface class PaneApi {
   /// The text of [paneId]: the visible screen for [ReadSource.visible],
-  /// else the screen with up to [lines] of history. With escape sequences
-  /// where the server keeps them.
-  Future<String> read(String paneId, {required ReadSource source, int? lines});
+  /// else the screen with up to [lines] of history.
+  Future<PaneText> read(
+    String paneId, {
+    required ReadSource source,
+    int? lines,
+  });
 
   /// Presses key names such as `esc`, `enter` or `ctrl+c`.
   Future<void> keys(String paneId, List<String> keys);
@@ -330,15 +347,17 @@ class HerdrPaneApi implements PaneApi {
   final HerdrClient _client;
 
   @override
-  Future<String> read(
+  Future<PaneText> read(
     String paneId, {
     required ReadSource source,
     int? lines,
-  }) => _client.paneRead(
-    paneId,
-    source: source,
-    format: ReadFormat.ansi,
-    lines: lines,
+  }) async => PaneText(
+    await _client.paneRead(
+      paneId,
+      source: source,
+      format: ReadFormat.ansi,
+      lines: lines,
+    ),
   );
 
   @override
@@ -371,14 +390,15 @@ class HcPaneApi implements PaneApi {
   final HcClient _client;
 
   @override
-  Future<String> read(
+  Future<PaneText> read(
     String paneId, {
     required ReadSource source,
     int? lines,
-  }) => _client.read(
-    paneId,
-    lines: source == ReadSource.visible ? 0 : lines ?? 0,
-  );
+  }) async {
+    final asked = source == ReadSource.visible ? 0 : lines ?? 0;
+    final r = await _client.read(paneId, lines: asked);
+    return PaneText(r.text, historyWaits: r.historyWaits);
+  }
 
   @override
   Future<void> keys(String paneId, List<String> keys) =>
