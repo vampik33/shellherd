@@ -8,6 +8,7 @@ import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/ssh/ssh_exec.dart';
+import 'package:yaml/yaml.dart';
 
 /// A record of the command's output.
 String _rec(String kind, String path, [String content = '']) => [
@@ -110,6 +111,263 @@ void main() {
     test('a nested list or a map gives no value', () {
       expect(parseFrontmatter('argument-hint: [[a, b], c]'), isEmpty);
       expect(parseFrontmatter('description: {a: b}'), isEmpty);
+    });
+
+    String chained(int n, String tail, {String a = 'a', bool name = true}) {
+      // Each anchor is a list of two aliases of the one before.
+      final b = StringBuffer(name ? 'name: ok\n' : '')
+        ..writeln('${a}0: &${a}0 [x]');
+      for (var i = 1; i <= n; i++) {
+        b.writeln('$a$i: &$a$i [*$a${i - 1}, *$a${i - 1}]');
+      }
+      return '$b${tail.replaceAll('LAST', '$a$n')}';
+    }
+
+    test('a key that is a collection or an alias takes no time', () {
+      // package:yaml hashes each key deeply: twice per key nested in a key,
+      // and through every alias. Each of these took seconds.
+      final bombs = {
+        'explicit key': chained(21, '? *LAST\n: x\n'),
+        'alias key': chained(21, '*LAST : x\n'),
+        'flow key': chained(21, '[*LAST]: x\n'),
+        'tagged key': chained(21, '!!seq [*LAST]: x\n'),
+        'alias key in a flow map': chained(21, 'x: {*LAST : 1}\n'),
+        'nested alias key': chained(21, 'x:\n  *LAST : 1\n'),
+        'alias key in a sequence': chained(21, 'x:\n  - *LAST : 1\n'),
+        'alias after a JSON-like key': chained(21, '? {"k":*LAST}\n: x\n'),
+        'nested flow keys': 'name: ok\nx: ${'{' * 14}a: 1${'}' * 14}\n',
+        'nested explicit keys': 'name: ok\n${'? ' * 13}[x]\n',
+        // Not YAML's cost but that of the parse that looks for such keys.
+        'hashes after a bracket': 'name: ok\nx: ]${'#' * 16000}\n',
+        'hashes after an alias': 'name: ok\nx: *a${'#' * 16000}\n',
+        'compact key in a flow sequence': chained(21, 'x: [?[*LAST]]\n'),
+        'nested compact keys': 'name: ok\nx: [${'?[' * 14}a${']' * 15}\n',
+        'brackets and hashes in a comment': 'name: ok\nx: y #${']#' * 8000}\n',
+      };
+      for (final MapEntry(key: what, value: text) in bombs.entries) {
+        final watch = Stopwatch()..start();
+        final front = parseFrontmatter(text);
+        expect(watch.elapsed, lessThan(const Duration(seconds: 1)), reason: what);
+        expect(front['name'], 'ok', reason: what);
+      }
+    });
+
+    test('a command with a question, tool patterns and a list stays YAML', () {
+      expect(
+        parseFrontmatter(
+          'description: >\n'
+          '  Commit? Stage and commit\n'
+          '  the changes.\n'
+          'allowed-tools: Bash(git add:*), Bash(git commit:*)\n'
+          'argument-hint: [message]',
+        ),
+        {
+          'description': 'Commit? Stage and commit the changes.\n',
+          'argument-hint': '[message]',
+        },
+      );
+    });
+
+    test('an alias of a scalar as a key keeps the frontmatter YAML', () {
+      expect(
+        parseFrontmatter(
+          'a: &n other\n'
+          '*n : x\n'
+          'user-invocable: false # background only\n'
+          'description: >-\n'
+          '  folded',
+        ),
+        {'user-invocable': 'false', 'description': 'folded'},
+      );
+    });
+
+    test('brackets nested 8000 deep take no time to look at', () {
+      for (final (open, close) in [
+        ('[', ']'),
+        ('{a: ', '}'),
+        ('[{a: ', '}]'),
+      ]) {
+        final text = 'description: ok\nx: ${open * 8000}1${close * 8000}\n';
+        final watch = Stopwatch()..start();
+        expect(yamlHasCollectionKey(text), isNull, reason: open);
+        // The parse took 0.7 s for 8000 [ before the bracket count.
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(milliseconds: 100)),
+          reason: open,
+        );
+      }
+    });
+
+    test(
+      'brackets nested deep in a quoted value only read it line by line',
+      () {
+        final value = '${'[' * 100}x';
+        expect(parseFrontmatter('description: "$value"\nname: ok'), {
+          'description': value,
+          'name': 'ok',
+        });
+      },
+    );
+
+    test('nesting too deep is read line by line, in no time', () async {
+      final text = 'description: ok\nx: ${'[' * 8000}${']' * 8000}\n';
+      // In an isolate like the one the commands are parsed in, whose
+      // stack this nesting overflows. Timed there: the spawn is no part of
+      // the parse, and takes long with the whole suite running.
+      final (front, took) = await Isolate.run(() {
+        final watch = Stopwatch()..start();
+        return (parseFrontmatter(text), watch.elapsed);
+      });
+      expect(took, lessThan(const Duration(seconds: 1)));
+      expect(front, {'description': 'ok'});
+    });
+
+    test('property: the walk finds exactly the keys that are collections or '
+        'their aliases', () {
+      final random = Random(11);
+      for (var round = 0; round < 500; round++) {
+        var n = 0; // every scalar differs, so no plain key repeats
+        // Each anchor, and whether it is on a scalar.
+        final anchors = <String, bool>{};
+        var collectionKey = false;
+        // An alias of a scalar as a key can repeat a key: loadYaml then
+        // fails on the duplicate, which is not the walk's to judge.
+        var scalarAliasKey = false;
+        String scalar() {
+          final s = 's${n++}';
+          if (random.nextInt(4) > 0) return s;
+          anchors[s] = true;
+          return '&$s $s';
+        }
+
+        String anchored(String collection) {
+          if (random.nextInt(4) > 0) return collection;
+          final a = 'c${n++}';
+          anchors[a] = false;
+          return '&$a $collection';
+        }
+
+        late String Function(int depth) node;
+        String key(int depth) {
+          final r = random.nextInt(8);
+          if (r == 0 && anchors.isNotEmpty) {
+            final a = anchors.keys.elementAt(random.nextInt(anchors.length));
+            if (anchors[a]!) {
+              scalarAliasKey = true;
+            } else {
+              collectionKey = true;
+            }
+            return '*$a ';
+          }
+          if (r == 1 && depth > 0) {
+            collectionKey = true;
+            return '[${node(depth - 1)}]';
+          }
+          if (r == 2 && depth > 0) {
+            collectionKey = true;
+            return '{${scalar()}: ${node(depth - 1)}}';
+          }
+          return scalar();
+        }
+
+        node = (depth) {
+          switch (depth == 0 ? 0 : random.nextInt(7)) {
+            case 1:
+              final items = List.generate(
+                random.nextInt(3),
+                (_) => node(depth - 1),
+              );
+              return anchored('[${items.join(', ')}]');
+            case 2:
+              final entries = List.generate(
+                random.nextInt(3),
+                (_) => '${key(depth)}: ${node(depth - 1)}',
+              );
+              return anchored('{${entries.join(', ')}}');
+            case 3: // a pair in a sequence, with an explicit key
+              return '[? ${key(depth)} : ${node(depth - 1)}]';
+            case 4: // its compact form, with no value
+              collectionKey = true;
+              return '[?[${node(depth - 1)}]]';
+            case 5 when anchors.isNotEmpty:
+              return '*${anchors.keys.elementAt(random.nextInt(anchors.length))}';
+            default:
+              return scalar();
+          }
+        };
+        final lines = [
+          for (var i = 1 + random.nextInt(5); i > 0; i--)
+            switch (random.nextInt(4)) {
+              0 => '? ${key(3)}\n: ${node(3)}',
+              1 => '${key(3)}: ${node(3)}',
+              _ => '${scalar()}: ${node(3)}',
+            },
+        ];
+        final text = '${lines.join('\n')}\n';
+        expect(yamlHasCollectionKey(text), collectionKey, reason: text);
+        if (!collectionKey && !scalarAliasKey) {
+          expect(() => loadYaml(text), returnsNormally, reason: text);
+        }
+      }
+    });
+
+    test('property: random frontmatter takes no time, and its keys come back', () {
+      final random = Random(7);
+      String pick(List<String> from) => from[random.nextInt(from.length)];
+      String word() => String.fromCharCodes(
+        List.generate(1 + random.nextInt(8), (_) => 97 + random.nextInt(26)),
+      );
+      // Quoted, so YAML and the line fallback read the same value.
+      String quoted() {
+        const chars = 'ab {}[]?*:#&!,-';
+        final text = String.fromCharCodes(
+          List.generate(
+            1 + random.nextInt(20),
+            (_) => chars.codeUnitAt(random.nextInt(chars.length)),
+          ),
+        ).trim();
+        return text.isEmpty ? 'x' : text;
+      }
+
+      String noise(int i) {
+        final depth = 1 + random.nextInt(16);
+        return pick([
+          'n$i: 12\n',
+          'n$i: [p, q]\n',
+          'n$i: &k$i [p, q]\nm$i: *k$i\n',
+          'n$i: {k: v}\n',
+          'n$i: ${'{' * depth}a: 1${'}' * depth}\n',
+          'n$i: ${'[' * depth}a${']' * depth}\n',
+          '${'? ' * depth}[n$i]\n',
+          'n$i: [${'?[' * depth}a${']' * (depth + 1)}\n',
+          chained(
+            5 + random.nextInt(17),
+            '*LAST : n$i\n',
+            a: 'a${i}_',
+            name: false,
+          ),
+        ]);
+      }
+
+      for (var round = 0; round < 300; round++) {
+        final name = word();
+        final description = quoted();
+        final hint = quoted();
+        final entries = [
+          'name: $name\n',
+          "description: '$description'\n",
+          'argument-hint: "$hint"\n',
+          for (var i = random.nextInt(4); i > 0; i--) noise(i),
+        ]..shuffle(random);
+        final text = entries.join();
+        final watch = Stopwatch()..start();
+        final front = parseFrontmatter(text);
+        expect(watch.elapsed, lessThan(const Duration(seconds: 1)), reason: text);
+        expect(front['name'], name, reason: text);
+        expect(front['description'], description, reason: text);
+        expect(front['argument-hint'], hint, reason: text);
+      }
     });
 
     test('nesting that overflows the stack drops only its value', () async {
@@ -219,6 +477,46 @@ void main() {
         _rec('user-skill', '/c/skills/x/README.md'),
       ].join('\n');
       expect(_names(parseSlashCommands(out)), ['named', 'other']);
+    });
+
+    test('braces in a folded description and a tool pattern keep the '
+        'frontmatter YAML', () {
+      final out = [
+        _rec(
+          'user-skill',
+          '/c/skills/diff/SKILL.md',
+          'description: >-\n'
+              '  Show the diff of {path}.\n'
+              'allowed-tools: Bash(git diff *)',
+        ),
+        _rec(
+          'user-skill',
+          '/c/skills/bg/SKILL.md',
+          'description: >-\n'
+              '  Runs on {path}.\n'
+              'allowed-tools: Bash(git diff *)\n'
+              'user-invocable: false # background only',
+        ),
+      ].join('\n');
+      expect(parseSlashCommands(out), const [
+        SlashCommand('diff', description: 'Show the diff of {path}.'),
+      ]);
+    });
+
+    test('a malformed YAML directive drops nothing but its own values', () {
+      final out = [
+        _rec('user-skill', '/c/skills/a/SKILL.md', 'description: one'),
+        _rec(
+          'user-skill',
+          '/c/skills/b/SKILL.md',
+          '%YAML 1.99999999999999999999999\n---\ndescription: two',
+        ),
+        _rec('user-skill', '/c/skills/c/SKILL.md', 'description: three'),
+      ].join('\n');
+      final commands = parseSlashCommands(out);
+      expect(_names(commands), ['a', 'b', 'c']);
+      expect(commands.first.description, 'one');
+      expect(commands.last.description, 'three');
     });
 
     test('names Claude Code does not take are dropped', () {

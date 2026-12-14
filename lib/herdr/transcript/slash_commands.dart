@@ -47,6 +47,12 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:toml/toml.dart';
+// The parser's events, which package:yaml does not export: see
+// [yamlHasCollectionKey].
+// ignore: implementation_imports
+import 'package:yaml/src/event.dart';
+// ignore: implementation_imports
+import 'package:yaml/src/parser.dart';
 import 'package:yaml/yaml.dart';
 
 import '../../ssh/ssh_exec.dart';
@@ -1469,15 +1475,18 @@ const _maxListValue = 1000;
 /// A list of scalars becomes its items, each in brackets, cut at
 /// [_maxListValue] characters: `argument-hint: [file]` is YAML for a
 /// list. A nested list or a map has no value: aliases could make it huge.
-/// Where the YAML does not parse, as for `argument-hint: [a] [b]`, each
-/// `key: value` line counts, without its quotes.
+/// Where the YAML does not parse, as for `argument-hint: [a] [b]`, or
+/// has a key that is a collection or its alias ([yamlHasCollectionKey]),
+/// each `key: value` line counts, without its quotes.
 Map<String, String> parseFrontmatter(String text) {
   Object? yaml;
-  try {
-    yaml = loadYaml(text);
-  } on Object {
-    // A deep nesting overflows the stack: an Error, not an Exception.
-    yaml = null;
+  if (yamlHasCollectionKey(text) == false) {
+    try {
+      yaml = loadYaml(text);
+    } on Object {
+      // A deep nesting overflows the stack: an Error, not an Exception.
+      yaml = null;
+    }
   }
   if (yaml is YamlMap) {
     return {
@@ -1492,6 +1501,82 @@ Map<String, String> parseFrontmatter(String text) {
       if (_keyLine.firstMatch(l) case final m?)
         if (_frontmatterKeys.contains(m[1])) m[1]!: _unquote(m[2]!.trim()),
   };
+}
+
+/// Whether a mapping in [text] has a key that is a collection, or an
+/// alias of one, as package:yaml (3.1.4) parses it; null where [text] does
+/// not parse or nests deeper than [_maxYamlDepth]. Loading such a key
+/// hashes it deeply, with no memo: twice for each key nested in a key, and
+/// again through every alias, so a few lines can take minutes. The parse
+/// stops at the first nesting too deep, and does not start where brackets
+/// nest deeper ([_bracketsTooDeep]): it takes linear time.
+@visibleForTesting
+bool? yamlHasCollectionKey(String text) {
+  if (_bracketsTooDeep(text)) return null;
+  final parser = Parser(text);
+  // For each open collection: in a mapping, whether its next node is a
+  // key; null in a sequence.
+  final keyNext = <bool?>[];
+  // The anchors that, as last defined, are on a scalar.
+  final scalarAnchors = <String>{};
+  // Whether a node that starts here is a key that is a collection.
+  bool collectionKey({required bool collection}) {
+    final isKey = keyNext.lastOrNull;
+    if (isKey == null) return false;
+    keyNext.last = !isKey;
+    return isKey && collection;
+  }
+
+  try {
+    while (!parser.isDone) {
+      switch (parser.parse()) {
+        case ScalarEvent(:final anchor):
+          collectionKey(collection: false);
+          if (anchor != null) scalarAnchors.add(anchor);
+        case AliasEvent(:final name):
+          final collection = !scalarAnchors.contains(name);
+          if (collectionKey(collection: collection)) return true;
+        case SequenceStartEvent(:final anchor):
+          if (collectionKey(collection: true)) return true;
+          if (anchor != null) scalarAnchors.remove(anchor);
+          keyNext.add(null);
+        case MappingStartEvent(:final anchor):
+          if (collectionKey(collection: true)) return true;
+          if (anchor != null) scalarAnchors.remove(anchor);
+          keyNext.add(true);
+        case Event(type: EventType.sequenceEnd || EventType.mappingEnd):
+          keyNext.removeLast();
+        case _:
+          break;
+      }
+      if (keyNext.length > _maxYamlDepth) return null;
+    }
+  } on Exception {
+    // A YamlException, or a FormatException from a %YAML directive.
+    return null;
+  }
+  return false;
+}
+
+/// How deep [yamlHasCollectionKey] lets frontmatter nest. The loader
+/// recurses for each level, and overflows the stack of the isolate the
+/// commands are parsed in some thousands deep.
+const _maxYamlDepth = 64;
+
+/// Whether `[` and `{` nest deeper than [_maxYamlDepth] in [text], counted
+/// in the raw text, those in quotes and comments too. package:yaml's
+/// scanner (3.1.4) takes time that grows with the square of a nesting of
+/// `[` before the parser gives its first event: some 0.7 s at 8000 deep.
+bool _bracketsTooDeep(String text) {
+  var depth = 0;
+  for (final c in text.codeUnits) {
+    if (c == 0x5B || c == 0x7B) {
+      if (++depth > _maxYamlDepth) return true;
+    } else if ((c == 0x5D || c == 0x7D) && depth > 0) {
+      depth--;
+    }
+  }
+  return false;
 }
 
 /// A scalar, or a list of scalars (null among them), as a string.
