@@ -2,8 +2,22 @@ import 'dart:async';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shellherd/herdr/api/herdr_client.dart';
+import 'package:shellherd/herdr/api/herdr_errors.dart';
 import 'package:shellherd/herdr/herdr_link.dart';
+
+/// Refuses every exec channel, as sshd does past its MaxSessions.
+class _RefusingClient implements SSHClient {
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) async => throw SSHChannelOpenError(2, 'open failed');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   group('herdrSocketPath', () {
@@ -44,6 +58,19 @@ void main() {
         );
       }
     });
+  });
+
+  test('a refused lookup exec is not a socket that no server listens on', () {
+    // A channel open error as the cause reads as no server (LinkNoServer),
+    // which the screen does not retry; the exec said nothing of herdr.
+    expect(
+      remoteDir(_RefusingClient(), r'$HOME', what: 'dir', timeout: const Duration(seconds: 5)),
+      throwsA(
+        isA<HerdrConnectException>()
+            .having((e) => e.cause, 'cause', isNot(isA<SSHChannelOpenError>()))
+            .having((e) => '$e', 'text', contains('open failed')),
+      ),
+    );
   });
 
   group('herdrSocketLookup', () {

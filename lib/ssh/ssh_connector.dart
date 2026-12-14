@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 
+import '../bounded_open.dart';
 import '../timing.dart';
 import 'host.dart';
 import 'key_store.dart';
@@ -85,13 +86,17 @@ class SshConnector {
 
   /// The liveness of each open connection.
   final _open = <LinkLiveness>{};
-  var _paused = false;
+  final _paused = ValueNotifier(false);
+
+  /// Whether [pauseLinks] holds the connections now. A link with its own
+  /// deadline over one of them follows it too (see [HcCache]).
+  ValueListenable<bool> get linksPaused => _paused;
 
   /// Stops judging the open connections, and those opened later, until
   /// [resumeLinks]: while the app is in the background, Android can freeze
   /// it, and the screens that use them are not seen.
   void pauseLinks() {
-    _paused = true;
+    _paused.value = true;
     for (final liveness in _open) {
       liveness.pause();
     }
@@ -99,7 +104,7 @@ class SshConnector {
 
   /// Judges the connections again, and pings each at once.
   void resumeLinks() {
-    _paused = false;
+    _paused.value = false;
     for (final liveness in [..._open]) {
       liveness.resume();
     }
@@ -208,7 +213,12 @@ class SshConnector {
     final Socket socket;
     final watch = Stopwatch()..start();
     try {
-      socket = await Socket.connect(host.address, host.port, timeout: timeout);
+      // The connect timeout may not cover the name lookup.
+      socket = await boundedOpen(
+        Socket.connect(host.address, host.port, timeout: timeout),
+        timeout,
+        (late) => late.destroy(),
+      );
     } catch (e) {
       logTiming('${host.label}: tcp connect', watch, failed: true);
       throw SshNetworkException(host, e);
@@ -292,7 +302,7 @@ class SshConnector {
             .catchError((Object _) {}),
       );
       watched.start();
-      if (_paused) watched.pause();
+      if (_paused.value) watched.pause();
       return client;
     } on SSHAuthFailError catch (e) {
       logTiming('${host.label}: ssh login', watch, failed: true);

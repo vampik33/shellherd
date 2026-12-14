@@ -1372,6 +1372,46 @@ void main() {
       expect(transcripts.last.from, isNull);
     });
 
+    test('a read that waited for the file keeps its chat on the next read, '
+        'and later reads take tail reads again', () async {
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      transcripts.last
+        ..header(0, inode: '-')
+        ..bytes(file);
+      await until(() => shown()?.length == 3, 'the chat');
+      tails.files['s1'] = file;
+      tailed.running = false;
+      tailed.running = true;
+      await until(() => transcripts.opened.length == 2, 'the next read');
+      expect(tails.asked, hasLength(1), reason: 'a tail would cut the chat');
+      expect(transcripts.last.from, isNull);
+      transcripts.last.serve(file);
+      await until(() => tailed.live.value, 'live');
+      expect(shown(), hasLength(3));
+      // Another file under the mark: the read starts over, from a tail.
+      final other = transcriptFile([lines[0], lines[1], claudeUser('mX')]);
+      tails.files['s1'] = other;
+      tailed.running = false;
+      tailed.running = true;
+      await until(() => transcripts.opened.length == 3, 'the read after');
+      transcripts.last.serve(other);
+      await until(() => tails.asked.length == 2, 'a tail read');
+    });
+
+    test('a read that waited for the file and got none of it takes no '
+        'tail read again', () async {
+      tailed.running = true;
+      await until(() => transcripts.opened.isNotEmpty, 'the live read');
+      transcripts.last.header(0, inode: '-');
+      await until(() => tailed.live.value, 'live');
+      tailed.running = false;
+      tailed.running = true;
+      await until(() => transcripts.opened.length == 2, 'the next read');
+      expect(tails.asked, hasLength(1), reason: 'one exec a retry');
+      expect(transcripts.last.from, isNull);
+    });
+
     test('a file changed since the tail read starts over', () async {
       tails.files['s1'] = file;
       tailed.running = true;

@@ -650,8 +650,9 @@ class TranscriptStream {
 
   /// The session of a tail read that brought no line to go on from (no
   /// file yet, a failure, a last record longer than the tail): its reads
-  /// take the end with the rest until the session or the link changes,
-  /// so that a retry costs one exec, not two.
+  /// take the end with the rest until the session or the link changes, or
+  /// a read that waited for the file gets a line of it, so that a retry
+  /// costs one exec, not two.
   TranscriptSession? _noTails;
 
   /// The tail read on its way, see [_readTail].
@@ -751,13 +752,20 @@ class TranscriptStream {
               ? null
               : (inode: inode, line: lineStart, offset: start + received)
           ..line = bytes ?? const [];
+      } else if (bytes != null && _noTails == session) {
+        // The read waited for the file, which is there now: a read that
+        // starts over can take its end from a tail read again.
+        _noTails = null;
       }
       // Awaiting this lets other work run: a stop, too.
       return current();
     }
 
     try {
-      if (from == null) {
+      // A read that waited for the file showed all of it, with no mark to go
+      // on from: the next reads it all again, where a tail read would cut
+      // what the chat shows.
+      if (from == null && (kept == null || kept?.inode != null)) {
         // A read that starts over takes the end of the file from a tail
         // read, smaller on the wire, and then goes on from its last line.
         final tail = await _readTail(session);
