@@ -1476,7 +1476,7 @@ const _maxListValue = 1000;
 /// [_maxListValue] characters: `argument-hint: [file]` is YAML for a
 /// list. A nested list or a map has no value: aliases could make it huge.
 /// Where the YAML does not parse, as for `argument-hint: [a] [b]`, or
-/// has a key that is a collection or an alias ([yamlHasCollectionKey]),
+/// has a key that is a collection or its alias ([yamlHasCollectionKey]),
 /// each `key: value` line counts, without its quotes.
 Map<String, String> parseFrontmatter(String text) {
   Object? yaml;
@@ -1502,20 +1502,24 @@ Map<String, String> parseFrontmatter(String text) {
   };
 }
 
-/// Whether a mapping in [text] has a key that is a collection or an
-/// alias, as package:yaml (3.1.4) parses it; null where [text] does not
-/// parse. Loading such a key hashes it deeply, with no memo: twice for each
-/// key nested in a key, and again through every alias, so a few lines can
-/// take minutes. The parse itself takes linear time.
+/// Whether a mapping in [text] has a key that is a collection, or an
+/// alias of one, as package:yaml (3.1.4) parses it; null where [text] does
+/// not parse or nests deeper than [_maxYamlDepth]. Loading such a key
+/// hashes it deeply, with no memo: twice for each key nested in a key, and
+/// again through every alias, so a few lines can take minutes. The parse
+/// itself takes linear time, and stops at the first nesting too deep.
 @visibleForTesting
 bool? yamlHasCollectionKey(String text) {
   final parser = Parser(text);
   // For each open collection: in a mapping, whether its next node is a
   // key; null in a sequence.
   final keyNext = <bool?>[];
+  // Whether each anchor, as last defined, is on a scalar.
+  final scalarAnchor = <String, bool>{};
   try {
     while (!parser.isDone) {
-      final type = parser.parse().type;
+      final event = parser.parse();
+      final type = event.type;
       switch (type) {
         case EventType.scalar ||
             EventType.alias ||
@@ -1523,11 +1527,24 @@ bool? yamlHasCollectionKey(String text) {
             EventType.mappingStart:
           if (keyNext.isNotEmpty && keyNext.last != null) {
             final isKey = keyNext.last!;
-            if (isKey && type != EventType.scalar) return true;
+            final collection = switch (event) {
+              ScalarEvent() => false,
+              AliasEvent(:final name) => scalarAnchor[name] != true,
+              _ => true,
+            };
+            if (isKey && collection) return true;
             keyNext.last = !isKey;
+          }
+          switch (event) {
+            case ScalarEvent(anchor: final anchor?):
+              scalarAnchor[anchor] = true;
+            case SequenceStartEvent(anchor: final anchor?) ||
+                MappingStartEvent(anchor: final anchor?):
+              scalarAnchor[anchor] = false;
           }
           if (type == EventType.sequenceStart) keyNext.add(null);
           if (type == EventType.mappingStart) keyNext.add(true);
+          if (keyNext.length > _maxYamlDepth) return null;
         case EventType.sequenceEnd || EventType.mappingEnd:
           keyNext.removeLast();
         case EventType.streamStart ||
@@ -1537,11 +1554,17 @@ bool? yamlHasCollectionKey(String text) {
           break;
       }
     }
-  } on YamlException {
+  } on Exception {
+    // A YamlException, or a FormatException from a %YAML directive.
     return null;
   }
   return false;
 }
+
+/// How deep [yamlHasCollectionKey] lets frontmatter nest. The loader
+/// recurses for each level, and overflows the stack of the isolate the
+/// commands are parsed in some thousands deep.
+const _maxYamlDepth = 64;
 
 /// A scalar, or a list of scalars (null among them), as a string.
 String? _value(Object? value) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -166,26 +167,65 @@ void main() {
       );
     });
 
+    test('an alias of a scalar as a key keeps the frontmatter YAML', () {
+      expect(
+        parseFrontmatter(
+          'a: &n other\n'
+          '*n : x\n'
+          'user-invocable: false # background only\n'
+          'description: >-\n'
+          '  folded',
+        ),
+        {'user-invocable': 'false', 'description': 'folded'},
+      );
+    });
+
+    test('nesting too deep is read line by line, in no time', () async {
+      final text = 'description: ok\nx: ${'[' * 8000}${']' * 8000}\n';
+      final watch = Stopwatch()..start();
+      // In an isolate like the one the commands are parsed in, whose
+      // stack this nesting overflows.
+      final front = await Isolate.run(() => parseFrontmatter(text));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+      expect(front, {'description': 'ok'});
+    });
+
     test('property: the walk finds exactly the keys that are collections or '
-        'aliases', () {
+        'their aliases', () {
       final random = Random(11);
       for (var round = 0; round < 500; round++) {
         var n = 0; // every scalar differs, so no plain key repeats
-        final anchors = <String>[];
+        // Each anchor, and whether it is on a scalar.
+        final anchors = <String, bool>{};
         var collectionKey = false;
+        // An alias of a scalar as a key can repeat a key: loadYaml then
+        // fails on the duplicate, which is not the walk's to judge.
+        var scalarAliasKey = false;
         String scalar() {
           final s = 's${n++}';
           if (random.nextInt(4) > 0) return s;
-          anchors.add(s);
+          anchors[s] = true;
           return '&$s $s';
+        }
+
+        String anchored(String collection) {
+          if (random.nextInt(4) > 0) return collection;
+          final a = 'c${n++}';
+          anchors[a] = false;
+          return '&$a $collection';
         }
 
         late String Function(int depth) node;
         String key(int depth) {
           final r = random.nextInt(8);
           if (r == 0 && anchors.isNotEmpty) {
-            collectionKey = true;
-            return '*${anchors[random.nextInt(anchors.length)]} ';
+            final a = anchors.keys.elementAt(random.nextInt(anchors.length));
+            if (anchors[a]!) {
+              scalarAliasKey = true;
+            } else {
+              collectionKey = true;
+            }
+            return '*$a ';
           }
           if (r == 1 && depth > 0) {
             collectionKey = true;
@@ -205,20 +245,20 @@ void main() {
                 random.nextInt(3),
                 (_) => node(depth - 1),
               );
-              return '[${items.join(', ')}]';
+              return anchored('[${items.join(', ')}]');
             case 2:
               final entries = List.generate(
                 random.nextInt(3),
                 (_) => '${key(depth)}: ${node(depth - 1)}',
               );
-              return '{${entries.join(', ')}}';
+              return anchored('{${entries.join(', ')}}');
             case 3: // a pair in a sequence, with an explicit key
               return '[? ${key(depth)} : ${node(depth - 1)}]';
             case 4: // its compact form, with no value
               collectionKey = true;
               return '[?[${node(depth - 1)}]]';
             case 5 when anchors.isNotEmpty:
-              return '*${anchors[random.nextInt(anchors.length)]}';
+              return '*${anchors.keys.elementAt(random.nextInt(anchors.length))}';
             default:
               return scalar();
           }
@@ -233,7 +273,7 @@ void main() {
         ];
         final text = '${lines.join('\n')}\n';
         expect(yamlHasCollectionKey(text), collectionKey, reason: text);
-        if (!collectionKey) {
+        if (!collectionKey && !scalarAliasKey) {
           expect(() => loadYaml(text), returnsNormally, reason: text);
         }
       }
@@ -415,6 +455,22 @@ void main() {
       expect(parseSlashCommands(out), const [
         SlashCommand('diff', description: 'Show the diff of {path}.'),
       ]);
+    });
+
+    test('a malformed YAML directive drops nothing but its own values', () {
+      final out = [
+        _rec('user-skill', '/c/skills/a/SKILL.md', 'description: one'),
+        _rec(
+          'user-skill',
+          '/c/skills/b/SKILL.md',
+          '%YAML 1.99999999999999999999999\n---\ndescription: two',
+        ),
+        _rec('user-skill', '/c/skills/c/SKILL.md', 'description: three'),
+      ].join('\n');
+      final commands = parseSlashCommands(out);
+      expect(_names(commands), ['a', 'b', 'c']);
+      expect(commands.first.description, 'one');
+      expect(commands.last.description, 'three');
     });
 
     test('names Claude Code does not take are dropped', () {
