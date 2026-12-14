@@ -51,6 +51,25 @@ void main() {
       expect(watch.elapsed, lessThan(timeout));
     });
 
+    test('an error quotes only the end of the output', () async {
+      await expectLater(
+        remoteValue(
+          ssh,
+          r'$(head -c 20000 /dev/zero | tr -c x x)y',
+          (_) => null,
+          what: 'test lookup',
+          timeout: timeout,
+        ),
+        throwsA(
+          isA<HerdrProtocolException>().having(
+            (e) => e.message,
+            'message',
+            'test lookup: unexpected output: …${'x' * 299}y',
+          ),
+        ),
+      );
+    });
+
     test('bytes that are not UTF-8 do not fail the read', () async {
       expect(
         await remoteValue(

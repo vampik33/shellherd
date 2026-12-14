@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
@@ -179,7 +180,12 @@ Future<T> remoteValue<T extends Object>(
       .lastOrNull;
   final parsed = value == null ? null : parse(value);
   if (parsed == null) {
-    final message = 'unexpected output: ${out.trim()}';
+    // Its end: the value comes last, after what startup files print.
+    final shown = out.trim().runes;
+    final message =
+        'unexpected output: '
+        '${shown.length > _shownOutput ? '…' : ''}'
+        '${String.fromCharCodes(shown.skip(max(0, shown.length - _shownOutput)))}';
     // Without an exit code the link may have dropped before the value
     // came: another try can get it. A shell that ended gives the same
     // value again.
@@ -192,6 +198,9 @@ Future<T> remoteValue<T extends Object>(
 /// The most output [remoteValue] reads: its value is one path, and shell
 /// startup files print a few lines at most.
 const remoteValueMaxBytes = 64 * 1024;
+
+/// How much of the output an error about it quotes, in characters.
+const _shownOutput = 300;
 
 /// herdr's validate_name: ASCII letters, digits, . _ -, up to 64 bytes.
 final _herdrSession = RegExp(r'^[A-Za-z0-9._-]{1,64}$');
