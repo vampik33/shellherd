@@ -25,6 +25,9 @@ const _title = 'shellherd watches agents';
 /// watching: before Android 13 any app can send the button's broadcast.
 const _stopButtonKey = 'stopButtonId';
 
+/// Saved by a press of the Stop button: see [ServiceNotify].
+const _stoppedKey = 'stopped';
+
 /// For logcat (tag `flutter`): how the service starts, stops and takes a
 /// press of Stop.
 void _log(String message) => debugPrint('shellherd service: $message');
@@ -40,8 +43,9 @@ Future<String?> _savedStopButtonId() =>
 
 /// Android: the watchers run in a foreground service, in an isolate of
 /// their own, so they go on when the app is closed. The service runs while
-/// a saved host is [Host.watched], and starts again only with the app.
-/// The Stop button on its notification ends it until then.
+/// a saved host is [Host.watched]. The Stop button on its notification
+/// ends it until the app starts again, or a sync asks the user (as after
+/// a host saved to be watched): other syncs do not start it.
 class ServiceNotify implements NotifyControl {
   ServiceNotify(this._hosts) {
     FlutterForegroundTask.initCommunicationPort();
@@ -69,6 +73,9 @@ class ServiceNotify implements NotifyControl {
 
   final _syncs = OneAtATime();
 
+  /// Whether a sync of this instance ran: the first is the app's start.
+  var _synced = false;
+
   /// Calls run one after another, so that each reads the hosts and the
   /// service state only after the earlier one started or stopped it.
   @override
@@ -80,6 +87,12 @@ class ServiceNotify implements NotifyControl {
       FlutterForegroundTask.isRunningService,
     ).wait;
     final watch = hosts.any((h) => h.watched);
+    if (!_synced) {
+      _synced = true;
+      // The app started again: a Stop before it holds no more. Not while the
+      // service runs: a Stop pressed now, as it ends, holds.
+      if (!running) await FlutterForegroundTask.removeData(key: _stoppedKey);
+    }
     if (!watch) {
       if (running) _check('stop', await FlutterForegroundTask.stopService());
       return true;
@@ -90,7 +103,11 @@ class ServiceNotify implements NotifyControl {
     }
     if (running) {
       FlutterForegroundTask.sendDataToTask(_reload);
+    } else if (!ask &&
+        await FlutterForegroundTask.getData<bool>(key: _stoppedKey) == true) {
+      _log('stopped with its Stop button: not started again');
     } else {
+      if (ask) await FlutterForegroundTask.removeData(key: _stoppedKey);
       final stopButton = await _stopButtonId();
       _check(
         'start',
@@ -254,6 +271,7 @@ class _WatchTask extends TaskHandler {
         : 'another id';
     _log('button pressed: $which');
     if (id == saved) {
+      await FlutterForegroundTask.saveData(key: _stoppedKey, value: true);
       _log('Stop: ${_describe(await FlutterForegroundTask.stopService())}');
     }
   }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -109,6 +110,16 @@ void main() {
     test('a nested list or a map gives no value', () {
       expect(parseFrontmatter('argument-hint: [[a, b], c]'), isEmpty);
       expect(parseFrontmatter('description: {a: b}'), isEmpty);
+    });
+
+    test('nesting that overflows the stack drops only its value', () async {
+      // 16 KiB on one line, as much as one read brings, overflows the
+      // stack of an isolate like the one the commands are parsed in.
+      for (final deep in ['[' * 16000, '[' * 8000 + ']' * 8000]) {
+        final text = 'argument-hint: [file]\ndescription: $deep';
+        final front = await Isolate.run(() => parseFrontmatter(text));
+        expect(front, containsPair('argument-hint', '[file]'));
+      }
     });
 
     test('aliases make no long value, and take no time', () {

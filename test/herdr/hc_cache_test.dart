@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
@@ -20,12 +21,14 @@ void main() {
 
   Future<HcCache> start({
     Duration stallAfter = const Duration(minutes: 1),
+    ValueListenable<bool>? paused,
   }) async {
     cache = HcCache(
       client,
       onSnapshot: published.add,
       debounce: const Duration(milliseconds: 5),
       stallAfter: stallAfter,
+      paused: paused,
     );
     await cache.start();
     return cache;
@@ -94,6 +97,95 @@ void main() {
       hc.note('heartbeat');
     }
     expect(lost, isFalse);
+  });
+
+  test('silence while paused loses nothing', () async {
+    final paused = ValueNotifier(true);
+    await start(stallAfter: const Duration(milliseconds: 60), paused: paused);
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    hc.note('heartbeat');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(lost, isFalse);
+  });
+
+  test('a pause stops the deadline; a resume starts it again', () async {
+    final paused = ValueNotifier(false);
+    await start(stallAfter: const Duration(seconds: 1), paused: paused);
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    paused.value = true;
+    // Past the deadline set before the pause.
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(lost, isFalse, reason: 'silence while paused');
+    paused.value = false;
+    expect(await cache.lost, isA<HerdrTimeoutException>());
+  });
+
+  test('a read that times out loses the link', () async {
+    await client.close();
+    client = await hc.connect(timeout: const Duration(milliseconds: 100));
+    await start();
+    hc.holdLists = Completer<void>();
+    hc.note('event');
+    expect(await cache.lost, isA<HerdrTimeoutException>());
+  });
+
+  test('a read that times out across a pause is read again once it '
+      'ends', () async {
+    await client.close();
+    client = await hc.connect(timeout: const Duration(milliseconds: 100));
+    final paused = ValueNotifier(false);
+    await start(paused: paused);
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    final hold = hc.holdLists = Completer<void>();
+    hc.note('event');
+    await until(() => hc.count('terminal.list') == 2, 'the read');
+    paused.value = true;
+    // Past the read's deadline, as on a thaw.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(lost, isFalse);
+    expect(hc.count('terminal.list'), 2, reason: 'no read while paused');
+    hc.holdLists = null;
+    hold.complete();
+    paused.value = false;
+    await until(() => published.length == 2, 'the read again');
+    expect(hc.count('terminal.list'), 3);
+    expect(lost, isFalse);
+  });
+
+  test('a read that times out after a pause that ended during it is read '
+      'again', () async {
+    await client.close();
+    client = await hc.connect(timeout: const Duration(seconds: 1));
+    final paused = ValueNotifier(false);
+    await start(paused: paused);
+    final hold = hc.holdLists = Completer<void>();
+    hc.note('event');
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    await until(() => hc.count('terminal.list') == 2, 'the read');
+    // Only that read is held.
+    hc.holdLists = null;
+    paused
+      ..value = true
+      ..value = false;
+    // Past its deadline, and well before that of the read again, which
+    // waits behind it on the channel.
+    await Future<void>.delayed(const Duration(milliseconds: 1300));
+    hold.complete();
+    await until(() => published.length == 2, 'the read again');
+    expect(lost, isFalse);
+  });
+
+  test('a close lets go of the pause', () async {
+    final paused = _Paused();
+    await start(paused: paused);
+    expect(paused.listened, isTrue);
+    await cache.close();
+    expect(paused.listened, isFalse);
   });
 
   test('the end of the subscription loses the link', () async {
@@ -267,4 +359,10 @@ void main() {
       expect(panes.map((p) => p.agentSession), everyElement(isNull));
     });
   });
+}
+
+class _Paused extends ValueNotifier<bool> {
+  _Paused() : super(false);
+
+  bool get listened => hasListeners;
 }

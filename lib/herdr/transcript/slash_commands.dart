@@ -1475,7 +1475,8 @@ Map<String, String> parseFrontmatter(String text) {
   Object? yaml;
   try {
     yaml = loadYaml(text);
-  } on Exception {
+  } on Object {
+    // A deep nesting overflows the stack: an Error, not an Exception.
     yaml = null;
   }
   if (yaml is YamlMap) {

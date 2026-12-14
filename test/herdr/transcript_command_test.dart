@@ -672,6 +672,15 @@ void main() {
       );
     });
 
+    test('a tail header cannot raise the gzip cap past the first tail', () {
+      // A header that claims 4 GB, over 64 MiB of zeros in a 64 KiB gzip.
+      final out = [
+        ...utf8.encode('${transcriptHeader}4000000000 0 123\n'),
+        ...gzipped(Uint8List(64 * 1024 * 1024)),
+      ];
+      expect(() => transcriptTailBody(out), fails('longer than'));
+    });
+
     test('a gzip cut short, or not a gzip, fails', () {
       final whole = gzipped(content);
       expect(

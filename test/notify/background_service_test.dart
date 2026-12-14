@@ -122,8 +122,11 @@ void main() {
       switch (call.method) {
         case 'getAll':
           return prefs;
-        case 'setString':
+        case 'setString' || 'setBool':
           prefs[args!['key']! as String] = args['value']!;
+          return true;
+        case 'remove':
+          prefs.remove(args!['key']! as String);
           return true;
       }
       throw MissingPluginException(call.method);
@@ -232,6 +235,14 @@ void main() {
       return service.handler!;
     }
 
+    /// Presses the Stop button of the first start, and waits for the stop.
+    Future<void> pressStop(TaskHandler handler) async {
+      handler.onNotificationButtonPressed(
+        service.starts.first.buttons!.single.id,
+      );
+      await until(() => service.stops == 1, 'the stop');
+    }
+
     test('only its own Stop button stops it', () async {
       final handler = await started();
       handler.onNotificationButtonPressed('another');
@@ -240,10 +251,81 @@ void main() {
         'the press of another id',
       );
       expect(service.stops, 0);
-      handler.onNotificationButtonPressed(
-        service.starts.single.buttons!.single.id,
-      );
-      await until(() => service.stops == 1, 'the stop');
+      await pressStop(handler);
+    });
+
+    test('after Stop, only a new start of the app or a sync that asks '
+        'starts it again', () async {
+      await watch('b');
+      final handler = await started();
+      final notify = ServiceNotify(hosts);
+      await notify.sync(); // the app's start: running, so a reload
+      await pressStop(handler);
+      // A host disconnected, a key trusted, a host removed.
+      await hosts.setDisconnected('a', true);
+      await notify.sync();
+      expect(service.starts, hasLength(1), reason: 'Stop holds');
+      expect(service.running, isFalse);
+
+      await ServiceNotify(hosts).sync(); // the app starts again
+      expect(service.starts, hasLength(2));
+      await service.stopService(); // not by its button
+      await notify.sync();
+      expect(service.starts, hasLength(3), reason: 'the app started again');
+    });
+
+    test('after Stop, a host saved to be watched starts it again', () async {
+      final handler = await started();
+      final notify = ServiceNotify(hosts);
+      await notify.sync();
+      await pressStop(handler);
+      await notify.sync(ask: true);
+      expect(service.starts, hasLength(2));
+      await service.stopService(); // not by its button
+      await notify.sync();
+      expect(service.starts, hasLength(3), reason: 'that Stop is over');
+    });
+
+    test(
+      'a new start of the app ends a Stop, with no host watched then',
+      () async {
+        final handler = await started();
+        handler.onNotificationButtonPressed(
+          service.starts.single.buttons!.single.id,
+        );
+        await until(() => service.stops == 1, 'the stop');
+        await hosts.setDisconnected('a', true);
+        final notify = ServiceNotify(hosts);
+        await notify.sync(); // the app starts again, watching nothing
+        await hosts.setDisconnected('a', false);
+        await notify.sync();
+        expect(service.starts, hasLength(2));
+      },
+    );
+
+    test('a Stop pressed as the app starts holds', () async {
+      final handler = await started();
+      await pressStop(handler);
+      // The app's first sync saw the service still ending.
+      service.running = true;
+      final notify = ServiceNotify(hosts);
+      await notify.sync();
+      service.running = false;
+      await notify.sync();
+      expect(service.starts, hasLength(1));
+    });
+
+    test('a stop not by its button does not hold', () async {
+      final handler = await started();
+      final notify = ServiceNotify(hosts);
+      await notify.sync();
+      await hosts.remove('a');
+      await handler.onStart(DateTime.now(), TaskStarter.system);
+      await until(() => service.stops == 1, 'the stop with no host');
+      await handler.onDestroy(DateTime.now(), false);
+      await watch('a');
+      await notify.sync();
+      expect(service.starts, hasLength(2));
     });
 
     test('stops itself when it starts with no host to watch, and asks the '
