@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'agent_kind.dart';
 import 'api/hc_client.dart';
 import 'api/herdr_client.dart';
@@ -16,10 +18,10 @@ import 'transcript/agent_sessions.dart';
 ///
 /// herdr-core sends a heartbeat every 15 s. A stalled network ends no
 /// connection by itself (the SSH connection's [LinkLiveness] does, sooner),
-/// so silence for [stallAfter] also counts as a lost link, after
-/// [stallGrace] more: Android may freeze a paused app, and on thaw the
-/// overdue deadline can fire before the heartbeat that came meanwhile is
-/// read.
+/// so silence for [stallAfter] also counts as a lost link. While [paused]
+/// holds (the app is in the background, where Android may freeze it),
+/// silence does not count; when it ends, the link gets a full
+/// [stallAfter] again.
 ///
 /// With [claudeSessions] and [codexSessions], the panes of Claude Code
 /// and Codex agents get their sessions, which herdr-core does not know:
@@ -31,7 +33,7 @@ class HcCache extends DebouncedCache {
     required super.onSnapshot,
     super.debounce = const Duration(milliseconds: 150),
     this.stallAfter = defaultStallAfter,
-    this.stallGrace = const Duration(seconds: 2),
+    this.paused,
     AgentSessionLookup? claudeSessions,
     AgentSessionLookup? codexSessions,
     Duration sessionRefresh = const Duration(seconds: 15),
@@ -48,10 +50,8 @@ class HcCache extends DebouncedCache {
         refreshEvery: sessionRefresh,
       );
     }
+    paused?.addListener(_onPause);
   }
-
-  /// How late a grace timer may fire before it counts as frozen meanwhile.
-  static const _late = Duration(milliseconds: 250);
 
   /// Two heartbeats missed, and some slack.
   static const defaultStallAfter = Duration(seconds: 35);
@@ -60,8 +60,9 @@ class HcCache extends DebouncedCache {
 
   final Duration stallAfter;
 
-  /// How long a deadline that ran out waits for a note before it counts.
-  final Duration stallGrace;
+  /// While true, silence does not lose the link: the screens' connector
+  /// sets it while the app is in the background.
+  final ValueListenable<bool>? paused;
 
   HcSubscription? _subscription;
   Timer? _stall;
@@ -96,17 +97,16 @@ class HcCache extends DebouncedCache {
 
   void _watchStall() {
     _stall?.cancel();
-    if (closed) return;
-    _stall = Timer(stallAfter, _waitGrace);
+    if (closed || (paused?.value ?? false)) return;
+    _stall = Timer(
+      stallAfter,
+      () => lose(HerdrTimeoutException('heartbeat', stallAfter)),
+    );
   }
 
-  void _waitGrace() {
-    final waited = Stopwatch()..start();
-    _stall = Timer(stallGrace, () {
-      // Later than set: frozen again meanwhile, so wait once more.
-      if (waited.elapsed > stallGrace + _late) return _waitGrace();
-      lose(HerdrTimeoutException('heartbeat', stallAfter));
-    });
+  void _onPause() {
+    // Before start, which arms the first deadline itself.
+    if (_subscription != null) _watchStall();
   }
 
   @override
@@ -139,6 +139,7 @@ class HcCache extends DebouncedCache {
   @override
   Future<void> close() async {
     await super.close();
+    paused?.removeListener(_onPause);
     _stall?.cancel();
     for (final sessions in _sessions.values) {
       sessions.close();

@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io' show sleep;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
@@ -21,14 +21,14 @@ void main() {
 
   Future<HcCache> start({
     Duration stallAfter = const Duration(minutes: 1),
-    Duration stallGrace = const Duration(milliseconds: 20),
+    ValueListenable<bool>? paused,
   }) async {
     cache = HcCache(
       client,
       onSnapshot: published.add,
       debounce: const Duration(milliseconds: 5),
       stallAfter: stallAfter,
-      stallGrace: stallGrace,
+      paused: paused,
     );
     await cache.start();
     return cache;
@@ -99,47 +99,37 @@ void main() {
     expect(lost, isFalse);
   });
 
-  /// Freezes the app for each of [freezes] in turn, letting the overdue
-  /// timers fire after each, as on thaw; then heartbeats. True when the
-  /// link was lost.
-  Future<bool> frozenThenBeats(
-    List<int> freezes, {
-    Duration stallGrace = const Duration(milliseconds: 20),
-  }) async {
-    await start(
-      stallAfter: const Duration(milliseconds: 60),
-      stallGrace: stallGrace,
-    );
+  test('silence while paused loses nothing', () async {
+    final paused = ValueNotifier(true);
+    await start(stallAfter: const Duration(milliseconds: 60), paused: paused);
     var lost = false;
     unawaited(cache.lost.then((_) => lost = true));
-    for (final ms in freezes) {
-      sleep(Duration(milliseconds: ms));
-      await Future<void>.delayed(Duration.zero);
-    }
-    for (var i = 0; i < 4; i++) {
-      hc.note('heartbeat');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-    }
-    return lost;
-  }
-
-  test('a deadline that ran out while frozen waits for the heartbeat', () async {
-    // On thaw the overdue deadline comes first, before the heartbeat that
-    // arrived meanwhile.
-    expect(await frozenThenBeats([100]), isFalse);
-  });
-
-  test('a grace that ran out while frozen again waits once more', () async {
-    // The deadline starts the grace; then frozen again in the grace.
-    expect(await frozenThenBeats([100, 400]), isFalse);
-  });
-
-  test('a grace frozen for less than twice its length waits too', () async {
-    final lost = await frozenThenBeats([
-      100,
-      700, // 1.75 graces
-    ], stallGrace: const Duration(milliseconds: 400));
+    hc.note('heartbeat');
+    await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(lost, isFalse);
+  });
+
+  test('a pause stops the deadline; a resume gives a full one', () async {
+    final paused = ValueNotifier(false);
+    await start(stallAfter: const Duration(milliseconds: 300), paused: paused);
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    paused.value = true;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    paused.value = false;
+    // The old deadline had 100 ms left; the new one has 300.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(lost, isFalse, reason: 'within the new deadline');
+    expect(await cache.lost, isA<HerdrTimeoutException>());
+  });
+
+  test('a close lets go of the pause', () async {
+    final paused = _Paused();
+    await start(paused: paused);
+    expect(paused.listened, isTrue);
+    await cache.close();
+    expect(paused.listened, isFalse);
   });
 
   test('the end of the subscription loses the link', () async {
@@ -313,4 +303,10 @@ void main() {
       expect(panes.map((p) => p.agentSession), everyElement(isNull));
     });
   });
+}
+
+class _Paused extends ValueNotifier<bool> {
+  _Paused() : super(false);
+
+  bool get listened => hasListeners;
 }
