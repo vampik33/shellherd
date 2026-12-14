@@ -369,6 +369,18 @@ void main() {
     await until(() => items()?.length == 1, 'items()?.length == 1');
   });
 
+  test('a try on its way when the chat stops running goes on, and its '
+      'header ends the failure', () async {
+    stream.running = true;
+    await until(() => transcripts.opened.length == 1, 'the read');
+    transcripts.last.fail(StateError('channel refused'));
+    await until(() => transcripts.opened.length == 2, 'the try');
+    stream.running = false;
+    transcripts.last.file([claudeUser('hi')]);
+    await until(() => !stream.unavailable.value, 'the read works again');
+    expect(transcripts.last.closed, isTrue);
+  });
+
   test('a read whose command cannot be made for the session is not tried '
       'again', () async {
     transcripts.failOpen = ArgumentError.value('x', 'session');
