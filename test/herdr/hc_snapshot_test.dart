@@ -189,6 +189,25 @@ void main() {
       expect(s.panes.map((p) => p.id), ['t10', 't9']);
     });
 
+    test('a space that does not exist is made first, even where its tab '
+        'label names a tab of another space', () {
+      final s = _snapshot(
+        [
+          hcTerminal('t1'),
+          hcTerminal('t2', labels: {'herdr.space': 's2', 'herdr.tab': 'b1'}),
+        ],
+        [
+          hcSpace('s1', [
+            hcTab('b1', ['t1']),
+          ]),
+        ],
+      );
+      expect(s.panes.map((p) => (p.id, p.workspaceId, p.tabId)), [
+        ('t1', 's1', 'b1'),
+        ('t2', 's2', 'adopt:tb:t2'),
+      ]);
+    });
+
     test("a new tab's id does not take one the layout has", () {
       final s = _snapshot(
         [

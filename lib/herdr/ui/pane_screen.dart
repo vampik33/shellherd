@@ -481,11 +481,12 @@ class _PaneScreenState extends State<PaneScreen> {
       'The agent is not running in this pane now. Your text was not sent.',
       null,
     ),
-    // herdr-core starts the program of a kept terminal again, or has not
-    // heard yet that it started.
+    // herdr-core refused it for now (a kept terminal starting its program
+    // again), or did it but could not save that it did: its hint says
+    // which.
     HerdrApiException(code: 'unavailable') => (
-      'This terminal is starting its program again. Your text was not '
-          'sent; try again in a moment.',
+      'The terminal may have taken your input anyway. Check it before you '
+          'send it again.',
       '$e',
     ),
     HerdrTimeoutException() || HerdrConnectionClosedException() => (
@@ -1026,7 +1027,10 @@ class _ReflowedTextState extends State<_ReflowedText> {
   /// step; [_shown] never takes a read that does not hold its start. Where
   /// no step is left, or a short read holds nothing more, the older lines
   /// are not loaded. A read of only the screen of a busy program is no
-  /// answer: they load once it is idle.
+  /// answer: they load once it is idle. Where [_shown] is such a screen,
+  /// redrawn since, as when the program went idle, no read holds its start:
+  /// [_shown] takes the read, whose screen is at its bottom as [_shown]'s
+  /// was.
   Future<void> _loadOlder() async {
     if (!_older || _earlier == EarlierLoad.loading) return;
     final version = _version;
@@ -1065,6 +1069,10 @@ class _ReflowedTextState extends State<_ReflowedText> {
               _earlier = EarlierLoad.capped;
             }
           });
+          return;
+        }
+        if (older == null && _shownWaits) {
+          setState(() => _show(read, depth: depth, older: full));
           return;
         }
         if (!full) break;

@@ -13,6 +13,7 @@ import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/pane_history.dart';
+import 'package:shellherd/herdr/pane_poller.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/herdr/ui/pane_screen.dart';
 import 'package:shellherd/herdr/ui/slash_menu.dart';
@@ -1585,6 +1586,9 @@ void main() {
       await closeHc(tester);
     });
 
+    const busy = {'complete': false, 'how': 'screen', 'why': 'working'};
+    const later = 'Older lines load once the agent is idle. Tap to try again.';
+
     testWidgets('the older lines of a busy program load once it is idle', (
       tester,
     ) async {
@@ -1593,38 +1597,81 @@ void main() {
         for (final (m, p) in hc.requests)
           if (m == 'terminal.read' && p['lines'] == historySteps.first) p,
       ].length;
-      hc.historyRead = const {
-        'complete': false,
-        'how': 'screen',
-        'why': 'working',
-      };
-      const note = 'Older lines load once the agent is idle. Tap to try again.';
-      await untilFound(tester, find.text(note));
+      hc.historyRead = busy;
+      await untilFound(tester, find.text(later));
       expect(deeper(), 0, reason: 'nothing asks while it is busy');
       // A try while it is still busy says the same.
-      await tester.tap(find.text(note));
-      await until(tester, () => deeper() == 1, 'the try');
-      await settle(tester);
-      expect(find.text(note), findsOneWidget);
-      // Idle again: the next read brings the history.
+      hc
+        ..holdReads = Completer()
+        ..holdReadsOver = PanePoller.historyLines;
+      await tester.tap(find.text(later));
+      await untilFound(tester, find.text('Loading older lines…'));
+      hc.holdReads!.complete();
+      hc.holdReads = null;
+      await untilGone(tester, find.text('Loading older lines…'));
+      expect(find.text(later), findsOneWidget);
+      expect(deeper(), 1);
+      // Idle again: the poll's read brings the history, which is short.
       hc
         ..historyRead = const {'complete': true, 'how': 'stitched'}
         ..text = 'older line\nhello';
       await untilFound(tester, paneText('older line'));
-      expect(find.text(note), findsNothing);
+      expect(find.text(later), findsNothing);
       await closeHc(tester);
     });
 
-    testWidgets('text for a terminal that starts its program again stays', (
-      tester,
-    ) async {
+    testWidgets('a busy screen redrawn as the program goes idle gives way to '
+        'the history read above it', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await openHc(tester);
+      final paneList = find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      hc
+        ..historyRead = busy
+        ..text = [for (var i = 0; i < 60; i++) 'busy $i'].join('\n');
+      await untilFound(tester, paneText('busy 59'));
+      await tester.scrollUntilVisible(
+        find.text(later),
+        300,
+        scrollable: paneList,
+      );
+      await untilStill(tester);
+      // The program goes idle and redraws its screen; the reader stays.
+      hc
+        ..historyRead = const {'complete': true, 'how': 'stitched'}
+        ..text = [
+          for (var i = 0; i < 100; i++) 'old $i',
+          for (var i = 0; i < 60; i++) 'idle $i',
+        ].join('\n');
+      final reads = hc.count('terminal.read');
+      await until(tester, () => hc.count('terminal.read') > reads, 'a poll');
+      expect(paneText('busy 0'), findsOneWidget);
+      await tester.tap(find.text(later));
+      await tester.scrollUntilVisible(
+        paneText('old 0'),
+        300,
+        scrollable: paneList,
+      );
+      expect(find.text('Older lines are not loaded.'), findsNothing);
+      expect(paneText('busy 0'), findsNothing);
+      await closeHc(tester);
+    });
+
+    testWidgets('input to a terminal that herdr-core calls unavailable may '
+        'have arrived', (tester) async {
       await openHc(tester);
       hc.errors['terminal.send'] = ['unavailable'];
       await type(tester, 'precious');
       await tester.tap(find.byTooltip('Send'));
       await untilFound(
         tester,
-        find.textContaining('This terminal is starting its program again.'),
+        find.textContaining('may have taken your input anyway'),
       );
       expect(typed(tester), 'precious');
       await closeHc(tester);

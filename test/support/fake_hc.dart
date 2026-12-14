@@ -120,6 +120,11 @@ class FakeHc {
   /// While set, `terminal.get` replies wait for it.
   Completer<void>? holdGets;
 
+  /// While set, replies to `terminal.read`s that ask for more than
+  /// [holdReadsOver] lines wait for it.
+  Completer<void>? holdReads;
+  var holdReadsOver = 0;
+
   /// While set, `terminal.send` replies wait for it, as for a person's
   /// draft on the PC.
   Completer<void>? holdSends;
@@ -214,7 +219,9 @@ class FakeHc {
       case 'doc.get':
         result = {'value': layout, 'version': layout == null ? 0 : 1};
       case 'terminal.read':
-        final history = (params['lines'] as int? ?? 0) > 0;
+        final lines = params['lines'] as int? ?? 0;
+        if (lines > holdReadsOver) await holdReads?.future;
+        final history = lines > 0;
         result = {
           'text': text,
           ...history ? historyRead : const {'complete': true, 'how': 'screen'},

@@ -102,12 +102,15 @@ HerdrSnapshot hcSnapshot(
 }
 
 /// [layout] with the live terminals outside it that the Herdr app adopts,
-/// where it puts them: those with a `herdr.space` label, in the order of
-/// their addresses. One goes in the tab its `herdr.tab` label names, after
-/// that tab's panes; without the label, or for a tab that does not exist,
-/// in a new tab at the end of the space, `adopt:tb:<address>` without the
-/// label. A space that does not exist is made, after the others, in the
-/// folder of the terminal. The app does it while its window runs; until
+/// where it puts them (herdr-app 0.1.21, `adopt_layout`): those with a
+/// `herdr.space` label, in the order of their addresses. A space that does
+/// not exist is made first, after the others, in the folder of the
+/// terminal, with its tab. Otherwise the terminal goes in the tab its
+/// `herdr.tab` label names, after that tab's panes; without the label, or
+/// for a tab that does not exist, in a new tab at the end of the space.
+/// A new tab has the id of the label, else `adopt:tb:<address>`, which is
+/// also its id where the label's is another space's tab: the app would
+/// give two tabs that id. The app does it while its window runs; until
 /// then, and while it is closed, this shows the same.
 ///
 /// A terminal of another machine (`machine/t7`) has its place in that
@@ -156,17 +159,17 @@ HcLayout withAdopted(HcLayout layout, Iterable<HcTerminal> live) {
 
   for (final t in orphans) {
     final space = t.labels[HcTerminal.spaceLabel]!;
-    final tab = switch (t.labels[HcTerminal.tabLabel]) {
+    var tab = switch (t.labels[HcTerminal.tabLabel]) {
       final id? when id.isNotEmpty => id,
       _ => adoptionId('tb', t.address),
     };
-    if (terminalsOf[tab] case final terminals?) {
-      terminals.add(t.address);
-      continue;
-    }
     if (!tabsOf.containsKey(space)) {
+      if (terminalsOf.containsKey(tab)) tab = adoptionId('tb', t.address);
       spaces.add((id: space, name: '', folder: t.cwd));
       tabsOf[space] = [];
+    } else if (terminalsOf[tab] case final terminals?) {
+      terminals.add(t.address);
+      continue;
     }
     tabsOf[space]!.add(tab);
     tabNames[tab] = '';

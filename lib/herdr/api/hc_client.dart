@@ -203,9 +203,9 @@ class HcSubscription {
 
 /// The herdr code for an error `kind` of herdr-core, where the app tells
 /// the two apart: a terminal that is gone, and a blocked program. Other
-/// kinds stay as they are, such as `unavailable`: a terminal whose program
-/// herdr-core starts again, or has not heard started yet, takes no input
-/// for now.
+/// kinds stay as they are, such as `unavailable`: herdr-core refused it for
+/// now (a terminal whose program it starts again), or did it but could
+/// not save that it did, so input may have arrived.
 String herdrCodeOf(String kind) => switch (kind) {
   'not_found' || 'finished' => 'pane_not_found',
   'blocked' => 'agent_blocked',

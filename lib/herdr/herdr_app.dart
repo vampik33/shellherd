@@ -31,7 +31,7 @@ class HerdrAppException implements Exception {
 HerdrAppRunner sshHerdrApp(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 30),
-  Duration launchTimeout = const Duration(seconds: 50),
+  Duration launchTimeout = const Duration(seconds: 60),
 }) => (command, args) async {
   final wait = herdrAppTimeout(
     command,
@@ -67,9 +67,10 @@ HerdrAppRunner sshHerdrApp(
 const _launches = {'space.new', 'tab.new', 'pane.split', 'terminal.open'};
 
 /// How long to wait for [command]: [launch] for one that starts a terminal,
-/// which must outlast the 50 s that `herdr-app do` waits for the window,
-/// so that a slow start does not read as lost and get tried again;
-/// [timeout] for the others.
+/// which must outlast the 50 s that `herdr-app do` waits for the window
+/// (herdr-app after 0.1.21; 0.1.21 itself answers after 5 s that the
+/// window did not answer), so that a slow start does not read as lost and
+/// get tried again; [timeout] for the others.
 Duration herdrAppTimeout(
   String command, {
   required Duration timeout,
