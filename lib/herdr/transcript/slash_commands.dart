@@ -1508,9 +1508,11 @@ Map<String, String> parseFrontmatter(String text) {
 /// not parse or nests deeper than [_maxYamlDepth]. Loading such a key
 /// hashes it deeply, with no memo: twice for each key nested in a key, and
 /// again through every alias, so a few lines can take minutes. The parse
-/// itself takes linear time, and stops at the first nesting too deep.
+/// stops at the first nesting too deep, and does not start where brackets
+/// nest deeper ([_bracketsTooDeep]): it takes linear time.
 @visibleForTesting
 bool? yamlHasCollectionKey(String text) {
+  if (_bracketsTooDeep(text)) return null;
   final parser = Parser(text);
   // For each open collection: in a mapping, whether its next node is a
   // key; null in a sequence.
@@ -1560,6 +1562,22 @@ bool? yamlHasCollectionKey(String text) {
 /// recurses for each level, and overflows the stack of the isolate the
 /// commands are parsed in some thousands deep.
 const _maxYamlDepth = 64;
+
+/// Whether `[` and `{` nest deeper than [_maxYamlDepth] in [text], counted
+/// in the raw text, those in quotes and comments too. package:yaml's
+/// scanner (3.1.4) takes time that grows with the square of a nesting of
+/// `[` before the parser gives its first event: some 0.7 s at 8000 deep.
+bool _bracketsTooDeep(String text) {
+  var depth = 0;
+  for (final c in text.codeUnits) {
+    if (c == 0x5B || c == 0x7B) {
+      if (++depth > _maxYamlDepth) return true;
+    } else if ((c == 0x5D || c == 0x7D) && depth > 0) {
+      depth--;
+    }
+  }
+  return false;
+}
 
 /// A scalar, or a list of scalars (null among them), as a string.
 String? _value(Object? value) {

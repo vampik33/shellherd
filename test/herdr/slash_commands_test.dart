@@ -181,6 +181,35 @@ void main() {
       );
     });
 
+    test('brackets nested 8000 deep take no time to look at', () {
+      for (final (open, close) in [
+        ('[', ']'),
+        ('{a: ', '}'),
+        ('[{a: ', '}]'),
+      ]) {
+        final text = 'description: ok\nx: ${open * 8000}1${close * 8000}\n';
+        final watch = Stopwatch()..start();
+        expect(yamlHasCollectionKey(text), isNull, reason: open);
+        // The parse took 0.7 s for 8000 [ before the bracket count.
+        expect(
+          watch.elapsed,
+          lessThan(const Duration(milliseconds: 100)),
+          reason: open,
+        );
+      }
+    });
+
+    test(
+      'brackets nested deep in a quoted value only read it line by line',
+      () {
+        final value = '${'[' * 100}x';
+        expect(parseFrontmatter('description: "$value"\nname: ok'), {
+          'description': value,
+          'name': 'ok',
+        });
+      },
+    );
+
     test('nesting too deep is read line by line, in no time', () async {
       final text = 'description: ok\nx: ${'[' * 8000}${']' * 8000}\n';
       // In an isolate like the one the commands are parsed in, whose
