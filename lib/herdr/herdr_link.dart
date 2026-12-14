@@ -153,7 +153,10 @@ Future<T> remoteValue<T extends Object>(
   } on TimeoutException {
     throw HerdrTimeoutException(what, timeout);
   } catch (e) {
-    throw HerdrConnectException(what, e);
+    // A refused exec says nothing of the server: as the cause, a channel
+    // open error would read as a socket no server listens on, which the
+    // link does not retry.
+    throw HerdrConnectException(what, e is SSHChannelOpenError ? '$e' : e);
   }
   final value = LineSplitter.split(out)
       .where((l) => l.startsWith(_marker))
