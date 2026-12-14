@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 
+import '../bounded_open.dart';
 import '../timing.dart';
 import 'host.dart';
 import 'key_store.dart';
@@ -208,7 +209,12 @@ class SshConnector {
     final Socket socket;
     final watch = Stopwatch()..start();
     try {
-      socket = await Socket.connect(host.address, host.port, timeout: timeout);
+      // The connect timeout may not cover the name lookup.
+      socket = await boundedOpen(
+        Socket.connect(host.address, host.port, timeout: timeout),
+        timeout,
+        (late) => late.destroy(),
+      );
     } catch (e) {
       logTiming('${host.label}: tcp connect', watch, failed: true);
       throw SshNetworkException(host, e);
