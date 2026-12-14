@@ -995,29 +995,29 @@ class _ReflowedTextState extends State<_ReflowedText> {
       text,
       parseAnsi(text),
       depth: depth,
-      older:
-          waits || (older ?? _full('\n'.allMatches(text).length + 1, depth)),
+      older: older ?? _full('\n'.allMatches(text).length + 1, depth),
+      waits: waits,
     );
-    _shownWaits = waits;
-    if (waits) _earlier = EarlierLoad.later;
     while (_lines.isNotEmpty && _lines.last.children!.isEmpty) {
       _lines.removeLast();
     }
   }
 
-  /// Shows [text], whose lines are [lines].
+  /// Shows [text], whose lines are [lines]; [waits] when it is only the
+  /// screen of a busy program, whose older lines load once it is idle.
   void _shownAs(
     String text,
     List<TextSpan> lines, {
     required int depth,
     required bool older,
+    bool waits = false,
   }) {
     _depth = depth;
-    _older = older;
-    _shownWaits = false;
+    _older = older || waits;
+    _shownWaits = waits;
     _shown = text;
     _lines = lines;
-    _earlier = EarlierLoad.idle;
+    _earlier = waits ? EarlierLoad.later : EarlierLoad.idle;
     _version++;
   }
 

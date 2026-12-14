@@ -25,12 +25,14 @@ class HerdrApiException extends HerdrException {
   /// What to do about it, where the server says: herdr-core's `data.hint`.
   final String? hint;
 
-  @override
-  String toString() {
+  /// [message], and [hint] after it where there is one.
+  String get explained {
     final hint = this.hint;
-    final more = hint == null || hint.isEmpty ? '' : ' ($hint)';
-    return 'HerdrApiException($method): $code: $message$more';
+    return hint == null || hint.isEmpty ? message : '$message ($hint)';
   }
+
+  @override
+  String toString() => 'HerdrApiException($method): $code: $explained';
 }
 
 /// herdr sent something this client cannot read: bad JSON, a wrong id, a

@@ -44,7 +44,7 @@ class HcClient {
         if (e.code != 'unsupported_generation') rethrow;
         throw HerdrProtocolException(
           'herdr-core does not speak generation $generation, as this app '
-          'does: ${e.message}${e.hint == null ? '' : ' (${e.hint})'}',
+          'does: ${e.explained}',
         );
       }
       final hello = HcHello.fromJson(reply);

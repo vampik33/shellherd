@@ -159,12 +159,12 @@ HcLayout withAdopted(HcLayout layout, Iterable<HcTerminal> live) {
 
   for (final t in orphans) {
     final space = t.labels[HcTerminal.spaceLabel]!;
-    var tab = switch (t.labels[HcTerminal.tabLabel]) {
-      final id? when id.isNotEmpty => id,
-      _ => adoptionId('tb', t.address),
-    };
-    if (!tabsOf.containsKey(space)) {
-      if (terminalsOf.containsKey(tab)) tab = adoptionId('tb', t.address);
+    final label = t.labels[HcTerminal.tabLabel] ?? '';
+    final newSpace = !tabsOf.containsKey(space);
+    final tab = label.isEmpty || (newSpace && terminalsOf.containsKey(label))
+        ? adoptionId('tb', t.address)
+        : label;
+    if (newSpace) {
       spaces.add((id: space, name: '', folder: t.cwd));
       tabsOf[space] = [];
     } else if (terminalsOf[tab] case final terminals?) {
