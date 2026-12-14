@@ -22,6 +22,8 @@ import 'transcript/agent_sessions.dart';
 /// holds (the app is in the background, where Android may freeze it),
 /// silence does not count; when it ends, the link gets a full
 /// [stallAfter] again.
+/// Nor does a read that timed out across a pause: it is read again once
+/// the pause ends.
 ///
 /// With [claudeSessions] and [codexSessions], the panes of Claude Code
 /// and Codex agents get their sessions, which herdr-core does not know:
@@ -66,6 +68,14 @@ class HcCache extends DebouncedCache {
 
   HcSubscription? _subscription;
   Timer? _stall;
+
+  /// The pauses begun so far: a read that spans one may have been frozen.
+  var _pauses = 0;
+
+  /// A read timed out while paused: it comes again once the pause ends.
+  var _readAgain = false;
+
+  bool get _isPaused => paused?.value ?? false;
   final _sessions = <AgentKind, AgentSessions>{};
 
   @override
@@ -97,7 +107,7 @@ class HcCache extends DebouncedCache {
 
   void _watchStall() {
     _stall?.cancel();
-    if (closed || (paused?.value ?? false)) return;
+    if (closed || _isPaused) return;
     _stall = Timer(
       stallAfter,
       () => lose(HerdrTimeoutException('heartbeat', stallAfter)),
@@ -105,18 +115,41 @@ class HcCache extends DebouncedCache {
   }
 
   void _onPause() {
+    if (_isPaused) _pauses++;
     // Before start, which arms the first deadline itself.
-    if (_subscription != null) _watchStall();
+    if (_subscription == null) return;
+    _watchStall();
+    if (!_isPaused && _readAgain) {
+      _readAgain = false;
+      markStale();
+    }
   }
 
   @override
   Future<void> sync() async {
     stale = false;
-    // Both requests go out at once; an error of the second still reaches
-    // the await below.
-    final layoutRead = _client.layout()..ignore();
-    final terminals = await _client.terminals();
-    final layout = await layoutRead;
+    final pauses = _pauses;
+    final pausedBefore = _isPaused;
+    final List<HcTerminal> terminals;
+    final HcLayout layout;
+    try {
+      // Both requests go out at once; an error of the second still reaches
+      // the await below.
+      final layoutRead = _client.layout()..ignore();
+      terminals = await _client.terminals();
+      layout = await layoutRead;
+    } on HerdrTimeoutException {
+      // Android may have frozen the app across the read, and on thaw fired
+      // its deadline before taking the reply that came meanwhile: no loss,
+      // the heartbeat judges the link. The read comes again once resumed.
+      if (!pausedBefore && pauses == _pauses && !_isPaused) rethrow;
+      if (_isPaused) {
+        _readAgain = true;
+      } else {
+        markStale();
+      }
+      return;
+    }
     if (closed) return;
     final pids = {for (final kind in _sessions.keys) kind: <int>{}};
     for (final a in terminals.map(agentPid).nonNulls) {

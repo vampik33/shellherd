@@ -123,6 +123,63 @@ void main() {
     expect(await cache.lost, isA<HerdrTimeoutException>());
   });
 
+  test('a read that times out loses the link', () async {
+    await client.close();
+    client = await hc.connect(timeout: const Duration(milliseconds: 100));
+    await start();
+    hc.holdLists = Completer<void>();
+    hc.note('event');
+    expect(await cache.lost, isA<HerdrTimeoutException>());
+  });
+
+  test('a read that times out across a pause is read again once it '
+      'ends', () async {
+    await client.close();
+    client = await hc.connect(timeout: const Duration(milliseconds: 100));
+    final paused = ValueNotifier(false);
+    await start(paused: paused);
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    final hold = hc.holdLists = Completer<void>();
+    hc.note('event');
+    await until(() => hc.count('terminal.list') == 2, 'the read');
+    paused.value = true;
+    // Past the read's deadline, as on a thaw.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(lost, isFalse);
+    expect(hc.count('terminal.list'), 2, reason: 'no read while paused');
+    hc.holdLists = null;
+    hold.complete();
+    paused.value = false;
+    await until(() => published.length == 2, 'the read again');
+    expect(hc.count('terminal.list'), 3);
+    expect(lost, isFalse);
+  });
+
+  test('a read that times out after a pause that ended during it is read '
+      'again', () async {
+    await client.close();
+    client = await hc.connect(timeout: const Duration(seconds: 1));
+    final paused = ValueNotifier(false);
+    await start(paused: paused);
+    final hold = hc.holdLists = Completer<void>();
+    hc.note('event');
+    var lost = false;
+    unawaited(cache.lost.then((_) => lost = true));
+    await until(() => hc.count('terminal.list') == 2, 'the read');
+    // Only that read is held.
+    hc.holdLists = null;
+    paused
+      ..value = true
+      ..value = false;
+    // Past its deadline, and well before that of the read again, which
+    // waits behind it on the channel.
+    await Future<void>.delayed(const Duration(milliseconds: 1300));
+    hold.complete();
+    await until(() => published.length == 2, 'the read again');
+    expect(lost, isFalse);
+  });
+
   test('a close lets go of the pause', () async {
     final paused = _Paused();
     await start(paused: paused);
