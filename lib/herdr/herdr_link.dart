@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 
@@ -79,20 +81,24 @@ class HerdrLink {
 
 /// Finds the socket of herdr [session] (the default session if null) on
 /// the remote host, as [HerdrLink.connect] does without a path. Throws as
-/// [remoteDir] does, and [ArgumentError] for a session name herdr refuses.
+/// [remoteDir] does, and [ArgumentError], before the lookup, for a session
+/// name herdr refuses.
 Future<String> herdrSocketLookup(
   SSHClient ssh, {
   String? session,
   required Duration timeout,
-}) async => herdrSocketPath(
-  await remoteDir(
-    ssh,
-    r'${XDG_CONFIG_HOME:-$HOME/.config}',
-    what: 'config dir lookup',
-    timeout: timeout,
-  ),
-  session: session,
-);
+}) async {
+  _checkHerdrSession(session);
+  return herdrSocketPath(
+    await remoteDir(
+      ssh,
+      r'${XDG_CONFIG_HOME:-$HOME/.config}',
+      what: 'config dir lookup',
+      timeout: timeout,
+    ),
+    session: session,
+  );
+}
 
 /// Runs [connect], and names [socketPath] when no server listens there:
 /// the channel to it did not open, which is a [HerdrNoSocketException].
@@ -130,9 +136,10 @@ Future<String> remoteDir(
 /// remote host. [what] names the lookup in errors.
 ///
 /// The command runs through `sh -c`, because the login shell of the user
-/// can be fish. The marker skips any text that shell startup files print.
-/// Throws [HerdrProtocolException] when [parse] returns null for what a
-/// shell that ended gave, [HerdrConnectException] when the exec fails or
+/// can be fish. The marker skips any text that shell startup files print,
+/// up to [remoteValueMaxBytes] of output in all. Throws
+/// [HerdrProtocolException] when there is more, or when [parse] returns
+/// null for what a shell that ended gave, [HerdrConnectException] when the exec fails or
 /// ends without an exit code, and [HerdrTimeoutException] when the shell
 /// does not answer within [timeout].
 Future<T> remoteValue<T extends Object>(
@@ -146,10 +153,13 @@ Future<T> remoteValue<T extends Object>(
     throw ArgumentError.value(expression, 'expression', 'holds a quote');
   }
   final cmd = 'sh -c \'printf "\\n%s%s\\n" $_marker "$expression"\'';
-  final String out;
+  final Uint8List bytes;
   final int? code;
   try {
-    (out, code) = await timed(what, () => sshExec(ssh, cmd, timeout));
+    (bytes, code) = await timed(
+      what,
+      () => sshExecBytes(ssh, cmd, timeout, maxBytes: remoteValueMaxBytes),
+    );
   } on TimeoutException {
     throw HerdrTimeoutException(what, timeout);
   } catch (e) {
@@ -158,13 +168,27 @@ Future<T> remoteValue<T extends Object>(
     // link does not retry.
     throw HerdrConnectException(what, e is SSHChannelOpenError ? '$e' : e);
   }
+  if (bytes.length >= remoteValueMaxBytes) {
+    // The marker comes last: startup files that print this much print it
+    // again on another try.
+    throw HerdrProtocolException(
+      '$what: more than $remoteValueMaxBytes bytes of output',
+    );
+  }
+  // Startup files may print anything: their text is skipped, not decoded.
+  final out = utf8.decode(bytes, allowMalformed: true);
   final value = LineSplitter.split(out)
       .where((l) => l.startsWith(_marker))
       .map((l) => l.substring(_marker.length))
       .lastOrNull;
   final parsed = value == null ? null : parse(value);
   if (parsed == null) {
-    final message = 'unexpected output: ${out.trim()}';
+    // Its end: the value comes last, after what startup files print.
+    final shown = out.trim().runes;
+    final message =
+        'unexpected output: '
+        '${shown.length > _shownOutput ? '…' : ''}'
+        '${String.fromCharCodes(shown.skip(max(0, shown.length - _shownOutput)))}';
     // Without an exit code the link may have dropped before the value
     // came: another try can get it. A shell that ended gives the same
     // value again.
@@ -174,19 +198,33 @@ Future<T> remoteValue<T extends Object>(
   return parsed;
 }
 
+/// The most output [remoteValue] reads: its value is one path, and shell
+/// startup files print a few lines at most.
+const remoteValueMaxBytes = 64 * 1024;
+
+/// How much of the output an error about it quotes, in characters.
+const _shownOutput = 300;
+
 /// herdr's validate_name: ASCII letters, digits, . _ -, up to 64 bytes.
 final _herdrSession = RegExp(r'^[A-Za-z0-9._-]{1,64}$');
+
+/// Throws [ArgumentError] for a [session] name herdr refuses; null and
+/// `default` are the default session.
+void _checkHerdrSession(String? session) {
+  if (session == null || session == 'default') return;
+  if (session == '.' || session == '..' || !_herdrSession.hasMatch(session)) {
+    throw ArgumentError.value(session, 'session', 'not a herdr session name');
+  }
+}
 
 /// Path of the herdr API socket under the remote [configDir]:
 /// `herdr/herdr.sock` for the default session (null or `default`, as herdr
 /// names it), else `herdr/sessions/<session>/herdr.sock`. Throws
 /// [ArgumentError] for a name herdr refuses.
 String herdrSocketPath(String configDir, {String? session}) {
+  _checkHerdrSession(session);
   if (session == null || session == 'default') {
     return '$configDir/herdr/herdr.sock';
-  }
-  if (session == '.' || session == '..' || !_herdrSession.hasMatch(session)) {
-    throw ArgumentError.value(session, 'session', 'not a herdr session name');
   }
   return '$configDir/herdr/sessions/$session/herdr.sock';
 }

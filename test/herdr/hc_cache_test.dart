@@ -89,11 +89,12 @@ void main() {
   });
 
   test('heartbeats keep the link', () async {
-    await start(stallAfter: const Duration(milliseconds: 60));
+    // Past the deadline in all, with 800 ms to spare for each beat.
+    await start(stallAfter: const Duration(seconds: 1));
     var lost = false;
     unawaited(cache.lost.then((_) => lost = true));
     for (var i = 0; i < 6; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
       hc.note('heartbeat');
     }
     expect(lost, isFalse);
