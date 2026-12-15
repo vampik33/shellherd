@@ -6,11 +6,14 @@ import 'api/herdr_client.dart';
 /// screen and the notifications serve both servers.
 ///
 /// Spaces and tabs come from the app's [layout]; each terminal in them is a
-/// pane, its address the pane id. An agent is a live terminal that reports
-/// a status. A terminal outside the layout that reports one, such as an
-/// agent another agent started, stands in the tab of its labels or of its
-/// parent, after the tab's own panes; one with no such place is left out,
-/// as the app leaves it out.
+/// pane, its address the pane id. A live terminal outside the layout
+/// stands where the app puts it once it adopts it, see [withAdopted]; one
+/// without a `herdr.space` label, such as a worker an agent started, is
+/// left out, as the app leaves it out.
+///
+/// An agent is a live terminal that reports a status. One that another
+/// terminal started (its `parent`) is a sub-agent: it reports to that one,
+/// so it does not notify, as in the app.
 ///
 /// A Claude Code or Codex agent's pane has its session from [sessions],
 /// by its kind and the pid of the process in front of its terminal
@@ -38,31 +41,7 @@ HerdrSnapshot hcSnapshot(
     for (final t in terminals)
       if (t.live) t.address: t,
   };
-  final inLayout = <String, (String, String)>{
-    for (final space in layout.spaces)
-      for (final tab in space.tabs)
-        for (final address in tab.terminals) address: (space.id, tab.id),
-  };
-  final tabIds = {
-    for (final space in layout.spaces)
-      for (final tab in space.tabs) tab.id: space.id,
-  };
-
-  /// The (space, tab) of a terminal outside the layout.
-  (String, String)? placeOf(HcTerminal t, [int depth = 0]) {
-    final tab = t.labels[HcTerminal.tabLabel];
-    final space = tabIds[tab];
-    if (tab != null && space != null) return (space, tab);
-    final parent = live[t.parent];
-    if (parent == null || depth > 8) return null;
-    return inLayout[parent.address] ?? placeOf(parent, depth + 1);
-  }
-
-  final extra = <String, List<HcTerminal>>{};
-  for (final t in live.values) {
-    if (inLayout.containsKey(t.address) || t.status == null) continue;
-    if (placeOf(t) case (_, final tab)) (extra[tab] ??= []).add(t);
-  }
+  layout = withAdopted(layout, live.values);
 
   final panes = <Pane>[];
   final tabs = <Tab>[];
@@ -73,8 +52,6 @@ HerdrSnapshot hcSnapshot(
       final tabPanes = [
         for (final address in tab.terminals)
           if (live[address] case final t?) pane(t, space.id, tab.id),
-        for (final t in extra[tab.id] ?? const <HcTerminal>[])
-          pane(t, space.id, tab.id),
       ];
       tabs.add(
         Tab(
@@ -118,9 +95,98 @@ HerdrSnapshot hcSnapshot(
             agent: t.status!.app,
             displayAgent: t.status!.app,
             title: t.status!.msg,
+            subAgent: t.parent?.isNotEmpty ?? false,
           ),
     ],
   );
+}
+
+/// [layout] with the live terminals outside it that the Herdr app adopts,
+/// where it puts them (herdr-app 0.1.21, `adopt_layout`): those with a
+/// `herdr.space` label, in the order of their addresses. A space that does
+/// not exist is made first, after the others, in the folder of the
+/// terminal, with its tab. Otherwise the terminal goes in the tab its
+/// `herdr.tab` label names, after that tab's panes; without the label, or
+/// for a tab that does not exist, in a new tab at the end of the space.
+/// A new tab has the id of the label, else `adopt:tb:<address>`, which is
+/// also its id where the label's is another space's tab: the app would
+/// give two tabs that id. The app does it while its window runs; until
+/// then, and while it is closed, this shows the same.
+///
+/// A terminal of another machine (`machine/t7`) has its place in that
+/// machine's layout, which this one is not, so it stays out.
+HcLayout withAdopted(HcLayout layout, Iterable<HcTerminal> live) {
+  final inLayout = {
+    for (final space in layout.spaces)
+      for (final tab in space.tabs) ...tab.terminals,
+  };
+  final orphans = [
+    for (final t in live)
+      if (!inLayout.contains(t.address) &&
+          !t.address.contains('/') &&
+          (t.labels[HcTerminal.spaceLabel] ?? '').isNotEmpty)
+        t,
+  ]..sort((a, b) => a.address.compareTo(b.address));
+  if (orphans.isEmpty) return layout;
+
+  final spaces = [
+    for (final space in layout.spaces)
+      (id: space.id, name: space.name, folder: space.folder),
+  ];
+  final tabsOf = {
+    for (final space in layout.spaces)
+      space.id: [for (final tab in space.tabs) tab.id],
+  };
+  final tabNames = {
+    for (final space in layout.spaces)
+      for (final tab in space.tabs) tab.id: tab.name,
+  };
+  final terminalsOf = {
+    for (final space in layout.spaces)
+      for (final tab in space.tabs) tab.id: [...tab.terminals],
+  };
+
+  /// The app's id for something new that [address] brings, with [prefix]:
+  /// the same on every screen, and taken by nothing yet.
+  String adoptionId(String prefix, String address) {
+    final base = 'adopt:$prefix:$address';
+    var id = base;
+    for (var suffix = 1; tabsOf.containsKey(id) || tabNames.containsKey(id);) {
+      id = '$base:${suffix++}';
+    }
+    return id;
+  }
+
+  for (final t in orphans) {
+    final space = t.labels[HcTerminal.spaceLabel]!;
+    final label = t.labels[HcTerminal.tabLabel] ?? '';
+    final newSpace = !tabsOf.containsKey(space);
+    final tab = label.isEmpty || (newSpace && terminalsOf.containsKey(label))
+        ? adoptionId('tb', t.address)
+        : label;
+    if (newSpace) {
+      spaces.add((id: space, name: '', folder: t.cwd));
+      tabsOf[space] = [];
+    } else if (terminalsOf[tab] case final terminals?) {
+      terminals.add(t.address);
+      continue;
+    }
+    tabsOf[space]!.add(tab);
+    tabNames[tab] = '';
+    terminalsOf[tab] = [t.address];
+  }
+  return HcLayout([
+    for (final space in spaces)
+      HcSpace(
+        id: space.id,
+        name: space.name,
+        folder: space.folder,
+        tabs: [
+          for (final tab in tabsOf[space.id]!)
+            HcTab(id: tab, name: tabNames[tab]!, terminals: terminalsOf[tab]!),
+        ],
+      ),
+  ]);
 }
 
 /// The pane of [t], with [session] its agent's session.

@@ -155,7 +155,7 @@ Future<void> main() async {
         paneId,
         source: ReadSource.recentUnwrapped,
         lines: lines,
-      )).split('\n');
+      )).text.split('\n');
       final shown = await read(PanePoller.historyLines);
       expect(shown, hasLength(PanePoller.historyLines));
       final deeper = await read(historySteps.first);

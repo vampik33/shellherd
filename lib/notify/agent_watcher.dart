@@ -37,7 +37,8 @@ class AgentAlert {
 /// (pane id to status) to [now].
 ///
 /// An agent alerts when its status changes into one of [alertStatuses]. Its
-/// notification goes when it leaves them, or the agent goes away.
+/// notification goes when it leaves them, or the agent goes away. A
+/// sub-agent ([Agent.subAgent]) never alerts: it counts as gone.
 ///
 /// An agent that goes from working to idle alerts as done too: a finish
 /// nobody watched can come as idle. herdr 0.9.5 reports one in the active
@@ -57,6 +58,7 @@ agentChanges(
   final current = <String>{};
   final idle = <String>{};
   for (final agent in now.agents) {
+    if (agent.subAgent) continue;
     final was = before[agent.paneId];
     final stays = idleAlerts.contains(agent.paneId);
     if (agent.status == AgentStatus.idle &&
@@ -177,7 +179,10 @@ class AgentWatcher {
     final snapshot = connection.snapshot.value;
     if (snapshot == null) return;
     final before = _last;
-    final now = _last = {for (final a in snapshot.agents) a.paneId: a.status};
+    final now = _last = {
+      for (final a in snapshot.agents)
+        if (!a.subAgent) a.paneId: a.status,
+    };
     if (before == null) {
       for (final MapEntry(key: paneId, value: status) in now.entries) {
         if (status == AgentStatus.idle) {

@@ -7,10 +7,19 @@ import 'server_api.dart';
 
 /// What the app knows about the text of a pane.
 class PaneView {
-  const PaneView({this.text, this.gone = false, this.error});
+  const PaneView({
+    this.text,
+    this.gone = false,
+    this.error,
+    this.historyWaits = false,
+  });
 
   /// With escape sequences; null until the first read.
   final String? text;
+
+  /// [text] is only the screen of a busy program: see
+  /// [PaneText.historyWaits].
+  final bool historyWaits;
 
   /// herdr no longer has this pane. No more reads follow.
   final bool gone;
@@ -111,22 +120,24 @@ class PanePoller {
     final source = _source;
     final read = ++_reads;
     try {
-      final text = await api.read(
+      final reply = await api.read(
         paneId,
         source: source,
         lines: source == ReadSource.visible ? null : historyLines,
       );
+      final text = reply.text;
       // The answer to the old question, after a switch of the source.
       if (_closed || source != _source) return;
       final current = view.value;
-      final changed = text != current.text;
+      final changed =
+          text != current.text || reply.historyWaits != current.historyWaits;
       if (changed) {
         _wait = fast;
       } else if (!_kicked) {
         _wait = _wait * 2 > slow ? slow : _wait * 2;
       }
       if (changed || current.error != null) {
-        view.value = PaneView(text: text);
+        view.value = PaneView(text: text, historyWaits: reply.historyWaits);
       }
       shownRead.value = read;
     } on HerdrException catch (e) {

@@ -21,6 +21,44 @@ class HcHello {
   final int generation;
 }
 
+/// A `terminal.read` reply.
+class HcRead {
+  const HcRead({
+    required this.text,
+    this.complete = true,
+    this.how = 'screen',
+    this.why,
+  });
+
+  factory HcRead.fromJson(Map<String, Object?> j) => HcRead(
+    text: jsonField<String>(j, 'text'),
+    complete: jsonOptional<bool>(j, 'complete') ?? true,
+    how: jsonOptional<String>(j, 'how') ?? 'screen',
+    why: jsonOptional<String>(j, 'why'),
+  );
+
+  /// The screen and the history above it, as plain text.
+  final String text;
+
+  /// False when part of what was asked for may be missing.
+  final bool complete;
+
+  /// `screen`, `history`, or `stitched`: a full-screen program, whose
+  /// history herdr-core reads by scrolling it, at most 1000 lines.
+  final String how;
+
+  /// Why it is incomplete. For only the screen: `working`, `blocked` or
+  /// `error`, the states in which herdr-core does not scroll a full-screen
+  /// program; none where it cannot scroll it at all. Stitched: `gap` or
+  /// `unaligned`, lines in between may be missing.
+  final String? why;
+
+  /// History was asked for, but a full-screen program was busy: a read
+  /// once it is idle can bring it.
+  bool get historyWaits =>
+      how == 'screen' && const {'working', 'blocked', 'error'}.contains(why);
+}
+
 /// What a program says it is doing, through OSC 7501.
 class HcStatus {
   const HcStatus({required this.state, this.app, this.msg});

@@ -337,13 +337,14 @@ Future<void> main() async {
       );
       await Future<void>.delayed(const Duration(seconds: 1));
       final screen = await api.read(shell, source: ReadSource.visible);
-      expect(screen, isNot(contains('LEAK_42')));
+      expect(screen.text, isNot(contains('LEAK_42')));
     });
 
     test('text and keys reach a shell, and its screen reads back', () async {
       final shell = await client.run(['sh']);
       final api = HcPaneApi(client);
-      Future<String> screen() => api.read(shell, source: ReadSource.visible);
+      Future<String> screen() async =>
+          (await api.read(shell, source: ReadSource.visible)).text;
       await api.submit(shell, r'echo HELLO_$((40+2))', toAgent: false);
       await eventually(
         () async => (await screen()).contains('HELLO_42'),
@@ -376,7 +377,7 @@ Future<void> main() async {
         source: ReadSource.recentUnwrapped,
         lines: 400,
       );
-      expect(history, contains('HELLO_42'));
+      expect(history.text, contains('HELLO_42'));
     });
 
     test('a deeper read holds the text view\'s read, with older lines above '
@@ -392,14 +393,14 @@ Future<void> main() async {
         () async => (await api.read(
           shell,
           source: ReadSource.visible,
-        )).contains('DONE_2'),
+        )).text.contains('DONE_2'),
         'DONE_2',
       );
       Future<List<String>> read(int lines) async => (await api.read(
         shell,
         source: ReadSource.recentUnwrapped,
         lines: lines,
-      )).split('\n');
+      )).text.split('\n');
       final shown = await read(PanePoller.historyLines);
       // The history asked for, and the screen.
       expect(shown.length, greaterThan(PanePoller.historyLines));
@@ -445,7 +446,7 @@ Future<void> main() async {
         ),
       );
       await client.terminals();
-      expect(await client.read(shell, lines: 0), isA<String>());
+      expect(await client.read(shell, lines: 0), isA<HcRead>());
       expect(started.elapsed, lessThan(const Duration(seconds: 1)));
       await send;
       expect(

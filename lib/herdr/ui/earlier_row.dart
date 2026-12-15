@@ -41,6 +41,11 @@ class EarlierRow extends StatelessWidget {
         );
       case EarlierLoad.capped:
         return DimNote('$what are not loaded.');
+      case EarlierLoad.later:
+        return InkWell(
+          onTap: load,
+          child: DimNote('$what load once the agent is idle. Tap to try again.'),
+        );
       case EarlierLoad.none:
         return DimNote('$what are not shown.');
     }

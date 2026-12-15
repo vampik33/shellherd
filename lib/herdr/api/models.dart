@@ -210,6 +210,7 @@ class Agent {
     this.agent,
     this.displayAgent,
     this.title,
+    this.subAgent = false,
   });
 
   factory Agent.fromJson(Map<String, Object?> j) => Agent(
@@ -233,6 +234,10 @@ class Agent {
   final String? agent;
   final String? displayAgent;
   final String? title;
+
+  /// Started by another agent, which it reports to: herdr-core's `parent`.
+  /// It does not notify, as in the Herdr app. herdr has none.
+  final bool subAgent;
 
   /// The best name there is for this agent.
   String get displayName => name ?? displayAgent ?? agent ?? 'agent';

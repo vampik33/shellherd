@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
@@ -116,36 +118,258 @@ void main() {
       expect(s.pane('t2')!.status, AgentStatus.unknown);
     });
 
-    test('an agent outside the layout stands in the tab of its labels or '
-        'of its parent', () {
+    test('a terminal outside the layout stands where the app adopts it', () {
       final s = _snapshot(
         [
           hcTerminal('t1', status: _status('idle')),
+          // In the tab of its label, after that tab's panes.
           hcTerminal(
             't2',
             status: _status('working'),
-            labels: {'herdr.space': 's1', 'herdr.tab': 'b2'},
+            labels: {'herdr.space': 's1', 'herdr.tab': 'b1'},
           ),
-          hcTerminal('t3', status: _status('working'), parent: 't1'),
-          hcTerminal('t4', status: _status('working'), parent: 't3'),
-          // Another app's agent, and a plain helper: no place.
-          hcTerminal('t5', status: _status('working')),
-          hcTerminal('t6', parent: 't1'),
+          // In a tab of its own, at the end of its space.
+          hcTerminal('t3', labels: {'herdr.space': 's1'}),
+          // In the new tab its label names, both of them.
+          hcTerminal(
+            't4',
+            status: _status('working'),
+            labels: {'herdr.space': 's1', 'herdr.tab': 'b9'},
+          ),
+          hcTerminal('t5', labels: {'herdr.space': 's1', 'herdr.tab': 'b9'}),
+          // In a new space, called after its folder.
+          hcTerminal('t6', cwd: '/home/u/side', labels: {'herdr.space': 's2'}),
+          // Left out: a worker an agent started, another app's agent, a
+          // tab label alone, an empty space label, a finished terminal, and
+          // one of another machine.
+          hcTerminal('t7', status: _status('working'), parent: 't1'),
+          hcTerminal('t8', status: _status('working')),
+          hcTerminal('t9', labels: {'herdr.tab': 'b1'}),
+          hcTerminal('u1', labels: {'herdr.space': ''}),
+          hcTerminal('u2', state: 'finished', labels: {'herdr.space': 's1'}),
+          hcTerminal('m/t2', labels: {'herdr.space': 's1'}),
         ],
         [
           hcSpace('s1', [
             hcTab('b1', ['t1']),
-            hcTab('b2', []),
+          ], name: 'web'),
+        ],
+      );
+      expect(s.panes.map((p) => (p.id, p.workspaceId, p.tabId)), [
+        ('t1', 's1', 'b1'),
+        ('t2', 's1', 'b1'),
+        ('t3', 's1', 'adopt:tb:t3'),
+        ('t4', 's1', 'b9'),
+        ('t5', 's1', 'b9'),
+        ('t6', 's2', 'adopt:tb:t6'),
+      ]);
+      expect(s.tabs.map((t) => (t.id, t.label)), [
+        ('b1', '1'),
+        ('adopt:tb:t3', '2'),
+        ('b9', '3'),
+        ('adopt:tb:t6', '1'),
+      ]);
+      expect(s.workspaces.map((w) => (w.id, w.label)), [
+        ('s1', 'web'),
+        ('s2', 'side'),
+      ]);
+      expect(s.agents.map((a) => a.paneId), ['t1', 't2', 't4']);
+    });
+
+    test('terminals are adopted in the order of their addresses, as text', () {
+      final s = _snapshot(
+        [
+          hcTerminal('t9', labels: {'herdr.space': 's1', 'herdr.tab': 'b1'}),
+          hcTerminal('t10', labels: {'herdr.space': 's1', 'herdr.tab': 'b1'}),
+        ],
+        [
+          hcSpace('s1', [hcTab('b1', [])]),
+        ],
+      );
+      expect(s.panes.map((p) => p.id), ['t10', 't9']);
+    });
+
+    test('a space that does not exist is made first, even where its tab '
+        'label names a tab of another space', () {
+      final s = _snapshot(
+        [
+          hcTerminal('t1'),
+          hcTerminal('t2', labels: {'herdr.space': 's2', 'herdr.tab': 'b1'}),
+        ],
+        [
+          hcSpace('s1', [
+            hcTab('b1', ['t1']),
           ]),
         ],
       );
-      expect(s.panes.map((p) => (p.id, p.tabId)), [
-        ('t1', 'b1'),
-        ('t3', 'b1'),
-        ('t4', 'b1'),
-        ('t2', 'b2'),
+      expect(s.panes.map((p) => (p.id, p.workspaceId, p.tabId)), [
+        ('t1', 's1', 'b1'),
+        ('t2', 's2', 'adopt:tb:t2'),
       ]);
-      expect(s.agents.map((a) => a.paneId), ['t1', 't3', 't4', 't2']);
+    });
+
+    test("a new tab's id does not take one the layout has", () {
+      final s = _snapshot(
+        [
+          hcTerminal('t3', labels: {'herdr.space': 's1'}),
+        ],
+        [
+          hcSpace('s1', [hcTab('adopt:tb:t3', [])]),
+        ],
+      );
+      expect(s.pane('t3')!.tabId, 'adopt:tb:t3:1');
+    });
+
+    test('an agent another terminal started is a sub-agent', () {
+      final s = _snapshot(
+        [
+          hcTerminal('t1', status: _status('working')),
+          hcTerminal('t2', status: _status('blocked'), parent: 't1'),
+          hcTerminal('t3', status: _status('idle'), parent: ''),
+          hcTerminal(
+            't4',
+            status: _status('blocked'),
+            parent: 't1',
+            labels: {'herdr.space': 's1'},
+          ),
+        ],
+        [
+          hcSpace('s1', [
+            hcTab('b1', ['t1', 't2', 't3']),
+          ]),
+        ],
+      );
+      expect(s.agents.map((a) => (a.paneId, a.subAgent)), [
+        ('t1', false),
+        ('t2', true),
+        ('t3', false),
+        ('t4', true),
+      ]);
+    });
+
+    test('property: adoption keeps the layout, adds each labelled terminal '
+        'once, keeps ids unique, and adopts nothing more a second time', () {
+      for (var seed = 0; seed < 300; seed++) {
+        final random = Random(seed);
+        T pick<T>(List<T> from) => from[random.nextInt(from.length)];
+        final addresses = [
+          for (var i = 1; i <= 10; i++) 't$i',
+          'm/t1',
+          'm/t5',
+        ];
+        final spaces = [
+          for (final space in ['s1', 's2', 's3'].take(random.nextInt(4)))
+            space,
+        ];
+        final tabIds = ['b1', 'b2', 'b3', 'b4', 'adopt:tb:t1', 'adopt:tb:t2']
+          ..shuffle(random);
+        final placed = <String, List<String>>{};
+        final layout = HcLayout([
+          for (final space in spaces)
+            HcSpace(
+              id: space,
+              name: '',
+              folder: '/w',
+              tabs: [
+                for (var i = random.nextInt(3); i > 0 && tabIds.isNotEmpty; i--)
+                  HcTab(
+                    id: tabIds.removeLast(),
+                    name: '',
+                    terminals: [],
+                  ),
+              ],
+            ),
+        ]);
+        // Each terminal in at most one tab.
+        final allTabs = [
+          for (final s in layout.spaces) ...s.tabs,
+        ];
+        final tabsWith = <String, List<String>>{
+          for (final tab in allTabs) tab.id: [],
+        };
+        for (final address in addresses) {
+          if (allTabs.isNotEmpty && random.nextBool()) {
+            tabsWith[pick(allTabs).id]!.add(address);
+          }
+        }
+        final withTerminals = HcLayout([
+          for (final s in layout.spaces)
+            HcSpace(
+              id: s.id,
+              name: s.name,
+              folder: s.folder,
+              tabs: [
+                for (final t in s.tabs)
+                  HcTab(id: t.id, name: t.name, terminals: tabsWith[t.id]!),
+              ],
+            ),
+        ]);
+        for (final tab in tabsWith.entries) {
+          for (final a in tab.value) {
+            (placed[a] ??= []).add(tab.key);
+          }
+        }
+        final live = [
+          for (final address in addresses)
+            if (random.nextInt(4) > 0)
+              HcTerminal.fromJson(
+                hcTerminal(
+                  address,
+                  labels: {
+                    if (random.nextInt(3) > 0)
+                      'herdr.space': pick(['', 's1', 's2', 's3', 's4']),
+                    if (random.nextBool())
+                      'herdr.tab': pick(['', 'b1', 'b2', 'b5', 'adopt:tb:t1']),
+                  },
+                ),
+              ),
+        ];
+
+        final adopted = withAdopted(withTerminals, live);
+        final reason = 'seed $seed';
+        List<(String, String, List<String>)> tabsOf(HcLayout l) => [
+          for (final s in l.spaces)
+            for (final t in s.tabs) (s.id, t.id, t.terminals),
+        ];
+        // The layout keeps its spaces and tabs in their order, and each
+        // tab its terminals first.
+        final before = tabsOf(withTerminals);
+        final after = tabsOf(adopted);
+        for (final (space, tab, terminals) in before) {
+          final now = after.firstWhere((t) => t.$2 == tab);
+          expect(now.$1, space, reason: reason);
+          expect(now.$3.take(terminals.length), terminals, reason: reason);
+        }
+        expect(
+          adopted.spaces.take(withTerminals.spaces.length).map((s) => s.id),
+          withTerminals.spaces.map((s) => s.id),
+          reason: reason,
+        );
+        // Each labelled local terminal outside the layout is added once;
+        // nothing else is.
+        final added = [
+          for (final (_, _, terminals) in after) ...terminals,
+        ]..removeWhere(placed.containsKey);
+        final expected = [
+          for (final t in live)
+            if (!placed.containsKey(t.address) &&
+                !t.address.contains('/') &&
+                (t.labels['herdr.space'] ?? '').isNotEmpty)
+              t.address,
+        ];
+        expect(added..sort(), expected..sort(), reason: reason);
+        // Ids stay unique.
+        final ids = after.map((t) => t.$2).toList();
+        expect(ids.toSet(), hasLength(ids.length), reason: reason);
+        final spaceIds = adopted.spaces.map((s) => s.id).toList();
+        expect(spaceIds.toSet(), hasLength(spaceIds.length), reason: reason);
+        // A second time finds nothing more to adopt.
+        String flat(HcLayout l) => [
+          for (final (space, tab, terminals) in tabsOf(l))
+            '$space/$tab:${terminals.join(',')}',
+        ].join(' ');
+        expect(flat(withAdopted(adopted, live)), flat(adopted), reason: reason);
+      }
     });
 
     test('a space and a tab show their most urgent agent', () {

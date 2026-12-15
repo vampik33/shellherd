@@ -3,8 +3,10 @@ import 'transcript/transcript.dart';
 /// How many lines the text view asks for, one step at a time, when the user
 /// scrolls to the top of what the poll read: herdr's `pane.read` gives at
 /// most this many in all, herdr-core this many of history and the screen.
-/// herdr 0.9.5 gives at most 1000, whatever is asked; herdr-core stops at
-/// the end of its scrollback.
+/// herdr 0.9.5 gives at most 1000, whatever is asked. herdr-core stops at
+/// the end of its scrollback (5 MB by default); of a full-screen program,
+/// such as Claude Code, it reads at most 1000 by scrolling it, and only
+/// while it is idle (`PaneText.historyWaits`).
 const historySteps = [2000, 5000, 10000];
 
 /// How many of the lines compared to find [shown] in a deeper read.
