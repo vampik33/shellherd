@@ -102,12 +102,12 @@ class HcScreenChannel implements ScreenChannel {
         })}\n',
       ),
     );
-    final hello = await _reply(_hello.future, 'hello', timeout);
-    if (hello['framed'] != true) {
-      throw const HerdrProtocolException(
-        'herdr-core did not switch to framed mode',
-      );
-    }
+    // The attach goes right behind the hello, not after its reply: one
+    // round trip fewer. herdr-core reads the hello line through a buffered
+    // reader that it then reads frames from, so the bytes after the line
+    // wait there (server.rs `connection`, herdr-core 0.1.23 and master).
+    // A core that stays in plain mode only gets a line it never ends: the
+    // connection closes at the check below.
     final request = {
       'jsonrpc': '2.0',
       'id': 2,
@@ -123,6 +123,12 @@ class HcScreenChannel implements ScreenChannel {
     _write(
       encodeHcFrame(0, HcFrameKind.data, utf8.encode(jsonEncode(request))),
     );
+    final hello = await _reply(_hello.future, 'hello', timeout);
+    if (hello['framed'] != true) {
+      throw const HerdrProtocolException(
+        'herdr-core did not switch to framed mode',
+      );
+    }
     await _reply(_attached.future, 'terminal.attach', timeout);
   }
 
