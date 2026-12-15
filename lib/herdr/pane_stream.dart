@@ -37,7 +37,7 @@ class ObserveChannel implements ScreenChannel {
   final ExecChannel _exec;
 
   @override
-  Stream<ScreenRecord> get records => _exec.output
+  late final Stream<ScreenRecord> records = _exec.output
       .cast<List<int>>()
       .transform(utf8.decoder)
       .transform(const LineSplitter())
@@ -94,14 +94,12 @@ sealed class ScreenRecord {
 /// Terminal output that brings the drawn screen up to date: all of it in
 /// the first frame, then the changes.
 class ScreenFrame extends ScreenRecord {
-  const ScreenFrame({
-    required this.cols,
-    required this.rows,
-    required this.bytes,
-  });
+  const ScreenFrame({this.cols, this.rows, required this.bytes});
 
-  final int cols;
-  final int rows;
+  /// The size herdr's observer drew it at; null where the stream gives
+  /// the grid as [ScreenResize].
+  final int? cols;
+  final int? rows;
   final List<int> bytes;
 }
 

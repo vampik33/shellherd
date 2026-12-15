@@ -60,7 +60,7 @@ class HcScreenChannel implements ScreenChannel {
         screen.close();
         rethrow;
       }
-      screen._close(ScreenClosed(e.explained, gone: true));
+      screen._finish(ScreenClosed(e.explained, gone: true));
       return screen;
     } catch (_) {
       screen.close();
@@ -194,18 +194,10 @@ class HcScreenChannel implements ScreenChannel {
     if (frame.channel != _stream) return;
     switch (frame.kind) {
       case HcFrameKind.data:
-        _add(ScreenFrame(cols: 0, rows: 0, bytes: frame.payload));
+        _add(ScreenFrame(bytes: frame.payload));
         _uncredited += frame.payload.length;
         if (_uncredited >= creditStep) {
-          final consumed = ByteData(4)
-            ..setUint32(0, _uncredited, Endian.little);
-          _write(
-            encodeHcFrame(
-              frame.channel,
-              HcFrameKind.credit,
-              consumed.buffer.asUint8List(),
-            ),
-          );
+          _write(encodeHcCredit(frame.channel, _uncredited));
           _uncredited = 0;
         }
       case HcFrameKind.resize when frame.payload.length >= 4:
@@ -221,7 +213,7 @@ class HcScreenChannel implements ScreenChannel {
         final reason = frame.payload.isEmpty
             ? null
             : _json(frame.payload)['reason'];
-        _close(ScreenClosed(reason is String ? reason : null));
+        _finish(ScreenClosed(reason is String ? reason : null));
     }
   }
 
@@ -284,7 +276,8 @@ class HcScreenChannel implements ScreenChannel {
     close();
   }
 
-  void _close(ScreenClosed closed) {
+  /// Ends the stream with [closed] as its last record.
+  void _finish(ScreenClosed closed) {
     _add(closed);
     close();
   }

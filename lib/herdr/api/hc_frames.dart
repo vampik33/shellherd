@@ -48,6 +48,16 @@ Uint8List encodeHcFrame(int channel, int kind, List<int> payload) {
   return out;
 }
 
+/// A CREDIT frame: [consumed] bytes of [channel] are read.
+Uint8List encodeHcCredit(int channel, int consumed) {
+  final payload = ByteData(4)..setUint32(0, consumed, Endian.little);
+  return encodeHcFrame(
+    channel,
+    HcFrameKind.credit,
+    payload.buffer.asUint8List(),
+  );
+}
+
 /// Cuts a byte stream into frames, wherever its chunks split them. A
 /// payload over [hcMaxPayload] is a [HerdrProtocolException]; a stream that
 /// ends inside a frame just ends, as a cut connection does.
