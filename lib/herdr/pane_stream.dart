@@ -1,5 +1,6 @@
 /// herdr sends `pane.updated` when a terminal's title changes, but no event
-/// for `pane.rename` or a cwd change, and its JSON API has no output stream. The exact pane screen streams over an SSH exec of
+/// for `pane.rename` or a cwd change, and its JSON API has no output
+/// stream. The exact pane screen streams over an SSH exec of
 /// `herdr terminal session observe` (this file); the text view and the
 /// fallback poll `pane.read`. At the top of the text view, older lines come
 /// from deeper reads (`historySteps` in pane_history.dart); herdr 0.9.5's

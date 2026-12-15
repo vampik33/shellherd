@@ -184,14 +184,15 @@ class HerdrSessionControl implements SessionControl {
         HerdrApiException(:final code) => code == 'agent_not_ready',
         _ => true,
       };
-      if (mayRun && await _hasAgent(pane)) return;
+      // A snapshot that fails leaves the start's error to tell.
+      if (mayRun && (await _hasAgent(pane) ?? false)) return;
       await _closeQuietly(pane);
       rethrow;
     }
     final failed = await _untilStarted(name);
     // The start went through: a snapshot that fails leaves the pane, which
     // may hold an agent that took input late.
-    if (failed == null || await _hasAgent(pane, unknown: true)) return;
+    if (failed == null || (await _hasAgent(pane) ?? true)) return;
     await _closeQuietly(pane);
     throw failed;
   }
@@ -232,18 +233,14 @@ class HerdrSessionControl implements SessionControl {
       try {
         launch = await _client.agentLaunch(name);
         failures = 0;
-      } on HerdrApiException catch (e) {
-        if (e.code == 'agent_not_found') {
+      } on HerdrException catch (e) {
+        if (e case HerdrApiException(code: 'agent_not_found')) {
           return const HerdrApiException(
             'agent.start',
             'agent_start_failed',
             'the agent ended, or did not take input in time',
           );
         }
-        if (++failures >= maxFailures) return null;
-        await Future<void>.delayed(launchPoll);
-        continue;
-      } on HerdrException {
         if (++failures >= maxFailures) return null;
         await Future<void>.delayed(launchPoll);
         continue;
@@ -264,13 +261,12 @@ class HerdrSessionControl implements SessionControl {
   }
 
   /// `agent_not_ready` also comes for an agent that has quit to the shell.
-  /// [unknown] when the snapshot fails: false where the start's error is
-  /// the one to tell.
-  Future<bool> _hasAgent(String pane, {bool unknown = false}) async {
+  /// Null when the snapshot fails.
+  Future<bool?> _hasAgent(String pane) async {
     try {
       return (await _client.snapshot()).agentIn(pane) != null;
     } on HerdrException {
-      return unknown;
+      return null;
     }
   }
 
