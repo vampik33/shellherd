@@ -46,6 +46,20 @@ void main() {
     );
   }
 
+  test('a command that starts a terminal waits for the launch', () {
+    Duration wait(String command) => herdrAppTimeout(
+      command,
+      timeout: const Duration(seconds: 30),
+      launch: const Duration(seconds: 50),
+    );
+    for (final command in ['space.new', 'tab.new', 'pane.split', 'terminal.open']) {
+      expect(wait(command), const Duration(seconds: 50), reason: command);
+    }
+    for (final command in ['space.close', 'tab.close', 'terminal.kill']) {
+      expect(wait(command), const Duration(seconds: 30), reason: command);
+    }
+  });
+
   group('herdrAppCommand', () {
     test('runs herdr-app do with the arguments as one JSON object', () async {
       await fakeApp('${dir.path}/bin/herdr-app');
@@ -122,24 +136,36 @@ void main() {
 
     test('any name and folder arrive as they were typed', () async {
       await fakeApp('${dir.path}/bin/herdr-app');
-      bool has(String program) =>
-          Process.runSync('sh', ['-c', 'command -v $program']).exitCode == 0;
+      String? find(String program) {
+        final r = Process.runSync('sh', ['-c', 'command -v $program']);
+        return r.exitCode == 0 ? (r.stdout as String).trim() : null;
+      }
+
       final shells = [
-        'sh',
-        for (final s in ['dash', 'bash', 'fish'])
-          if (has(s)) s,
-        if (has('busybox')) 'busybox sh',
+        for (final s in ['sh', 'dash', 'bash', 'fish']) ?find(s),
+        if (find('busybox') case final path?) '$path sh',
       ];
+      // The shells run by their full paths with a PATH of the fake and sh
+      // alone: no run reaches a real herdr-app, also once tearDown deletes
+      // the fake.
+      await Link('${dir.path}/bin/sh').create(shells.first);
       final random = Random(11);
-      for (var i = 0; i < 60; i++) {
+      // A timeout does not stop this body: it stops at the test's end.
+      var ended = false;
+      addTearDown(() => ended = true);
+      for (var i = 0; i < 60 && !ended; i++) {
         final args = {'name': randomText(random), 'folder': randomText(random), 'focus': false};
-        for (final shell in shells) {
-          final r = await run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin:${Platform.environment['PATH']}');
+        Future<void> check(String shell) async {
+          final r = await run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin');
           expect(r.exitCode, 0, reason: '$shell: ${r.stdout}');
           final lines = const LineSplitter().convert(r.stdout as String);
           // The JSON has no raw newline: jsonEncode escapes it.
           expect(jsonDecode(lines[2]), args, reason: '$shell: ${jsonEncode(args)}');
         }
+
+        // Each run starts about four processes: 60 cases × 5 shells one
+        // after another near the test's 30 s on a loaded machine.
+        await Future.wait([for (final shell in shells) check(shell)]);
       }
     });
   });
@@ -166,7 +192,11 @@ void main() {
 
     test('no answer says that it may have happened anyway', () async {
       await expectLater(
-        sshHerdrApp(_Ssh(null), timeout: const Duration(seconds: 1))(
+        sshHerdrApp(
+          _Ssh(null),
+          timeout: const Duration(seconds: 1),
+          launchTimeout: const Duration(seconds: 1),
+        )(
           'space.new',
           {'name': 'api'},
         ),
@@ -199,6 +229,38 @@ void main() {
 
     test("the window's refusal", () {
       expect(() => checkHerdrAppReply('{"error":"no space sp9"}\n', 1), says('no space sp9'));
+    });
+
+    test('says when nothing ran, and only then', () {
+      bool? nothingRan(String out, int? code) {
+        try {
+          checkHerdrAppReply(out, code);
+          return null;
+        } on HerdrAppException catch (e) {
+          return e.nothingRan;
+        }
+      }
+
+      expect(nothingRan('herdr-app: no Herdr window at /x.sock\n', 2), isTrue);
+      expect(nothingRan('herdr-app is not on the PATH or in ~/.local/bin\n', 127), isTrue);
+      expect(nothingRan('{"error":"no running terminal \\"t5\\""}\n', 1), isTrue);
+      expect(nothingRan('{"error":"no running terminal \\"t5\\""}\n', null), isTrue);
+      // Other refusals are not known to come before the window acts.
+      expect(nothingRan('{"error":"no space sp9"}\n', 1), isFalse);
+      // The window took the command and may still run it.
+      expect(nothingRan('{"error":"the window did not answer"}\n', 1), isFalse);
+      expect(nothingRan('', null), isFalse);
+      expect(nothingRan('{"space":"sp1"', null), isFalse);
+      expect(nothingRan('herdr-app: bad flag\n', 2), isFalse);
+      expect(nothingRan('', 1), isFalse);
+      expect(nothingRan('{}', 0), isNull);
+    });
+
+    test('a window that did not answer may have done it', () {
+      expect(
+        () => checkHerdrAppReply('{"error":"the window did not answer"}\n', 1),
+        says('The Herdr app did not answer in time. It may have happened anyway.'),
+      );
     });
 
     test('anything else shows as it came', () {

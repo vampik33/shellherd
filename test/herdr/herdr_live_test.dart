@@ -89,6 +89,35 @@ Future<void> main() async {
       timeout: const Timeout(Duration(seconds: 90)),
     );
 
+    test(
+      'an agent whose program is not installed fails to start, and leaves '
+      'no space behind',
+      skip: ['/usr/bin/claude', '/bin/claude'].any((p) => File(p).existsSync())
+          ? 'claude is on the PATH /usr/bin:/bin'
+          : false,
+      () async {
+        final bare = await HerdrTestSession.start(path: '/usr/bin:/bin');
+        addTearDown(bare.stop);
+        final control = HerdrSessionControl(
+          bare.client,
+          startDeadline: const Duration(seconds: 5),
+        );
+        await expectLater(
+          control.createSpace(name: 'missing', agent: AgentKind.claude),
+          throwsA(
+            isA<HerdrApiException>().having(
+              (e) => e.code,
+              'code',
+              'agent_start_failed',
+            ),
+          ),
+        );
+        final snap = await bare.client.snapshot();
+        expect(snap.workspaces.where((w) => w.label == 'missing'), isEmpty);
+      },
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
+
     test('ping reports version, protocol 22 and capabilities', () async {
       final pong = await herdr.client.ping();
       expect(pong.version, isNotEmpty);
@@ -155,7 +184,7 @@ Future<void> main() async {
         paneId,
         source: ReadSource.recentUnwrapped,
         lines: lines,
-      )).split('\n');
+      )).text.split('\n');
       final shown = await read(PanePoller.historyLines);
       expect(shown, hasLength(PanePoller.historyLines));
       final deeper = await read(historySteps.first);

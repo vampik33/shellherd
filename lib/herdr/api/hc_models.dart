@@ -7,6 +7,7 @@ library;
 
 import 'herdr_errors.dart';
 import 'json_fields.dart';
+import 'models.dart' show Agent, BlockedKind, statusTime;
 
 /// The `hello` reply.
 class HcHello {
@@ -21,15 +22,59 @@ class HcHello {
   final int generation;
 }
 
+/// A `terminal.read` reply.
+class HcRead {
+  const HcRead({
+    required this.text,
+    this.complete = true,
+    this.how = 'screen',
+    this.why,
+  });
+
+  factory HcRead.fromJson(Map<String, Object?> j) => HcRead(
+    text: jsonField<String>(j, 'text'),
+    complete: jsonOptional<bool>(j, 'complete') ?? true,
+    how: jsonOptional<String>(j, 'how') ?? 'screen',
+    why: jsonOptional<String>(j, 'why'),
+  );
+
+  /// The screen and the history above it, as plain text.
+  final String text;
+
+  /// False when part of what was asked for may be missing.
+  final bool complete;
+
+  /// `screen`, `history`, or `stitched`: a full-screen program, whose
+  /// history herdr-core reads by scrolling it, at most 1000 lines.
+  final String how;
+
+  /// Why it is incomplete. For only the screen: `working`, `blocked` or
+  /// `error`, the states in which herdr-core does not scroll a full-screen
+  /// program; none where it cannot scroll it at all. Stitched: `gap` or
+  /// `unaligned`, lines in between may be missing.
+  final String? why;
+
+  /// History was asked for, but a full-screen program was busy: a read
+  /// once it is idle can bring it.
+  bool get historyWaits =>
+      how == 'screen' && const {'working', 'blocked', 'error'}.contains(why);
+}
+
 /// What a program says it is doing, through OSC 7501.
 class HcStatus {
-  const HcStatus({required this.state, this.app, this.msg});
+  const HcStatus({required this.state, this.app, this.msg, this.kind});
 
-  factory HcStatus.fromJson(Map<String, Object?> j) => HcStatus(
-    state: jsonField<String>(j, 'state'),
-    app: jsonOptional<String>(j, 'app'),
-    msg: jsonOptional<String>(j, 'msg'),
-  );
+  factory HcStatus.fromJson(Map<String, Object?> j) {
+    final state = jsonField<String>(j, 'state');
+    return HcStatus(
+      state: state,
+      app: jsonOptional<String>(j, 'app'),
+      msg: jsonOptional<String>(j, 'msg'),
+      // Only for the alert's words: one this build does not know, or a bad
+      // value, leaves the status without.
+      kind: state == 'blocked' ? BlockedKind.fromWire(j['kind']) : null,
+    );
+  }
 
   /// `idle`, `working`, `done`, `blocked` or `error`, in the program's own
   /// words.
@@ -40,6 +85,9 @@ class HcStatus {
 
   /// What it is doing now.
   final String? msg;
+
+  /// What it waits for: only with [state] `blocked`, when it says.
+  final BlockedKind? kind;
 }
 
 /// One terminal of the core: `t7`.
@@ -55,6 +103,10 @@ class HcTerminal {
     this.status,
     this.parent,
     this.foregroundPid,
+    this.cols,
+    this.rows,
+    this.statusMs,
+    this.since,
   });
 
   factory HcTerminal.fromJson(Map<String, Object?> j) {
@@ -77,6 +129,11 @@ class HcTerminal {
       foregroundPid: foreground == null
           ? null
           : jsonOptional<int>(foreground, 'pid'),
+      // Only for the live screen: a bad value leaves the terminal without.
+      cols: j['cols'] is int ? j['cols']! as int : null,
+      rows: j['rows'] is int ? j['rows']! as int : null,
+      statusMs: statusTime(j[Agent.statusMsField]),
+      since: sinceOf(j),
     );
   }
 
@@ -90,7 +147,7 @@ class HcTerminal {
   final String title;
 
   /// Free-form `key=value` labels. The Herdr app sets [spaceLabel],
-  /// [tabLabel], [seenLabel] and [whereLabel].
+  /// [tabLabel], [seenLabel], [pinnedLabel] and [whereLabel].
   final Map<String, String> labels;
 
   /// Goes up each time the status leaves `working`.
@@ -109,6 +166,28 @@ class HcTerminal {
   /// shell started; null once the terminal has finished.
   final int? foregroundPid;
 
+  /// The grid of its screen, in cells; null where the core does not say.
+  final int? cols;
+  final int? rows;
+
+  /// When [status] last changed, as the core says: `status_ms`, by the
+  /// computer's clock; null where it does not.
+  final DateTime? statusMs;
+
+  /// When [status] last changed: the time an event told it here, for a
+  /// core whose events do not say (hc_events.dart), else [statusMs].
+  final DateTime? since;
+
+  /// Where a record keeps the time its status word changed as seen here,
+  /// when the core's event did not say ([since]); the core's own
+  /// `status_ms` stays as it sent it.
+  static const observedSinceField = 'agent_since';
+
+  /// The [since] of [record], a terminal as the core sends it.
+  static DateTime? sinceOf(Map<String, Object?> record) =>
+      statusTime(record[observedSinceField]) ??
+      statusTime(record[Agent.statusMsField]);
+
   static const spaceLabel = 'herdr.space';
   static const tabLabel = 'herdr.tab';
 
@@ -117,6 +196,14 @@ class HcTerminal {
 
   /// The turn of [seenLabel]; null without one, which is not 0.
   int? get seen => int.tryParse(labels[seenLabel] ?? '');
+
+  /// Set (not empty) while some Herdr client has the agent pinned, as the
+  /// Herdr app's docs/labels.md has it (checked at herdr-app 3b155aa; the
+  /// `terminal.pin` of herdr-app 0.1.16 writes the same). An empty value
+  /// unpins: herdr-core 0.1.21 removes the label then.
+  static const pinnedLabel = 'herdr.pinned';
+
+  bool get pinned => labels[pinnedLabel]?.isNotEmpty ?? false;
 
   /// "space / tab", as the Herdr app names the place.
   static const whereLabel = 'where';
