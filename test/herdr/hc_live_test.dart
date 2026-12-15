@@ -465,16 +465,6 @@ Future<void> main() async {
     setUpAll(() async {
       sshd = startedSshd = await TestSshd.start();
       ssh = openSsh = await sshd.connect();
-      // A shell that exports HC_SOCKET would lead every lookup to that
-      // core, maybe the user's own: refuse before any test dials.
-      final looked = await hcSocketLookup(
-        ssh,
-        session: 'shellherd-test-no-such-core',
-        timeout: const Duration(seconds: 15),
-      );
-      if (!looked.endsWith('/herdr-core/shellherd-test-no-such-core.sock')) {
-        throw StateError('the shell over SSH sets HC_SOCKET ($looked)');
-      }
     });
     tearDownAll(() async {
       openSsh?.close();

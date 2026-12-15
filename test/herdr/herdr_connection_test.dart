@@ -590,18 +590,26 @@ void main() {
       herdrSocket: socket,
     );
 
+    const runSocket = '/run/user/1000/herdr-core/default.sock';
+    const stateSocket = '/home/u/.local/state/herdr-core/default/default.sock';
+
     test('the default hc session is the window\'s', () {
-      expect(herdrAppDrives(app()), isTrue);
-      expect(herdrAppDrives(app(session: '')), isTrue);
-      expect(herdrAppDrives(app(session: ' default ')), isTrue);
+      for (final socket in [runSocket, stateSocket]) {
+        expect(herdrAppDrives(app(), socket), isTrue);
+        expect(herdrAppDrives(app(session: ''), socket), isTrue);
+        expect(herdrAppDrives(app(session: ' default '), socket), isTrue);
+      }
+    });
+
+    test('a socket that HC_SOCKET named in the SSH shell is not', () {
+      for (final socket in ['/srv/core.sock', '/run/user/1000/herdr-core/work.sock']) {
+        expect(herdrAppDrives(app(), socket), isFalse, reason: socket);
+      }
     });
 
     test('another session or a socket set by hand is not', () {
-      expect(herdrAppDrives(app(session: 'work')), isFalse);
-      expect(
-        herdrAppDrives(app(socket: '/run/user/1000/herdr-core/default.sock')),
-        isFalse,
-      );
+      expect(herdrAppDrives(app(session: 'work'), runSocket), isFalse);
+      expect(herdrAppDrives(app(socket: runSocket), runSocket), isFalse);
     });
   });
 }

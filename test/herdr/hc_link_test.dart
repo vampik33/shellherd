@@ -97,19 +97,37 @@ void main() {
       expect(await base({'XDG_RUNTIME_DIR': '/x/run', 'HC_SOCKET': null}), 'run /x/run');
     });
 
-    test('a set HC_SOCKET wins over all, in every sh there is', () async {
+    test('a set HC_SOCKET wins over all, in every sh there is, and one '
+        'with a newline gives no path', () async {
       final shells = [
         for (final s in ['sh', 'dash', 'bash', 'busybox'])
           if (Process.runSync('sh', ['-c', 'command -v "\$1"', 'sh', s]).exitCode == 0) s,
       ];
+      expect(shells, contains('sh'));
       for (final shell in shells) {
-        final r = await Process.run(
-          shell,
-          [if (shell == 'busybox') 'sh', '-c', 'printf "%s" "$hcSocketBase"'],
-          environment: {'HC_SOCKET': '/x/a b.sock', 'XDG_RUNTIME_DIR': '/x/run', 'PATH': '/usr/bin:/bin'},
-          includeParentEnvironment: false,
-        );
-        expect(r.stdout, 'socket /x/a b.sock', reason: shell);
+        for (final (value, out) in [
+          ('/x/a b.sock', 'socket /x/a b.sock'),
+          ('/x/a\nb.sock', 'socket'),
+          ('/x/a.sock\r', 'socket'),
+        ]) {
+          final r = await Process.run(
+            shell,
+            [if (shell == 'busybox') 'sh', '-c', 'printf "%s" "$hcSocketBase"'],
+            environment: {'HC_SOCKET': value, 'XDG_RUNTIME_DIR': '/x/run', 'PATH': '/usr/bin:/bin'},
+            includeParentEnvironment: false,
+          );
+          expect(r.stdout, out, reason: '$shell: $value');
+        }
+      }
+    });
+
+    test('one the lookup could not bring back whole gives no path', () async {
+      final long = '/${'a' * 106}';
+      expect(await base({'HC_SOCKET': long}), 'socket $long', reason: '107 bytes');
+      for (final bad in ['/a\nb.sock', '/a.sock\n', '/a\r.sock', '$long/']) {
+        final got = await base({'HC_SOCKET': bad});
+        expect(got, 'socket', reason: bad);
+        expect(hcSocketPath(got, 'default'), isNull, reason: bad);
       }
     });
 

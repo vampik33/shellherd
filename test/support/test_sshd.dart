@@ -105,6 +105,7 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
           (code) => throw StateError('sshd exited with $code:\n$log'),
         ),
       ]).timeout(const Duration(seconds: 10));
+      await server._refuseHcSocket(env['HC_SOCKET'] ?? '');
       return server;
     } catch (_) {
       // stop() also deletes the directory.
@@ -135,6 +136,26 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
   }
 
   String get log => _log.toString();
+
+  /// Throws unless the account's shell over SSH has [expected] as
+  /// `HC_SOCKET`. Its startup files can export one, which would lead every
+  /// hc lookup of the tests to that core, maybe the user's own; checked
+  /// before any test dials.
+  Future<void> _refuseHcSocket(String expected) async {
+    final client = await connect();
+    try {
+      final seen = utf8.decode(await client.run('printf %s "\$HC_SOCKET"'));
+      if (seen != expected) {
+        throw StateError(
+          'the shell over SSH sets HC_SOCKET to "$seen": unset it there '
+          'for the tests, or they would use that core',
+        );
+      }
+    } finally {
+      client.close();
+      await client.done.catchError((Object _) {});
+    }
+  }
 
   /// Lets [publicLine] (an `authorized_keys` line) log in.
   Future<void> authorize(String publicLine) =>

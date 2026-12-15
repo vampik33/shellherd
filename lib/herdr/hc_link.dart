@@ -56,8 +56,17 @@ Future<String> hcSocketLookup(
 /// a non-interactive shell reads, such as `~/.bashrc`, `~/.zshenv` or
 /// fish's `config.fish`. hc's next choice, `socket` in herdr-core's
 /// `config.toml`, is not read: that needs a TOML parse.
+///
+/// One with a newline or a carriage return, which the line that brings the
+/// value back would cut, or longer than a socket path can be (107 bytes on
+/// Linux, fewer on macOS), gives `socket` alone: no path, never a cut one.
+/// That also bounds the output on the PC. The case patterns open with `(`
+/// for macOS's bash 3.2, which misreads a bare `)` inside `$(...)`.
 const hcSocketBase =
-    r'$(if [ -n "$HC_SOCKET" ]; then printf "socket %s" "$HC_SOCKET"; '
+    r'$(if [ -n "$HC_SOCKET" ]; then n="$(printf "\n\r.")"; n="${n%.}"; '
+    r'case $HC_SOCKET in (*[$n]*) printf "socket";; '
+    r'(*) if [ ${#HC_SOCKET} -le 107 ]; then printf "socket %s" "$HC_SOCKET"; '
+    r'else printf "socket"; fi;; esac; '
     r'elif [ -n "$XDG_RUNTIME_DIR" ]; then printf "run %s" "$XDG_RUNTIME_DIR"; '
     r'elif [ -d "/run/user/$(id -u)" ]; then printf "run /run/user/%s" "$(id -u)"; '
     r'else printf "state %s" "${XDG_STATE_HOME:-$HOME/.local/state}"; fi)';
@@ -83,6 +92,12 @@ String? hcSocketPath(String base, String name) {
 /// The hc session name that [session] stands for, by the rules of hc:
 /// spaces around it dropped, empty or null for `default`, and no name that
 /// cannot be a folder name. Throws [ArgumentError] for such a name.
+/// Whether [path] is where hc session [name] has its socket by default, not
+/// one that `HC_SOCKET` names elsewhere.
+bool isHcSessionSocket(String path, String name) =>
+    path.endsWith('/herdr-core/$name.sock') ||
+    path.endsWith('/herdr-core/$name/$name.sock');
+
 String hcSessionName(String? session) {
   final name = session?.trim() ?? '';
   if (name.isEmpty) return 'default';
