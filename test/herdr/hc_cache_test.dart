@@ -124,6 +124,21 @@ void main() {
     expect(await cache.lost, isA<HerdrTimeoutException>());
   });
 
+  test(
+    'a paused first read cannot complete startup without a snapshot',
+    () async {
+      await client.close();
+      client = await hc.connect(timeout: const Duration(milliseconds: 100));
+      hc.silent.add('terminal.list');
+      await expectLater(
+        start(paused: ValueNotifier(true)),
+        throwsA(isA<HerdrTimeoutException>()),
+      );
+      expect(hc.count('terminal.list'), 1);
+      expect(published, isEmpty);
+    },
+  );
+
   test('a read that times out loses the link', () async {
     await client.close();
     client = await hc.connect(timeout: const Duration(milliseconds: 100));

@@ -22,8 +22,8 @@ import 'transcript/agent_sessions.dart';
 /// holds (the app is in the background, where Android may freeze it),
 /// silence does not count; when it ends, the link gets a full
 /// [stallAfter] again.
-/// Nor does a read that timed out across a pause: it is read again once
-/// the pause ends.
+/// Once the first snapshot is available, a read that times out across a
+/// pause is read again once the pause ends.
 ///
 /// With [claudeSessions] and [codexSessions], the panes of Claude Code
 /// and Codex agents get their sessions, which herdr-core does not know:
@@ -68,6 +68,7 @@ class HcCache extends DebouncedCache {
 
   HcSubscription? _subscription;
   Timer? _stall;
+  var _hasSnapshot = false;
 
   /// The pauses begun so far: a read that spans one may have been frozen.
   var _pauses = 0;
@@ -139,6 +140,9 @@ class HcCache extends DebouncedCache {
       terminals = await _client.terminals();
       layout = await layoutRead;
     } on HerdrTimeoutException {
+      // Startup must either publish the first snapshot or fail: returning
+      // here would let the connection present an unsynced link as live.
+      if (!_hasSnapshot) rethrow;
       // Android may have frozen the app across the read, and on thaw fired
       // its deadline before taking the reply that came meanwhile: no loss,
       // the heartbeat judges the link. The read comes again once resumed.
@@ -167,6 +171,7 @@ class HcCache extends DebouncedCache {
         },
       ),
     );
+    _hasSnapshot = true;
   }
 
   @override
