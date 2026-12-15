@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/api/hc_frames.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_screen.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
@@ -57,6 +58,28 @@ void main() {
     final grid = got.first as ScreenResize;
     expect((grid.cols, grid.rows), (80, 24));
     channel.close();
+  });
+
+  test('the attach goes right behind the hello, before its reply', () async {
+    hc.silent.add('hello');
+    final opening = HcScreenChannel.open(
+      hc.dialer.call,
+      't1',
+      const PaneSize(80, 24),
+      const Duration(milliseconds: 300),
+    );
+    await until(() => hc.dialer.channels.isNotEmpty, 'the dial');
+    final c = hc.dialer.channels.single;
+    await until(() => c.rawSent.isNotEmpty, 'the attach');
+    // The one plain line, which the core never answers.
+    expect(c.sent.single['method'], 'hello');
+    final [frame] = HcFrameDecoder().add(c.rawSent.single);
+    expect(
+      (jsonDecode(utf8.decode(frame.payload)) as Map)['method'],
+      'terminal.attach',
+    );
+    await expectLater(opening, throwsA(isA<HerdrTimeoutException>()));
+    expect(c.closed, isTrue);
   });
 
   test('without resize notices, the grid is the terminal\'s as the attach '

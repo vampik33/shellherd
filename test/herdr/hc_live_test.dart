@@ -178,6 +178,35 @@ Future<void> main() async {
       }
     });
 
+    test('answers an attach sent right behind the framed hello, before its '
+        'reply', () async {
+      final shell = await client.run(['sh']);
+      final t = await terminal(shell);
+      // HcScreenChannel writes the attach without waiting for the hello.
+      final channel = await HcScreenChannel.open(
+        client.dial,
+        shell,
+        PaneSize(t.cols!, t.rows!),
+        const Duration(seconds: 5),
+      );
+      addTearDown(channel.close);
+      final records = <ScreenRecord>[];
+      channel.records.listen(records.add, onError: (_) {});
+      await HcPaneApi(client).submit(
+        shell,
+        r'printf "piped-%s\n" ok',
+        toAgent: false,
+      );
+      String text() => utf8.decode([
+        for (final r in records)
+          if (r is ScreenFrame) ...r.bytes,
+      ], allowMalformed: true);
+      await eventually(
+        () async => text().contains('piped-ok'),
+        'the output through the attach',
+      );
+    });
+
     test('says hello in generation 1', () {
       expect(client.hello.generation, HcClient.generation);
       expect(client.hello.version, isNotEmpty);

@@ -1551,7 +1551,8 @@ void main() {
         (hc.screens.single.params['cols'], hc.screens.single.params['rows']),
         (80, 24),
       );
-      await untilFound(tester, paneText('hello'));
+      // The text view's last read also shows hello: wait for the stream.
+      await untilFound(tester, find.byTooltip('Live screen'));
       await tester.tap(find.byTooltip('Live screen'));
       await untilFound(
         tester,

@@ -24,6 +24,9 @@ class FakeChannel implements HerdrChannel {
   var framed = false;
   final _raw = StreamController<List<int>>();
 
+  /// Each write the client made in framed mode.
+  final rawSent = <List<int>>[];
+
   /// What the client wrote in framed mode. Single-subscription.
   Stream<List<int>> get rawWrites => _raw.stream;
 
@@ -31,10 +34,17 @@ class FakeChannel implements HerdrChannel {
   void write(List<int> bytes) {
     if (writeError case final error?) throw error;
     if (framed) {
+      rawSent.add(bytes);
       _raw.add(bytes);
       return;
     }
     final msg = jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+    // What the client writes after a framed hello is frames, whether or
+    // not the reply has come.
+    if (msg['method'] == 'hello' &&
+        (msg['params'] as Map?)?['framed'] == true) {
+      framed = true;
+    }
     sent.add(msg);
     _writes.add(msg);
     if (!_firstWrite.isCompleted) _firstWrite.complete(msg);
