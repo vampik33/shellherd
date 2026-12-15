@@ -38,6 +38,19 @@ void main() {
   });
 
   group('hcSocketPath', () {
+    test("HC_SOCKET is the socket of every session, as it is hc's", () {
+      for (final session in ['default', 'work']) {
+        expect(hcSocketPath('socket /x/core.sock', session), '/x/core.sock');
+      }
+      expect(hcSocketPath('socket /a b/c.sock', 'w'), '/a b/c.sock');
+    });
+
+    test('a relative HC_SOCKET, or none after the word, is no path', () {
+      for (final bad in ['socket ', 'socket', 'socket core.sock', 'socket ./c.sock', 'socket ~/c.sock']) {
+        expect(hcSocketPath(bad, 'default'), isNull, reason: bad);
+      }
+    });
+
     test('beside the other sessions in the runtime dir', () {
       expect(
         hcSocketPath('run /run/user/1000', 'default'),
@@ -81,7 +94,27 @@ void main() {
     }
 
     test('a set XDG_RUNTIME_DIR wins', () async {
-      expect(await base({'XDG_RUNTIME_DIR': '/x/run'}), 'run /x/run');
+      expect(await base({'XDG_RUNTIME_DIR': '/x/run', 'HC_SOCKET': null}), 'run /x/run');
+    });
+
+    test('a set HC_SOCKET wins over all, in every sh there is', () async {
+      final shells = [
+        for (final s in ['sh', 'dash', 'bash', 'busybox'])
+          if (Process.runSync('sh', ['-c', 'command -v "\$1"', 'sh', s]).exitCode == 0) s,
+      ];
+      for (final shell in shells) {
+        final r = await Process.run(
+          shell,
+          [if (shell == 'busybox') 'sh', '-c', 'printf "%s" "$hcSocketBase"'],
+          environment: {'HC_SOCKET': '/x/a b.sock', 'XDG_RUNTIME_DIR': '/x/run', 'PATH': '/usr/bin:/bin'},
+          includeParentEnvironment: false,
+        );
+        expect(r.stdout, 'socket /x/a b.sock', reason: shell);
+      }
+    });
+
+    test('an empty HC_SOCKET counts as none', () async {
+      expect(await base({'HC_SOCKET': '', 'XDG_RUNTIME_DIR': '/x/run'}), 'run /x/run');
     });
 
     final uid = (Process.runSync('id', ['-u']).stdout as String).trim();
@@ -89,7 +122,7 @@ void main() {
 
     test('unset or empty, /run/user/<uid> if it exists', () async {
       for (final run in [null, '']) {
-        expect(await base({'XDG_RUNTIME_DIR': run}), 'run /run/user/$uid');
+        expect(await base({'XDG_RUNTIME_DIR': run, 'HC_SOCKET': null}), 'run /run/user/$uid');
       }
     }, skip: runUser ? false : 'no /run/user/$uid here');
 
@@ -101,6 +134,7 @@ void main() {
       );
       expect(
         await base({
+          'HC_SOCKET': null,
           'XDG_RUNTIME_DIR': null,
           'XDG_STATE_HOME': '/x/state',
         }, expression: noRunUser),
@@ -108,6 +142,7 @@ void main() {
       );
       expect(
         await base({
+          'HC_SOCKET': null,
           'XDG_RUNTIME_DIR': '',
           'XDG_STATE_HOME': '',
           'HOME': '/h',
