@@ -95,6 +95,25 @@ class FakeHerdr {
   /// While set, closes and agent starts wait for it before they answer.
   Completer<void>? holdChanges;
 
+  /// The target of each `agent.get`.
+  final agentGets = <Object?>[];
+
+  /// The `agent` objects of the next `agent.get` replies, in order; then
+  /// [launch].
+  final launches = <Map<String, Object?>>[];
+
+  /// Once [launches] is empty, `agent.get` fails with `agent_not_found`,
+  /// as herdr 0.9.5 does once it has dropped the name.
+  var launchGone = false;
+
+  /// What `agent.get` answers once [launches] is empty: by default an agent
+  /// that takes input.
+  Map<String, Object?> launch = const {
+    'agent_status': 'idle',
+    'launch_pending': false,
+    'interactive_ready': true,
+  };
+
   int count(String method) => methods.where((m) => m == method).length;
 
   /// Pushes one event on the newest subscription.
@@ -216,6 +235,24 @@ class FakeHerdr {
                 : method == 'agent.start'
                 ? 'agent_started'
                 : 'ok',
+          },
+        });
+        c.end();
+      case 'agent.get':
+        agentGets.add(params['target']);
+        if (launches.isEmpty && launchGone) {
+          c.reply({
+            'id': id,
+            'error': {'code': 'agent_not_found', 'message': 'fake'},
+          });
+          c.end();
+          return;
+        }
+        c.reply({
+          'id': id,
+          'result': {
+            'type': 'agent_info',
+            'agent': launches.isEmpty ? launch : launches.removeAt(0),
           },
         });
         c.end();

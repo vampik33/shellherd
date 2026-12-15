@@ -69,8 +69,9 @@ abstract interface class PaneApi {
 /// The Herdr app's spaces and tabs are in herdr-core's `herdr-app` document,
 /// which only its window writes: change them with `herdr-app do` over an SSH
 /// exec (lib/herdr/herdr_app.dart), never with `doc.set`. herdr's `agent.start`
-/// fails with `agent_not_ready` for an agent blocked at its start (a
-/// folder-trust question), but the agent runs. herdr starts an agent by its
+/// answers before the agent runs, so a start follows the agent with
+/// `agent.get` until it takes input or waits on a question (a folder-trust
+/// one), and fails when it ends first. herdr starts an agent by its
 /// kind (`claude`, `codex`) with args after its program; the Herdr app runs an
 /// argv. Both come from `agentArgs`: Codex starts as `codex --no-daemon`, since
 /// under its shared server herdr's Codex hook gives the session to the server's
@@ -125,9 +126,33 @@ List<String> agentArgs(AgentKind agent) => switch (agent) {
 List<String> agentArgv(AgentKind agent) => [agent.name, ...agentArgs(agent)];
 
 class HerdrSessionControl implements SessionControl {
-  const HerdrSessionControl(this._client);
+  const HerdrSessionControl(
+    this._client, {
+    this.startDeadline = const Duration(seconds: 30),
+    this.launchPoll = const Duration(milliseconds: 500),
+    this.busyFor = const Duration(seconds: 5),
+    this.busyPoll = const Duration(milliseconds: 250),
+    this.launchGrace = const Duration(seconds: 5),
+  });
 
   final HerdrClient _client;
+
+  /// How long herdr gives a new agent to take input before it drops its
+  /// name; one that waits on a question keeps it.
+  final Duration startDeadline;
+
+  /// How often [_untilStarted] asks herdr about a new agent, and for how
+  /// long past [startDeadline]: herdr may take a moment to drop a name.
+  final Duration launchPoll;
+  final Duration launchGrace;
+
+  /// Failed asks in a row after which [_untilStarted] stops asking.
+  static const maxFailures = 3;
+
+  /// How long a start is tried again while the new pane's shell is not at
+  /// its prompt yet (`agent_pane_busy`), and how often.
+  final Duration busyFor;
+  final Duration busyPoll;
 
   @override
   bool get canChangeSpaces => true;
@@ -155,41 +180,110 @@ class HerdrSessionControl implements SessionControl {
   @override
   Future<void> closeAgent(String paneId) => _client.paneClose(paneId);
 
-  /// Starts [agent] in [pane], a new one at its shell prompt. One that
-  /// waits at its start, for example to be told the folder is safe, runs
-  /// and needs the user: that is no failure, if herdr still lists it. Nor
-  /// is a reply that was lost or could not be read, if herdr lists the
-  /// agent: it may have started, and closing its pane would end it. On a
-  /// failure the pane goes, so no shell is left where the agent should be;
-  /// with it goes a tab or a workspace that has no other pane. The error
-  /// thrown is the start's.
+  /// Starts [agent] in [pane], a new one, and returns once the agent takes
+  /// input. herdr answers the start before the agent runs, so a program
+  /// that is not installed would look started: [_untilStarted] follows it.
+  ///
+  /// One that waits at its start, for example to be told the folder is
+  /// safe, runs and needs the user: that is no failure. Nor is a reply that
+  /// was lost or could not be read, nor a failed start, if herdr lists an
+  /// agent in the pane: it may have started, and closing its pane would end
+  /// it. On a failure the pane goes, so no shell is left where the agent
+  /// should be; with it goes a tab or a workspace that has no other pane.
+  /// The error thrown is the start's.
   Future<void> _startIn(String pane, AgentKind agent) async {
+    final name = herdrAgentName(pane, agent);
     try {
-      await _client.agentStart(
-        pane,
-        name: herdrAgentName(pane, agent),
-        kind: agent.name,
-        args: agentArgs(agent),
-      );
+      await _startAtPrompt(pane, name, agent);
     } on HerdrException catch (e) {
       // Any other answer of herdr's says that no agent started.
       final mayRun = switch (e) {
         HerdrApiException(:final code) => code == 'agent_not_ready',
         _ => true,
       };
-      if (mayRun && await _hasAgent(pane)) return;
+      // A snapshot that fails leaves the start's error to tell.
+      if (mayRun && (await _hasAgent(pane) ?? false)) return;
       await _closeQuietly(pane);
       rethrow;
+    }
+    final failed = await _untilStarted(name);
+    // The start went through: a snapshot that fails leaves the pane, which
+    // may hold an agent that took input late.
+    if (failed == null || (await _hasAgent(pane) ?? true)) return;
+    await _closeQuietly(pane);
+    throw failed;
+  }
+
+  /// Starts the agent, again while the shell of the new pane is not at its
+  /// prompt yet: herdr then refuses with `agent_pane_busy` and types
+  /// nothing, so a second try cannot start a second agent.
+  Future<void> _startAtPrompt(String pane, String name, AgentKind agent) async {
+    final waited = Stopwatch()..start();
+    while (true) {
+      try {
+        return await _client.agentStart(
+          pane,
+          name: name,
+          kind: agent.name,
+          args: agentArgs(agent),
+          ready: startDeadline,
+        );
+      } on HerdrApiException catch (e) {
+        if (e.code != 'agent_pane_busy' || waited.elapsed >= busyFor) rethrow;
+      }
+      await Future<void>.delayed(busyPoll);
+    }
+  }
+
+  /// Follows the agent named [name] after its start, as herdr 0.9.5 reports
+  /// it: `launch_pending` until it takes input (`interactive_ready`) or
+  /// waits on a question (`blocked`, still pending); the name dropped when
+  /// it ends first or at the deadline. Null once it takes input or waits,
+  /// and when herdr cannot be asked [maxFailures] times in a row or has not
+  /// decided some time after its deadline: the agent may run. Else why it
+  /// did not start.
+  Future<HerdrApiException?> _untilStarted(String name) async {
+    final waited = Stopwatch()..start();
+    var failures = 0;
+    while (true) {
+      final AgentLaunch launch;
+      try {
+        launch = await _client.agentLaunch(name);
+        failures = 0;
+      } on HerdrException catch (e) {
+        if (e case HerdrApiException(code: 'agent_not_found')) {
+          return const HerdrApiException(
+            'agent.start',
+            'agent_start_failed',
+            'the agent ended, or did not take input in time',
+          );
+        }
+        if (++failures >= maxFailures) return null;
+        await Future<void>.delayed(launchPoll);
+        continue;
+      }
+      if (launch.ready || launch.status == 'blocked') return null;
+      // herdr 0.9.5 drops the name instead; its CLI checks for this too.
+      if (!launch.pending &&
+          (launch.status == 'idle' || launch.status == 'done')) {
+        return const HerdrApiException(
+          'agent.start',
+          'agent_start_failed',
+          'the agent ended before it took input',
+        );
+      }
+      if (waited.elapsed > startDeadline + launchGrace) return null;
+      await Future<void>.delayed(launchPoll);
     }
   }
 
   /// `agent_not_ready` also comes for an agent that has quit to the shell.
-  /// False when the snapshot fails: the start's error is the one to tell.
-  Future<bool> _hasAgent(String pane) async {
+  /// Null when the snapshot fails.
+  Future<bool?> _hasAgent(String pane) async {
     try {
       return (await _client.snapshot()).agentIn(pane) != null;
     } on HerdrException {
-      return false;
+      return null;
     }
   }
 

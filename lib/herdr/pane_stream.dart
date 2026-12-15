@@ -1,5 +1,6 @@
-/// herdr sends no event for a rename or a cwd change, and its JSON API has no
-/// output stream. The exact pane screen streams over an SSH exec of
+/// herdr sends `pane.updated` when a terminal's title changes, but no event
+/// for `pane.rename` or a cwd change, and its JSON API has no output
+/// stream. The exact pane screen streams over an SSH exec of
 /// `herdr terminal session observe` (this file); the text view and the
 /// fallback poll `pane.read`. In the Herdr app it streams from herdr-core's
 /// `terminal.attach` as an observer (hc_screen.dart), at the terminal's own
