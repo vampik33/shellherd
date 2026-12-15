@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
@@ -154,6 +157,133 @@ void main() {
       await paths.connect(other, lookup, connect);
     }
     expect(lookups, hasLength(6));
+  });
+
+  group('of links that look the path up at once', () {
+    /// Starts a link to [host] whose lookup and connect end when the test
+    /// completes them; its connect is the second completer.
+    (Completer<String>, Completer<String>, Future<String>) start(Host host) {
+      final found = Completer<String>(), dialed = Completer<String>();
+      final link = paths.connect(host, () => found.future, (path) {
+        connects.add(path);
+        return dialed.future;
+      });
+      return (found, dialed, link);
+    }
+
+    for (final olderLast in [false, true]) {
+      test('the path of the later lookup is kept, whichever connect ends '
+          '${olderLast ? 'last' : 'first'}', () async {
+        final host = _host();
+        final (oldFound, oldDialed, oldLink) = start(host);
+        final (newFound, newDialed, newLink) = start(host);
+        newFound.complete('/run/new.sock');
+        oldFound.complete('/run/old.sock');
+        await pumpEventQueue();
+        expect(connects, ['/run/new.sock', '/run/old.sock']);
+        final dials = [(newDialed, newLink), (oldDialed, oldLink)];
+        for (final (dialed, link) in olderLast ? dials : dials.reversed) {
+          dialed.complete('client');
+          await link;
+        }
+        expect(paths[host], '/run/new.sock');
+      });
+    }
+
+    test('an older one that connects after the later one failed keeps '
+        'nothing', () async {
+      final host = _host();
+      final (oldFound, oldDialed, oldLink) = start(host);
+      final (newFound, newDialed, newLink) = start(host);
+      newFound.complete('/run/new.sock');
+      oldFound.complete('/run/old.sock');
+      await pumpEventQueue();
+      newDialed.completeError(
+        const HerdrTimeoutException('hello', Duration.zero),
+      );
+      await expectLater(newLink, throwsA(isA<HerdrTimeoutException>()));
+      oldDialed.complete('client');
+      expect(await oldLink, 'client');
+      expect(paths[host], isNull);
+    });
+
+    test('in any order of their steps, the path kept is one whose connect '
+        'ended before a later lookup started, and that of the latest lookup '
+        'once it connects', () async {
+      for (var seed = 0; seed < 500; seed++) {
+        final random = Random(seed);
+        final host = _host();
+        final paths = SocketPaths();
+        final n = 1 + random.nextInt(4);
+        var started = 0;
+        final settled = <Future<void>>[];
+        // In the order they started; each link's finds /run/<link>.sock.
+        final lookups = <int>[];
+        final found = <int, Completer<String>>{};
+        final dials = <(String, Completer<String>)>[];
+        // Of each lookup whose path connected: whether a later one started.
+        final overtaken = <int, bool>{};
+        while (true) {
+          final steps = <void Function()>[
+            if (started < n)
+              () {
+                final i = started++;
+                final link = paths.connect(
+                  host,
+                  () {
+                    lookups.add(i);
+                    return (found[i] = Completer()).future;
+                  },
+                  (path) {
+                    final dialed = Completer<String>();
+                    dials.add((path, dialed));
+                    return dialed.future;
+                  },
+                );
+                settled.add(link.then((_) {}, onError: (_) {}));
+              },
+            for (final MapEntry(key: i, value: f) in found.entries)
+              if (!f.isCompleted) () => f.complete('/run/$i.sock'),
+            for (final (path, dialed) in dials)
+              if (!dialed.isCompleted)
+                () => switch (random.nextInt(3)) {
+                  0 => dialed.completeError(
+                    HerdrNoSocketException(
+                      path,
+                      'hello',
+                      SSHChannelOpenError(2, 'x'),
+                    ),
+                  ),
+                  1 => dialed.completeError(
+                    const HerdrTimeoutException('hello', Duration.zero),
+                  ),
+                  _ => () {
+                    final i = int.parse(RegExp(r'\d+').firstMatch(path)![0]!);
+                    // A dial of a kept path does not count: it looked
+                    // nothing up.
+                    if (found[i]?.isCompleted ?? false) {
+                      overtaken.putIfAbsent(i, () => lookups.last != i);
+                    }
+                    dialed.complete('client');
+                  }(),
+                },
+          ];
+          if (steps.isEmpty) break;
+          steps[random.nextInt(steps.length)]();
+          await Future<void>.delayed(Duration.zero);
+        }
+        await Future.wait(settled);
+        final kept = paths[host];
+        final reason = 'seed $seed: lookups $lookups, connected $overtaken';
+        if (lookups.isNotEmpty && overtaken.containsKey(lookups.last)) {
+          expect(kept, '/run/${lookups.last}.sock', reason: reason);
+        }
+        if (kept != null) {
+          final i = int.parse(RegExp(r'\d+').firstMatch(kept)![0]!);
+          expect(overtaken[i], isFalse, reason: reason);
+        }
+      }
+    });
   });
 
   test('a host with another id but the same server and session shares the '
