@@ -199,11 +199,14 @@ class HerdrSessionControl implements SessionControl {
 /// the agent ends, so a program that is not installed leaves a shell. So
 /// the agent's terminal, which the reply names, is read from herdr-core
 /// until the agent runs ([hcAgentLaunch]). An agent that ended there is a
-/// failure: the tab or space the call made closes through the window, and
-/// the error has the terminal's lines that name the program, such as
-/// `claude: command not found`, else its last lines. No verdict within [startDeadline], [maxFailures] failed reads
-/// in a row, or a reply that names no terminal (an older Herdr app) end
-/// the wait as a start.
+/// failure: the shell left in its terminal is killed, and the Herdr app
+/// removes its pane, and with it a tab or space that has no other pane
+/// (model.rs `remove_pane`, herdr-app 0.1.21). So a pane, tab or program
+/// added to them meanwhile stays, which closing the tab or space would
+/// end. The error has the terminal's lines that name the program, such as
+/// `claude: command not found`, else its last lines. No verdict within
+/// [startDeadline], [maxFailures] failed reads in a row, or a reply that
+/// names no terminal (an older Herdr app) end the wait as a start.
 class HcSessionControl implements SessionControl {
   const HcSessionControl(
     this._client, {
@@ -243,7 +246,7 @@ class HcSessionControl implements SessionControl {
       if (agent != null) 'argv': agentArgv(agent),
       'focus': false,
     });
-    if (agent != null) await _follow(reply, agent, 'space');
+    if (agent != null) await _follow(reply, agent);
   }
 
   @override
@@ -257,37 +260,29 @@ class HcSessionControl implements SessionControl {
       'argv': agentArgv(agent),
       'focus': false,
     });
-    await _follow(reply, agent, 'tab');
+    await _follow(reply, agent);
   }
 
   @override
   Future<void> closeAgent(String paneId) => _client.kill(paneId);
 
   /// Waits for [agent] in the terminal that [reply] names. If it ended,
-  /// closes the `tab` or `space` the reply names as [made], and throws.
-  Future<void> _follow(
-    Map<String, Object?> reply,
-    AgentKind agent,
-    String made,
-  ) async {
-    if (reply['terminal'] is! String) return;
-    final ended = await _ended(
-      reply['terminal']! as String,
-      agentArgv(agent).first,
-    );
-    if (ended == null) return;
-    if (reply[made] case final String id) {
+  /// kills that terminal, the shell left in it, and throws.
+  Future<void> _follow(Map<String, Object?> reply, AgentKind agent) async {
+    if (reply['terminal'] case final String terminal) {
+      final ended = await _ended(terminal, agentArgv(agent).first);
+      if (ended == null) return;
       try {
-        await _app('$made.close', {'id': id, 'confirmed': true});
-      } on HerdrAppException {
-        // The error to tell is the start's.
+        await _client.kill(terminal);
+      } on HerdrException {
+        // Gone already, or no link: the error to tell is the start's.
       }
+      throw HerdrAppException(
+        ended.isEmpty
+            ? '${agent.label} ended at once.'
+            : '${agent.label} ended at once:\n$ended',
+      );
     }
-    throw HerdrAppException(
-      ended.isEmpty
-          ? '${agent.label} ended at once.'
-          : '${agent.label} ended at once:\n$ended',
-    );
   }
 
   /// Reads [terminal] until its agent runs. Returns null when it runs, or

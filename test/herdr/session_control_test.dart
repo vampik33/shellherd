@@ -429,15 +429,13 @@ void main() {
       const shellAgain = [bash, '-i'];
 
       /// A control whose window starts the agent in terminal t9, in tab tb9
-      /// of space sp9, and refuses [refuse].
+      /// of space sp9.
       HcSessionControl started({
         Duration startDeadline = const Duration(seconds: 5),
-        String? refuse,
       }) => HcSessionControl(
         client,
         herdrApp: (command, args) async {
           commands.add((command, args));
-          if (command == refuse) throw HerdrAppException('no $command');
           return {'space': 'sp9', 'tab': 'tb9', 'terminal': 't9'};
         },
         startDeadline: startDeadline,
@@ -461,8 +459,14 @@ void main() {
 
       int gets() => hc.count('terminal.get');
 
+      /// The terminals killed, in order.
+      List<Object?> kills() => [
+        for (final (method, params) in hc.requests)
+          if (method == 'terminal.kill') params['terminal'],
+      ];
+
       test('a program that is not installed fails, with what its terminal '
-          'showed, and its tab closes', () async {
+          'showed, and its shell is killed', () async {
         hc.gets.addAll([t9(), t9(foreground: shellAgain)]);
         hc.text = 'bash: claude: command not found\n\n\$ ';
         await expectLater(
@@ -472,22 +476,21 @@ void main() {
           ),
         );
         expect(gets(), 2);
-        expect(commands.map((c) => c.$1), ['tab.new', 'tab.close']);
-        expectChanges(commands.sublist(1), [
-          ('tab.close', {'id': 'tb9', 'confirmed': true}),
-        ]);
+        expect(kills(), ['t9']);
+        // Nothing closes through the window: a pane or tab added meanwhile
+        // stays. The app removes the killed terminal's pane itself.
+        expect(commands.map((c) => c.$1), ['tab.new']);
       });
 
-      test('in a new space, the space closes', () async {
+      test('in a new space, its shell is killed, not the space', () async {
         hc.gets.add(t9(foreground: [bash, '-li']));
         hc.text = 'codex: not found';
         await expectLater(
           started().createSpace(name: 'api', agent: AgentKind.codex),
           endedAtOnce('Codex ended at once:\ncodex: not found'),
         );
-        expectChanges(commands.sublist(1), [
-          ('space.close', {'id': 'sp9', 'confirmed': true}),
-        ]);
+        expect(kills(), ['t9']);
+        expect(commands.map((c) => c.$1), ['space.new']);
       });
 
       test('a space without an agent is not followed', () async {
@@ -549,12 +552,8 @@ void main() {
           started().startAgent('sp1', AgentKind.claude),
           endedAtOnce('Claude Code ended at once.'),
         );
-        expect(commands.map((c) => c.$1), [
-          'tab.new',
-          'tab.close',
-          'tab.new',
-          'tab.close',
-        ]);
+        expect(commands.map((c) => c.$1), ['tab.new', 'tab.new']);
+        expect(kills(), ['t9', 't9']);
       });
 
       test('the agent in front is a start', () async {
@@ -691,14 +690,15 @@ void main() {
         expect(gets(), 0);
       });
 
-      test('a close the window refuses leaves the start\'s error', () async {
+      test('a kill that fails leaves the start\'s error', () async {
         hc.gets.add(t9(foreground: shellAgain));
         hc.text = 'claude: not found';
+        hc.errors['terminal.kill'] = ['unavailable'];
         await expectLater(
-          started(refuse: 'tab.close').startAgent('sp1', AgentKind.claude),
+          started().startAgent('sp1', AgentKind.claude),
           endedAtOnce('Claude Code ended at once:\nclaude: not found'),
         );
-        expect(commands.map((c) => c.$1), ['tab.new', 'tab.close']);
+        expect(kills(), ['t9']);
       });
     });
 

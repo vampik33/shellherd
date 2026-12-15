@@ -427,6 +427,7 @@ Future<void> main() async {
           final fish = shell.endsWith('fish');
           for (final missing in [true, false]) {
             final commands = <String>[];
+            String? launched;
             // The window's launch of the agent, as window.rs unix_agent_argv
             // makes it, with a stand-in for the agent.
             final control = HcSessionControl(
@@ -434,7 +435,7 @@ Future<void> main() async {
               herdrApp: (command, args) async {
                 commands.add(command);
                 if (command != 'tab.new') return const {};
-                final terminal = await client.run([
+                final terminal = launched = await client.run([
                   shell,
                   '-ic',
                   fish
@@ -465,7 +466,13 @@ Future<void> main() async {
                 ),
                 reason: shell,
               );
-              expect(commands, ['tab.new', 'tab.close'], reason: shell);
+              expect(commands, ['tab.new'], reason: shell);
+              await eventually(
+                () async => !(await client.terminals()).any(
+                  (t) => t.address == launched && t.live,
+                ),
+                'the shell of $shell killed',
+              );
             } else {
               await start;
               expect(commands, ['tab.new'], reason: shell);

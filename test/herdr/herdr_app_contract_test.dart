@@ -40,7 +40,8 @@ Future<void> main() async {
       final hc = FakeHc();
       final client = await hc.connect();
       final sent = <(String, Map<String, Object?>)>[];
-      // The agent ends at once, so each start closes what it made too.
+      // The agent ends at once: a start kills its shell, and closes
+      // nothing through the window.
       hc.terminals = [
         hcTerminal('t9', foreground: ['/bin/sh', '-i']),
       ];
@@ -63,13 +64,8 @@ Future<void> main() async {
       );
       await client.close();
 
-      expect(sent.map((s) => s.$1), [
-        'space.new',
-        'space.close',
-        'space.close',
-        'tab.new',
-        'tab.close',
-      ]);
+      expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'tab.new']);
+      expect(hc.count('terminal.kill'), 2);
       for (final (command, args) in sent) {
         final known = commands![command];
         expect(known, isNotNull, reason: 'no command $command');
