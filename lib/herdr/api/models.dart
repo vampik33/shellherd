@@ -289,6 +289,32 @@ class HerdrSnapshot {
       agents.where((a) => a.paneId == paneId).firstOrNull;
 }
 
+/// How far an agent that herdr's `agent.start` launched has got, from
+/// `agent.get`.
+class AgentLaunch {
+  const AgentLaunch({
+    required this.pending,
+    required this.status,
+    required this.ready,
+  });
+
+  factory AgentLaunch.fromJson(Map<String, Object?> j) => AgentLaunch(
+    pending: jsonOptional<bool>(j, 'launch_pending') ?? false,
+    status: jsonOptional<String>(j, 'agent_status'),
+    ready: jsonOptional<bool>(j, 'interactive_ready') ?? false,
+  );
+
+  /// herdr has not yet seen the agent take input, nor give up on it.
+  final bool pending;
+
+  /// `idle`, `working`, `blocked`, `done` or `unknown`; null when
+  /// herdr gives none.
+  final String? status;
+
+  /// The agent takes input.
+  final bool ready;
+}
+
 /// A size in terminal cells.
 class PaneSize {
   const PaneSize(this.cols, this.rows);

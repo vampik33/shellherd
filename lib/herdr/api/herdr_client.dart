@@ -131,9 +131,11 @@ class HerdrClient {
 
   /// Starts agent [kind] (such as `claude`) named [name] in [paneId], which
   /// must be at its shell prompt, with [args] after its program on the
-  /// command line. herdr waits up to [ready] for the agent to take input;
-  /// one that is blocked at its start, for example on a question about the
-  /// folder, fails with `agent_not_ready` but runs.
+  /// command line. herdr answers once it has typed the command, before the
+  /// agent runs: [agentLaunch] tells how it goes. A pane whose shell is not
+  /// at its prompt yet fails with `agent_pane_busy`, and nothing is typed.
+  /// herdr drops the name of an agent that does not take input within
+  /// [ready], unless it waits on a question.
   Future<void> agentStart(
     String paneId, {
     required String name,
@@ -151,9 +153,18 @@ class HerdrClient {
         if (args.isNotEmpty) 'args': args,
         'timeout_ms': ready.inMilliseconds,
       },
-      // The reply comes once the agent is ready, or after [ready].
+      // Generous: no herdr version this was checked against waits.
       ready + timeout,
     );
+  }
+
+  /// How far the agent named [name] that [agentStart] launched has got.
+  /// Fails with `agent_not_found` once herdr has dropped the name: the
+  /// agent ended, or did not take input in time.
+  Future<AgentLaunch> agentLaunch(String name) async {
+    const method = 'agent.get';
+    final r = await _call(method, 'agent_info', {'target': name});
+    return AgentLaunch.fromJson(_field(r, 'agent', method));
   }
 
   /// Closes a pane and ends what runs in it. herdr closes a tab with its

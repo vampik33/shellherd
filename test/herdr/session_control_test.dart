@@ -287,6 +287,156 @@ void main() {
       expectNewPaneClosed();
     });
 
+    group('after the start', () {
+      const pending = {'agent_status': 'unknown', 'launch_pending': true};
+      const working = {'agent_status': 'working', 'launch_pending': true};
+      late HerdrSessionControl fast;
+      setUp(
+        () => fast = HerdrSessionControl(
+          herdr.client,
+          launchPoll: Duration.zero,
+          busyPoll: Duration.zero,
+        ),
+      );
+
+      test('waits until the agent takes input', () async {
+        herdr.launches.addAll([pending, working]);
+        await fast.startAgent('w1', AgentKind.claude);
+        expect(herdr.count('agent.get'), 3);
+        expect(herdr.methods, isNot(contains('pane.close')));
+      });
+
+      test('asks for the agent by its name', () async {
+        herdr.launches.add(pending);
+        await fast.createSpace(name: '', agent: AgentKind.codex);
+        expect(herdr.agentGets, ['codex-w9-p1', 'codex-w9-p1']);
+      });
+
+      test('an agent that waits on a question counts as started', () async {
+        herdr.launches.addAll([
+          pending,
+          {'agent_status': 'blocked', 'launch_pending': false},
+        ]);
+        await fast.startAgent('w1', AgentKind.claude);
+        expect(herdr.count('agent.get'), 2);
+        expect(herdr.methods, isNot(contains('pane.close')));
+      });
+
+      Matcher failedStart(String why) => throwsA(
+        isA<HerdrApiException>()
+            .having((e) => e.code, 'code', 'agent_start_failed')
+            .having((e) => e.message, 'message', contains(why)),
+      );
+
+      test('an agent that ends before it takes input closes the pane and '
+          'says so', () async {
+        herdr.launches.addAll([
+          pending,
+          {'agent_status': 'idle', 'launch_pending': false},
+        ]);
+        agentListedIn('w1:p1');
+        await expectLater(
+          fast.startAgent('w1', AgentKind.claude),
+          failedStart('ended before it took input'),
+        );
+        expectNewPaneClosed();
+      });
+
+      test('a name herdr dropped, as for a program that is not installed, '
+          'closes the pane and says so', () async {
+        herdr.errors['agent.get'] = ['agent_not_found'];
+        agentListedIn('w1:p1');
+        await expectLater(
+          fast.createSpace(name: '', agent: AgentKind.claude),
+          failedStart('did not take input in time'),
+        );
+        expectNewPaneClosed();
+      });
+
+      test('a dropped name with an agent still in the pane, one that took '
+          'input late, keeps it', () async {
+        herdr.errors['agent.get'] = ['agent_not_found'];
+        agentListedIn('w9:p1');
+        await fast.startAgent('w1', AgentKind.claude);
+        expect(herdr.methods, contains('session.snapshot'));
+        expect(herdr.methods, isNot(contains('pane.close')));
+      });
+
+      final unasked = <String, void Function(FakeHerdr)>{
+        'a failed channel': (h) => h.broken.add('agent.get'),
+        'a reply cut off': (h) => h.torn.add('agent.get'),
+        'another error': (h) => h.errors['agent.get'] = ['server_busy'],
+      };
+      for (final MapEntry(key: fault, value: inject) in unasked.entries) {
+        test('after $fault on agent.get, the agent is left to run', () async {
+          inject(herdr);
+          await fast.startAgent('w1', AgentKind.claude);
+          expect(herdr.methods, isNot(contains('pane.close')));
+        });
+      }
+
+      test('stops asking some time after the deadline, and leaves the agent '
+          'to run', () async {
+        herdr.launch = pending;
+        final control = HerdrSessionControl(
+          herdr.client,
+          startDeadline: const Duration(milliseconds: 1),
+          launchGrace: const Duration(milliseconds: 50),
+          launchPoll: const Duration(milliseconds: 5),
+        );
+        await control.startAgent('w1', AgentKind.claude);
+        expect(herdr.count('agent.get'), greaterThan(1));
+        expect(herdr.methods, isNot(contains('pane.close')));
+      });
+
+      test('passes its deadline to herdr', () async {
+        await HerdrSessionControl(
+          herdr.client,
+          startDeadline: const Duration(seconds: 7),
+        ).startAgent('w1', AgentKind.claude);
+        expect(herdr.changes.last.$2['timeout_ms'], 7000);
+      });
+
+      test('a shell not at its prompt yet is tried again', () async {
+        herdr.errors['agent.start'] = ['agent_pane_busy', 'agent_pane_busy'];
+        await fast.startAgent('w1', AgentKind.claude);
+        expect(herdr.count('agent.start'), 3);
+        expect(herdr.methods, isNot(contains('pane.close')));
+      });
+
+      test('a pane busy past its time closes and says busy', () async {
+        herdr.errors['agent.start'] = [
+          for (var i = 0; i < 1000; i++) 'agent_pane_busy',
+        ];
+        final control = HerdrSessionControl(
+          herdr.client,
+          busyFor: const Duration(milliseconds: 100),
+          busyPoll: const Duration(milliseconds: 10),
+        );
+        await expectLater(
+          control.startAgent('w1', AgentKind.claude),
+          throwsA(
+            isA<HerdrApiException>().having(
+              (e) => e.code,
+              'code',
+              'agent_pane_busy',
+            ),
+          ),
+        );
+        expect(herdr.count('agent.start'), inInclusiveRange(2, 20));
+        expectNewPaneClosed();
+      });
+
+      test('another refusal is not tried again', () async {
+        herdr.errors['agent.start'] = ['agent_name_taken'];
+        await expectLater(
+          fast.startAgent('w1', AgentKind.claude),
+          throwsA(isA<HerdrApiException>()),
+        );
+        expect(herdr.count('agent.start'), 1);
+      });
+    });
+
     test('a failed tab makes no agent', () async {
       herdr.errors['tab.create'] = ['workspace_not_found'];
       await expectLater(control.startAgent('w1', AgentKind.claude), throwsA(isA<HerdrApiException>()));

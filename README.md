@@ -42,7 +42,7 @@ shellherd is an independent project and is not affiliated with herdr.
 
 - A phone with Android 7.0 or newer.
 - On each computer: an SSH server, and herdr or the Herdr desktop app.
-  The live pane screen needs herdr 0.9.5 or newer; older versions fall back
+  The live pane screen needs herdr 0.7.2 or newer; older versions fall back
   to re-reading the pane. In herdr the chat needs herdr's integration
   for the agent (`herdr integration install claude`, or `codex`). In the
   Herdr app, Claude Code needs nothing more.
