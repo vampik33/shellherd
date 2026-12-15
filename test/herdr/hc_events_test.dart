@@ -168,6 +168,30 @@ void main() {
     },
   );
 
+  test('a status that ends the work counts the turn, as the core does, '
+      'whether its turn event follows or not', () {
+    final e = events([hcTerminal('t1', turn: 3)], seq: 1);
+    Map<String, Object?> status(String? state) => {
+      'status': state == null ? null : {'state': state},
+    };
+    e.apply(_event(2, 'status', terminal: 't1', data: status('working')));
+    expect(e.terminals().single.turn, 3, reason: 'starting work ends none');
+    e.apply(_event(3, 'status', terminal: 't1', data: status('idle')));
+    expect(e.terminals().single.turn, 4);
+    e.apply(
+      _event(4, 'turn', terminal: 't1', data: {'turn': 4, 'state': 'idle'}),
+    );
+    expect(e.terminals().single.turn, 4, reason: 'its turn event agrees');
+    e.apply(_event(5, 'status', terminal: 't1', data: status('done')));
+    expect(e.terminals().single.turn, 4, reason: 'idle to done ends none');
+    e.apply(_event(6, 'status', terminal: 't1', data: status('working')));
+    // A holder's crash replay: no turn event.
+    e.apply(_event(7, 'status', terminal: 't1', data: status(null)));
+    expect(e.terminals().single.turn, 5);
+    e.apply(_event(8, 'status', terminal: 't1', data: {'records': {}}));
+    expect(e.terminals().single.turn, 5, reason: 'no status, no change');
+  });
+
   test('foreground null leaves the launch folder', () {
     final e = events([hcTerminal('t1', cwd: '/w')]);
     e.apply(
@@ -288,7 +312,10 @@ void main() {
         expect(
           jsonEncode(e.terminals().map(hcTerminalView).toList()),
           jsonEncode(
-            core.records.values.map(HcTerminal.fromJson).map(hcTerminalView).toList(),
+            core.records.values
+                .map(HcTerminal.fromJson)
+                .map(hcTerminalView)
+                .toList(),
           ),
           reason: 'seed $seed, $when',
         );
@@ -417,6 +444,15 @@ class _Core {
     if (rnd.nextBool()) 'foreground': _foreground() else 'foreground': null,
   };
 
+  /// Whether [status] ends the turn of [t], and if so counts it, as the
+  /// core does: the agent stops working.
+  bool _endsTurn(Map<String, Object?> t, Object? status) {
+    bool working(Object? s) => s is Map && s['state'] == 'working';
+    final ended = working(t['status']) && !working(status);
+    if (ended) t['turn'] = (t['turn']! as int) + 1;
+    return ended;
+  }
+
   /// One change, and the events about it in order.
   List<Map<String, Object?>> step() {
     final live = [
@@ -467,8 +503,14 @@ class _Core {
           // An older machine sends none.
           if (rnd.nextBool()) 'status_ms': rnd.nextInt(1000),
         };
+        final ended = _endsTurn(t, data['status']);
         t.addAll(data);
-        return [_emit('status', address, data)];
+        return [
+          _emit('status', address, data),
+          // A holder's crash replay sends no turn event.
+          if (ended && rnd.nextInt(4) > 0)
+            _emit('turn', address, {'turn': t['turn'], 'state': 'idle'}),
+        ];
       case 7:
         t['keep'] = rnd.nextBool();
         return [
@@ -491,6 +533,7 @@ class _Core {
           'reported': true,
           'status_ms': rnd.nextInt(1000),
         };
+        final ended = _endsTurn(t, null);
         t.addAll(cleared);
         final end = <String, Object?>{
           'reason': _pick(['exited', 'killed']),
@@ -504,6 +547,7 @@ class _Core {
           ..remove('foreground');
         return [
           _emit('status', address, cleared),
+          if (ended) _emit('turn', address, {'turn': t['turn'], 'state': null}),
           _emit('finished', address, end),
         ];
       case 11 when live.contains(address):

@@ -127,6 +127,7 @@ class HcTerminalEvents {
       case 'status':
         // Only the fields it has: an older machine's lacks `status_ms`.
         final fields = data! as Map<String, Object?>;
+        final wasWorking = _working(t['status']);
         for (final key in const [
           'status',
           'records',
@@ -134,6 +135,13 @@ class HcTerminalEvents {
           'status_ms',
         ]) {
           if (fields.containsKey(key)) t[key] = fields[key];
+        }
+        // The turn ends when the agent stops working, as the core counts
+        // it (herdr-core 0.1.23, status.rs `end_turn`). Its `turn` event
+        // follows with the same number, except after a holder's crash
+        // replay (runtime.rs `take_over`), which sends none.
+        if (wasWorking && !_working(t['status']) && t['turn'] is int) {
+          t['turn'] = (t['turn']! as int) + 1;
         }
       case 'turn':
         set(const ['turn']);
@@ -152,6 +160,9 @@ class HcTerminalEvents {
     }
     return (terminals: true, layout: false);
   }
+
+  static bool _working(Object? status) =>
+      status is Map<String, Object?> && status['state'] == 'working';
 
   static Never _bad(String type) =>
       throw HerdrProtocolException('a $type event without its data');

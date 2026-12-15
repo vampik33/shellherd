@@ -116,8 +116,26 @@ Future<void> main() async {
           r'printf "\033]0;vim\007"; exec sleep 600',
           toAgent: false,
         );
+        // The core has taken each of them in, so the events came.
+        await eventually(() async {
+          final listed = await client.request('terminal.list', {});
+          final now = {
+            for (final t in (listed['terminals']! as List).cast<Map>())
+              t['address']: t,
+          };
+          return (now[agent]?['status'] as Map?)?['state'] == 'idle' &&
+              now[agent]!['turn'] == 1 &&
+              now[shell]?['title'] == 'vim' &&
+              (now[shell]!['foreground'] as Map?)?['name'] == 'sleep';
+        }, 'the status, the turn, the title and sleep in front');
         await same('labels, a status, a turn, a title and a program in front');
         await client.request('terminal.kill', {'terminal': agent});
+        await eventually(
+          () async => !(await client.terminals()).any(
+            (t) => t.address == agent && t.live,
+          ),
+          'the agent to end',
+        );
         await same('a terminal that ended');
       } finally {
         await notes.cancel();

@@ -61,12 +61,14 @@ void main() {
     hc.event('title', terminal: 't1', data: {'title': 'vim'});
     hc.event('foreground', terminal: 't1', data: null);
     await until(() => published.length == 2, 'a second snapshot');
-    await Future<void>.delayed(_settle);
-    expect(published, hasLength(2));
     expect(published.last.panes.map((p) => (p.id, p.title)), [
       ('t1', 'vim'),
       ('t2', null),
     ]);
+    // An event after the burst: its snapshot is the next one.
+    hc.event('title', terminal: 't2', data: {'title': 'top'});
+    await until(() => published.last.pane('t2')?.title == 'top', 'the title');
+    expect(published, hasLength(3));
     expect(hc.methods.skip(3), isEmpty, reason: 'no read');
   });
 
@@ -107,8 +109,9 @@ void main() {
     await start();
     hc.docChanged(name: 'notes');
     hc.docChanged(machine: 'rohan');
-    await Future<void>.delayed(_settle);
-    expect(published, hasLength(1));
+    // An event after them: its snapshot comes once they are applied.
+    hc.event('title', terminal: 't1', data: {'title': 'vim'});
+    await until(() => published.length == 2, 'the title');
     expect(hc.count('doc.get'), 1);
     hc.layout = {
       'spaces': [
@@ -118,7 +121,7 @@ void main() {
       ],
     };
     hc.docChanged();
-    await until(() => published.length == 2, 'a second snapshot');
+    await until(() => published.length == 3, 'a third snapshot');
     expect(published.last.tabs.single.label, 'build');
     expect(hc.count('doc.get'), 2);
   });
@@ -128,10 +131,12 @@ void main() {
     await start();
     hc.terminals = [];
     hc.note('heartbeat');
-    await Future<void>.delayed(_settle);
-    expect(published, hasLength(1));
+    hc.event('title', terminal: 't1', data: {'title': 'vim'});
+    await until(() => published.length == 2, 'the title');
+    expect(published.last.panes.single.title, 'vim', reason: 't1 stays');
+    expect(hc.count('doc.get'), 1);
     hc.note('missed');
-    await until(() => published.length == 2, 'a second snapshot');
+    await until(() => published.length == 3, 'a third snapshot');
     expect(published.last.panes, isEmpty);
     expect(hc.count('doc.get'), 2);
     expect(hc.count('terminal.list'), 0);
