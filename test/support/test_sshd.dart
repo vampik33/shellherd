@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
 import 'package:shellherd/ssh/known_hosts.dart';
@@ -105,6 +106,7 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
           (code) => throw StateError('sshd exited with $code:\n$log'),
         ),
       ]).timeout(const Duration(seconds: 10));
+      await server._refuseHcSocket(env['HC_SOCKET'] ?? '');
       return server;
     } catch (_) {
       // stop() also deletes the directory.
@@ -119,7 +121,7 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
   Future<SSHClient> connect({int? via}) async {
     final pem = await File('${_dir.path}/client_key').readAsString();
     final client = SSHClient(
-      await SSHSocket.connect('127.0.0.1', via ?? port),
+      _QuietClose(await SSHSocket.connect('127.0.0.1', via ?? port)),
       username: Platform.environment['USER']!,
       identities: SSHKeyPair.fromPem(pem),
       // dartssh2 passes the fingerprint as the UTF-8 text "SHA256:<base64>".
@@ -135,6 +137,26 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
   }
 
   String get log => _log.toString();
+
+  /// Throws unless the account's shell over SSH has [expected] as
+  /// `HC_SOCKET`. Its startup files can export one, which would lead every
+  /// hc lookup of the tests to that core, maybe the user's own; checked
+  /// before any test dials.
+  Future<void> _refuseHcSocket(String expected) async {
+    final client = await connect();
+    try {
+      final seen = utf8.decode(await client.run('printf %s "\$HC_SOCKET"'));
+      if (seen != expected) {
+        throw StateError(
+          'the shell over SSH sets HC_SOCKET to "$seen": unset it there '
+          'for the tests, or they would use that core',
+        );
+      }
+    } finally {
+      client.close();
+      await client.done.catchError((Object _) {});
+    }
+  }
 
   /// Lets [publicLine] (an `authorized_keys` line) log in.
   Future<void> authorize(String publicLine) =>
@@ -208,4 +230,31 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
     await s.close();
     return port;
   }
+}
+
+/// [socket] with a [close] that never fails: a failed write fails [done] as
+/// well, which dartssh2 handles. dartssh2 closes on the server's EOF without
+/// waiting, so the same error from [close] would go unhandled.
+class _QuietClose implements SSHSocket {
+  _QuietClose(this._socket);
+
+  final SSHSocket _socket;
+
+  @override
+  Stream<Uint8List> get stream => _socket.stream;
+
+  @override
+  StreamSink<List<int>> get sink => _socket.sink;
+
+  @override
+  Future<void> get done => _socket.done;
+
+  @override
+  Future<void> close() => _socket.close().then((_) {}, onError: (Object _) {});
+
+  @override
+  void destroy() => _socket.destroy();
+
+  @override
+  Future<void> flush() => _socket.flush();
 }

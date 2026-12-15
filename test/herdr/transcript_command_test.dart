@@ -273,7 +273,12 @@ void main() {
       final process = await run(_id);
       final out = lines(process);
       expect(await out.moveNext(), isTrue);
-      expect(await _tailsOf(file.path), isNotEmpty);
+      // The header comes before tail starts.
+      await eventually(
+        () async => (await _tailsOf(file.path)).isNotEmpty,
+        'tail started',
+        within: const Duration(seconds: 5),
+      );
       await process.stdin.close();
       await process.exitCode.timeout(const Duration(seconds: 5));
       await eventually(
@@ -370,7 +375,12 @@ void main() {
       // Stdin stays open: the read ends of itself.
       expect(await process.exitCode.timeout(const Duration(seconds: 8)), 0);
       expect(await out.moveNext(), isFalse);
-      expect(await _tailsOf(file.path), isEmpty);
+      // The command ends as it signals tail.
+      await eventually(
+        () async => (await _tailsOf(file.path)).isEmpty,
+        'tail stopped',
+        within: const Duration(seconds: 5),
+      );
     });
 
     test(
@@ -1135,7 +1145,12 @@ void main() {
       // Stdin stays open: the read ends of itself.
       expect(await process.exitCode.timeout(const Duration(seconds: 8)), 0);
       expect(await out.moveNext(), isFalse);
-      expect(await _tailsOf(first.path), isEmpty);
+      // The command ends as it signals tail.
+      await eventually(
+        () async => (await _tailsOf(first.path)).isEmpty,
+        'tail stopped',
+        within: const Duration(seconds: 5),
+      );
     });
 
     test('a range of a rewound rollout, by its inode', () async {
@@ -1188,7 +1203,13 @@ Future<String> inodeOf(File file) async => (await Process.run('stat', [
 /// The pids of tail processes that follow [path], by name or open.
 Future<List<int>> _tailsOf(String path) async {
   final found = <int>[];
-  for (final dir in Directory('/proc').listSync().whereType<Directory>()) {
+  // A process that ends while /proc is listed fails its entry: the listing
+  // goes on past it, and it is no tail to find.
+  final entries = Directory('/proc').list().handleError(
+    (_) {},
+    test: (e) => e is PathNotFoundException,
+  );
+  await for (final dir in entries.where((e) => e is Directory)) {
     final pid = int.tryParse(
       dir.uri.pathSegments.lastWhere((s) => s.isNotEmpty),
     );

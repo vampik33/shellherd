@@ -25,6 +25,9 @@ class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
   /// desktop with no notification server fails it.
   Future<void> Function() answerCapabilities = () async {};
 
+  /// Whether the desktop reads markup in a body, as GNOME's does.
+  var bodyMarkup = false;
+
   LinuxInitializationSettings? settings;
   DidReceiveNotificationResponseCallback? onResponse;
   final shown =
@@ -94,12 +97,12 @@ class FakeLinuxNotifications extends LinuxFlutterLocalNotificationsPlugin {
   @override
   Future<LinuxServerCapabilities> getCapabilities() async {
     await answerCapabilities();
-    return const LinuxServerCapabilities(
+    return LinuxServerCapabilities(
       otherCapabilities: {},
       body: true,
       bodyHyperlinks: false,
       bodyImages: false,
-      bodyMarkup: false,
+      bodyMarkup: bodyMarkup,
       iconMulti: false,
       iconStatic: false,
       persistence: false,

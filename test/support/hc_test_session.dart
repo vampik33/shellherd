@@ -35,9 +35,15 @@ class HcTestSession {
   /// [state] as an OSC 7501 report for [agentScript], `msg` in base64 as
   /// the core wants it. It goes in as shell text: the script has no status
   /// until it reports.
-  static String report(String state, {String? msg, String app = 'demo'}) => [
+  static String report(
+    String state, {
+    String? msg,
+    String app = 'demo',
+    String? kind,
+  }) => [
     'state=$state',
     'app=$app',
+    if (kind != null) 'kind=$kind',
     if (msg != null) 'msg=${base64.encode(utf8.encode(msg))}',
   ].join(':');
 

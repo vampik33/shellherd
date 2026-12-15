@@ -9,20 +9,24 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_cache.dart';
 import 'package:shellherd/herdr/hc_link.dart';
+import 'package:shellherd/herdr/hc_screen.dart';
 import 'package:shellherd/herdr/hc_snapshot.dart';
 import 'package:shellherd/herdr/herdr_app.dart';
 import 'package:shellherd/herdr/pane_history.dart';
 import 'package:shellherd/herdr/pane_poller.dart';
+import 'package:shellherd/herdr/pane_stream.dart';
 import 'package:shellherd/herdr/server_api.dart';
 import 'package:shellherd/herdr/transcript/claude_sessions.dart';
 import 'package:shellherd/herdr/transcript/codex_sessions.dart';
 
+import '../support/fake_hc.dart';
 import '../support/hc_test_session.dart';
 import '../support/poll.dart';
 import '../support/test_sshd.dart';
@@ -72,6 +76,181 @@ Future<void> main() async {
         throwsA(
           isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found'),
         ),
+      );
+    });
+
+    test('a pin is the herdr.pinned label, and unpinning removes it', () async {
+      final agent = await client.run(['sh', '-c', HcTestSession.agentScript]);
+      final control = HcSessionControl(client);
+      await control.pinAgent(agent, pinned: true);
+      expect((await terminal(agent)).labels[HcTerminal.pinnedLabel], '1');
+      expect((await terminal(agent)).pinned, isTrue);
+      await control.pinAgent(agent, pinned: false);
+      final t = await terminal(agent);
+      expect(t.labels, isNot(contains(HcTerminal.pinnedLabel)));
+      expect(t.pinned, isFalse);
+      await expectLater(
+        control.pinAgent('t999', pinned: true),
+        throwsA(
+          isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found'),
+        ),
+      );
+    });
+
+    test('a pin and an unpin reach the cache by their labels event', () async {
+      final agent = await client.run(['sh', '-c', HcTestSession.agentScript]);
+      await client.writeLayout([agent]);
+      await HcPaneApi(client).submit(
+        agent,
+        HcTestSession.report('idle'),
+        toAgent: false,
+      );
+      final snapshots = <HerdrSnapshot>[];
+      final cache = HcCache(client, onSnapshot: snapshots.add);
+      addTearDown(cache.close);
+      await cache.start();
+      bool? pinned() => snapshots.last.agents.singleOrNull?.pinned;
+      await until(() => pinned() == false, 'the agent');
+      final control = HcSessionControl(client);
+      await control.pinAgent(agent, pinned: true);
+      await until(() => pinned() == true, 'the pin');
+      await control.pinAgent(agent, pinned: false);
+      await until(() => pinned() == false, 'the unpin');
+    });
+
+    test('the events, applied to the terminals the subscription came with, '
+        'give what terminal.list gives', () async {
+      final subscription = await client.subscribe();
+      final events = HcTerminalEvents(subscription.snapshot);
+      final notes = subscription.notes.listen(events.apply);
+      Future<void> same(String what) => eventually(() async {
+        // What the app reads: `records` and `status_ms` can differ, as
+        // the record leaves out empty `records`, and a status event of
+        // herdr-core 0.1.21 can have a null `status_ms` where the record
+        // has one.
+        String live(List<HcTerminal> terminals) => jsonEncode([
+          for (final t in terminals.toList()
+            ..sort((a, b) => a.address.compareTo(b.address)))
+            if (t.live) {...hcTerminalView(t)}..remove('status_ms'),
+        ]);
+        final want = live(await client.terminals());
+        final got = live(events.terminals());
+        if (want != got) printOnFailure('$what\nlisted  $want\napplied $got');
+        return want == got;
+      }, what);
+      try {
+        final shell = await client.run(['sh']);
+        final agent = await client.run(['sh', '-c', HcTestSession.agentScript]);
+        await same('two new terminals');
+        await client.label(shell, {'herdr.space': 's1', 'herdr.tab': 'b1'});
+        final api = HcPaneApi(client);
+        await api.submit(
+          agent,
+          HcTestSession.report(
+            'working',
+            msg: 'reading x.rs',
+            app: 'claude-code',
+          ),
+          toAgent: false,
+        );
+        await api.submit(agent, HcTestSession.report('idle'), toAgent: false);
+        await api.submit(
+          shell,
+          r'printf "\033]0;vim\007"; exec sleep 600',
+          toAgent: false,
+        );
+        // The core has taken each of them in, so the events came.
+        await eventually(() async {
+          final listed = await client.request('terminal.list', {});
+          final now = {
+            for (final t in (listed['terminals']! as List).cast<Map>())
+              t['address']: t,
+          };
+          return (now[agent]?['status'] as Map?)?['state'] == 'idle' &&
+              now[agent]!['turn'] == 1 &&
+              now[shell]?['title'] == 'vim' &&
+              (now[shell]!['foreground'] as Map?)?['name'] == 'sleep';
+        }, 'the status, the turn, the title and sleep in front');
+        await same('labels, a status, a turn, a title and a program in front');
+        // Its time, which the events may not tell: when one came, here.
+        final listed = (await client.terminal(agent)).since!;
+        final applied = events.terminals().firstWhere((t) => t.address == agent);
+        expect(
+          applied.since!.difference(listed).inMilliseconds.abs(),
+          lessThan(5000),
+        );
+        await client.request('terminal.kill', {'terminal': agent});
+        await eventually(
+          () async => !(await client.terminals()).any(
+            (t) => t.address == agent && t.live,
+          ),
+          'the agent to end',
+        );
+        await same('a terminal that ended');
+      } finally {
+        await notes.cancel();
+        await subscription.close();
+      }
+    });
+
+    test('the live screen of a terminal: its screen, then its output, until '
+        'it ends', () async {
+      final shell = await client.run(['sh']);
+      final t = await terminal(shell);
+      final stream = PaneStream(
+        () => hcScreenOpener(client.dial),
+        shell,
+        () => PaneSize(t.cols!, t.rows!),
+        changes: ValueNotifier(0),
+      )..running = true;
+      String shown() => stream.view.value.text ?? '';
+      try {
+        await HcPaneApi(client).submit(
+          shell,
+          r'printf "live-%s\n" one',
+          toAgent: false,
+        );
+        await eventually(
+          () async => shown().contains('live-one'),
+          'the output on the screen',
+        );
+        expect(stream.unavailable.value, isFalse);
+        await client.request('terminal.kill', {'terminal': shell});
+        await eventually(
+          () async => stream.view.value.gone,
+          'the terminal gone',
+        );
+      } finally {
+        stream.dispose();
+      }
+    });
+
+    test('answers an attach sent right behind the framed hello, before its '
+        'reply', () async {
+      final shell = await client.run(['sh']);
+      final t = await terminal(shell);
+      // HcScreenChannel writes the attach without waiting for the hello.
+      final channel = await HcScreenChannel.open(
+        client.dial,
+        shell,
+        PaneSize(t.cols!, t.rows!),
+        const Duration(seconds: 5),
+      );
+      addTearDown(channel.close);
+      final records = <ScreenRecord>[];
+      channel.records.listen(records.add, onError: (_) {});
+      await HcPaneApi(client).submit(
+        shell,
+        r'printf "piped-%s\n" ok',
+        toAgent: false,
+      );
+      String text() => utf8.decode([
+        for (final r in records)
+          if (r is ScreenFrame) ...r.bytes,
+      ], allowMalformed: true);
+      await eventually(
+        () async => text().contains('piped-ok'),
+        'the output through the attach',
       );
     });
 
@@ -338,13 +517,14 @@ Future<void> main() async {
       );
       await Future<void>.delayed(const Duration(seconds: 1));
       final screen = await api.read(shell, source: ReadSource.visible);
-      expect(screen, isNot(contains('LEAK_42')));
+      expect(screen.text, isNot(contains('LEAK_42')));
     });
 
     test('text and keys reach a shell, and its screen reads back', () async {
       final shell = await client.run(['sh']);
       final api = HcPaneApi(client);
-      Future<String> screen() => api.read(shell, source: ReadSource.visible);
+      Future<String> screen() async =>
+          (await api.read(shell, source: ReadSource.visible)).text;
       await api.submit(shell, r'echo HELLO_$((40+2))', toAgent: false);
       await eventually(
         () async => (await screen()).contains('HELLO_42'),
@@ -377,7 +557,7 @@ Future<void> main() async {
         source: ReadSource.recentUnwrapped,
         lines: 400,
       );
-      expect(history, contains('HELLO_42'));
+      expect(history.text, contains('HELLO_42'));
     });
 
     test('a deeper read holds the text view\'s read, with older lines above '
@@ -393,14 +573,14 @@ Future<void> main() async {
         () async => (await api.read(
           shell,
           source: ReadSource.visible,
-        )).contains('DONE_2'),
+        )).text.contains('DONE_2'),
         'DONE_2',
       );
       Future<List<String>> read(int lines) async => (await api.read(
         shell,
         source: ReadSource.recentUnwrapped,
         lines: lines,
-      )).split('\n');
+      )).text.split('\n');
       final shown = await read(PanePoller.historyLines);
       // The history asked for, and the screen.
       expect(shown.length, greaterThan(PanePoller.historyLines));
@@ -523,7 +703,7 @@ Future<void> main() async {
         ),
       );
       await client.terminals();
-      expect(await client.read(shell, lines: 0), isA<String>());
+      expect(await client.read(shell, lines: 0), isA<HcRead>());
       expect(started.elapsed, lessThan(const Duration(seconds: 1)));
       await send;
       expect(
@@ -554,6 +734,59 @@ Future<void> main() async {
       addTearDown(client.close);
       expect(client.hello.generation, 1);
       expect(await client.terminals(), isA<List<HcTerminal>>());
+    });
+
+    test("a shell's HC_SOCKET is the socket, whatever the session", () async {
+      final other = await TestSshd.start(env: {'HC_SOCKET': core.socketPath});
+      addTearDown(other.stop);
+      final ssh = await other.connect();
+      addTearDown(ssh.close);
+      final client = await connectHc(ssh, session: 'shellherd-test-no-such-core');
+      addTearDown(client.close);
+      expect(client.hello.generation, 1);
+    });
+
+    test('the live screen streams over the SSH channel, past the credit a '
+        'stream starts with', () async {
+      final client = await connectHc(ssh, session: core.name);
+      addTearDown(client.close);
+      final shell = await client.run(['sh']);
+      addTearDown(
+        () => client.request('terminal.kill', {'terminal': shell}).then(
+          (_) {},
+          onError: (_) {},
+        ),
+      );
+      final t = (await client.terminals()).singleWhere(
+        (t) => t.address == shell,
+      );
+      final stream = PaneStream(
+        () => hcScreenOpener(client.dial),
+        shell,
+        () => PaneSize(t.cols!, t.rows!),
+        changes: ValueNotifier(0),
+      )..running = true;
+      addTearDown(stream.dispose);
+      String shown() => stream.view.value.text ?? '';
+      // About 290 KB: more than the 256 KiB a stream starts with, so it
+      // stalls unless the app gives credit back.
+      await HcPaneApi(client).submit(
+        shell,
+        r'seq 1 50000; printf "after-%s\n" seq',
+        toAgent: false,
+      );
+      await eventually(
+        () async => shown().contains('after-seq'),
+        'the end of the output on the screen',
+        within: const Duration(seconds: 20),
+      );
+      expect(shown(), contains('50000'));
+      expect(stream.unavailable.value, isFalse);
+      await client.request('terminal.kill', {'terminal': shell});
+      await eventually(
+        () async => stream.view.value.gone,
+        'the terminal gone',
+      );
     });
 
     test('no core names the socket it looked for', () async {

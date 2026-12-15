@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:shellherd/herdr/api/herdr_client.dart';
 
@@ -18,10 +19,32 @@ class FakeChannel implements HerdrChannel {
   @override
   Stream<List<int>> get input => _input.stream;
 
+  /// Set once the connection is in herdr-core's framed mode: writes are
+  /// frames then, on [rawWrites].
+  var framed = false;
+  final _raw = StreamController<List<int>>();
+
+  /// Each write the client made in framed mode.
+  final rawSent = <List<int>>[];
+
+  /// What the client wrote in framed mode. Single-subscription.
+  Stream<List<int>> get rawWrites => _raw.stream;
+
   @override
   void write(List<int> bytes) {
     if (writeError case final error?) throw error;
+    if (framed) {
+      rawSent.add(bytes);
+      _raw.add(bytes);
+      return;
+    }
     final msg = jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+    // What the client writes after a framed hello is frames, whether or
+    // not the reply has come.
+    if (msg['method'] == 'hello' &&
+        (msg['params'] as Map?)?['framed'] == true) {
+      framed = true;
+    }
     sent.add(msg);
     _writes.add(msg);
     if (!_firstWrite.isCompleted) _firstWrite.complete(msg);
@@ -43,7 +66,22 @@ class FakeChannel implements HerdrChannel {
   void reply(Map<String, Object?> msg) => replyRaw(encodeNdjson(msg));
 
   void replyRaw(List<int> bytes) {
+    if (_held case final held?) {
+      held.add(bytes);
+      return;
+    }
     if (!_input.isClosed) _input.add(bytes);
+  }
+
+  BytesBuilder? _held;
+
+  /// Replies from now on wait for [release], to come in one read.
+  void hold() => _held ??= BytesBuilder();
+
+  void release() {
+    final held = _held;
+    _held = null;
+    if (held != null && held.isNotEmpty) replyRaw(held.takeBytes());
   }
 
   /// The channel fails with [error], which is not from herdr.

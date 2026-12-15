@@ -56,6 +56,38 @@ void main() {
     expect(c.unattended.linksPaused.value, isFalse);
   });
 
+  test('a server that closes at once fails each login as a network error, '
+      'with nothing left unhandled', () async {
+    // The race between the server's EOF and a failed write of the key
+    // exchange shows in a few logins of a hundred.
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((s) => s.destroy());
+    final keys = KeyStore(MemorySecretStore());
+    final knownHosts = KnownHosts(JsonFile(knownHostsFile()));
+    await knownHosts.trust(
+      '127.0.0.1',
+      server.port,
+      const HostKey('ssh-ed25519', 'SHA256:none'),
+    );
+    final c = SshConnector(
+      knownHosts: knownHosts,
+      keys: keys,
+      askTrust: (_, _) async => fail('the key is trusted'),
+    );
+    final target = Host(
+      id: 'h1',
+      label: 'closer',
+      address: '127.0.0.1',
+      port: server.port,
+      user: 'dev',
+      keyId: await keys.generate(),
+    );
+    for (var i = 0; i < 2000; i++) {
+      await expectLater(c.open(target), throwsA(isA<SshNetworkException>()));
+    }
+  });
+
   group('SshConnector before the network', () {
     for (final (what, content) in [
       ('is no JSON', 'x'),

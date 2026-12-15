@@ -8,6 +8,20 @@ import 'agent_kind.dart';
 import 'api/herdr_client.dart';
 import 'herdr_app.dart';
 
+/// What a read of a pane gave.
+class PaneText {
+  const PaneText(this.text, {this.historyWaits = false});
+
+  /// With escape sequences where the server keeps them.
+  final String text;
+
+  /// History was asked for, but only the screen came, because the program
+  /// is busy: herdr-core reads a full-screen program's history by scrolling
+  /// it, which it does not while the program works, is blocked or has an
+  /// error. A read once it is idle can bring it.
+  final bool historyWaits;
+}
+
 /// What a pane screen asks of the server: its text, and input to it.
 ///
 /// Errors are [HerdrException]s; a pane that is gone is a
@@ -15,9 +29,12 @@ import 'herdr_app.dart';
 /// with `agent_blocked`.
 abstract interface class PaneApi {
   /// The text of [paneId]: the visible screen for [ReadSource.visible],
-  /// else the screen with up to [lines] of history. With escape sequences
-  /// where the server keeps them.
-  Future<String> read(String paneId, {required ReadSource source, int? lines});
+  /// else the screen with up to [lines] of history.
+  Future<PaneText> read(
+    String paneId, {
+    required ReadSource source,
+    int? lines,
+  });
 
   /// Presses key names such as `esc`, `enter` or `ctrl+c`.
   Future<void> keys(String paneId, List<String> keys);
@@ -52,8 +69,9 @@ abstract interface class PaneApi {
 /// The Herdr app's spaces and tabs are in herdr-core's `herdr-app` document,
 /// which only its window writes: change them with `herdr-app do` over an SSH
 /// exec (lib/herdr/herdr_app.dart), never with `doc.set`. herdr's `agent.start`
-/// fails with `agent_not_ready` for an agent blocked at its start (a
-/// folder-trust question), but the agent runs. herdr starts an agent by its
+/// answers before the agent runs, so a start follows the agent with
+/// `agent.get` until it takes input or waits on a question (a folder-trust
+/// one), and fails when it ends first. herdr starts an agent by its
 /// kind (`claude`, `codex`) with args after its program; the Herdr app runs an
 /// argv. Both come from `agentArgs`: Codex starts as `codex --no-daemon`, since
 /// under its shared server herdr's Codex hook gives the session to the server's
@@ -61,6 +79,10 @@ abstract interface class PaneApi {
 /// it. The Herdr app runs an agent in the user's shell, which stays when
 /// the agent ends: a start there waits until herdr-core shows the agent,
 /// and one that ended at once fails ([HcSessionControl]).
+///
+/// Pins are the Herdr app's `herdr.pinned` label, which every Herdr client
+/// shares (its labels.md): written through herdr-core, as the window's
+/// `terminal.pin` does, so they need no window. herdr has none.
 abstract interface class SessionControl {
   /// False where spaces cannot be made or closed, nor agents started; an
   /// agent can still be closed.
@@ -83,6 +105,12 @@ abstract interface class SessionControl {
 
   /// Closes the pane of the agent in [paneId], which ends the agent.
   Future<void> closeAgent(String paneId);
+
+  /// False where agents cannot be pinned.
+  bool get canPin;
+
+  /// Pins the agent in [paneId] first in the lists, or unpins it.
+  Future<void> pinAgent(String paneId, {required bool pinned});
 }
 
 /// herdr's name for the [agent] started in [paneId]: herdr's kind of it
@@ -110,9 +138,33 @@ List<String> agentArgs(AgentKind agent) => switch (agent) {
 List<String> agentArgv(AgentKind agent) => [agent.name, ...agentArgs(agent)];
 
 class HerdrSessionControl implements SessionControl {
-  const HerdrSessionControl(this._client);
+  const HerdrSessionControl(
+    this._client, {
+    this.startDeadline = const Duration(seconds: 30),
+    this.launchPoll = const Duration(milliseconds: 500),
+    this.busyFor = const Duration(seconds: 5),
+    this.busyPoll = const Duration(milliseconds: 250),
+    this.launchGrace = const Duration(seconds: 5),
+  });
 
   final HerdrClient _client;
+
+  /// How long herdr gives a new agent to take input before it drops its
+  /// name; one that waits on a question keeps it.
+  final Duration startDeadline;
+
+  /// How often [_untilStarted] asks herdr about a new agent, and for how
+  /// long past [startDeadline]: herdr may take a moment to drop a name.
+  final Duration launchPoll;
+  final Duration launchGrace;
+
+  /// Failed asks in a row after which [_untilStarted] stops asking.
+  static const maxFailures = 3;
+
+  /// How long a start is tried again while the new pane's shell is not at
+  /// its prompt yet (`agent_pane_busy`), and how often.
+  final Duration busyFor;
+  final Duration busyPoll;
 
   @override
   bool get canChangeSpaces => true;
@@ -140,41 +192,117 @@ class HerdrSessionControl implements SessionControl {
   @override
   Future<void> closeAgent(String paneId) => _client.paneClose(paneId);
 
-  /// Starts [agent] in [pane], a new one at its shell prompt. One that
-  /// waits at its start, for example to be told the folder is safe, runs
-  /// and needs the user: that is no failure, if herdr still lists it. Nor
-  /// is a reply that was lost or could not be read, if herdr lists the
-  /// agent: it may have started, and closing its pane would end it. On a
-  /// failure the pane goes, so no shell is left where the agent should be;
-  /// with it goes a tab or a workspace that has no other pane. The error
-  /// thrown is the start's.
+  @override
+  bool get canPin => false;
+
+  @override
+  Future<void> pinAgent(String paneId, {required bool pinned}) =>
+      throw UnsupportedError('herdr has no pins');
+
+  /// Starts [agent] in [pane], a new one, and returns once the agent takes
+  /// input. herdr answers the start before the agent runs, so a program
+  /// that is not installed would look started: [_untilStarted] follows it.
+  ///
+  /// One that waits at its start, for example to be told the folder is
+  /// safe, runs and needs the user: that is no failure. Nor is a reply that
+  /// was lost or could not be read, nor a failed start, if herdr lists an
+  /// agent in the pane: it may have started, and closing its pane would end
+  /// it. On a failure the pane goes, so no shell is left where the agent
+  /// should be; with it goes a tab or a workspace that has no other pane.
+  /// The error thrown is the start's.
   Future<void> _startIn(String pane, AgentKind agent) async {
+    final name = herdrAgentName(pane, agent);
     try {
-      await _client.agentStart(
-        pane,
-        name: herdrAgentName(pane, agent),
-        kind: agent.name,
-        args: agentArgs(agent),
-      );
+      await _startAtPrompt(pane, name, agent);
     } on HerdrException catch (e) {
       // Any other answer of herdr's says that no agent started.
       final mayRun = switch (e) {
         HerdrApiException(:final code) => code == 'agent_not_ready',
         _ => true,
       };
-      if (mayRun && await _hasAgent(pane)) return;
+      // A snapshot that fails leaves the start's error to tell.
+      if (mayRun && (await _hasAgent(pane) ?? false)) return;
       await _closeQuietly(pane);
       rethrow;
+    }
+    final failed = await _untilStarted(name);
+    // The start went through: a snapshot that fails leaves the pane, which
+    // may hold an agent that took input late.
+    if (failed == null || (await _hasAgent(pane) ?? true)) return;
+    await _closeQuietly(pane);
+    throw failed;
+  }
+
+  /// Starts the agent, again while the shell of the new pane is not at its
+  /// prompt yet: herdr then refuses with `agent_pane_busy` and types
+  /// nothing, so a second try cannot start a second agent.
+  Future<void> _startAtPrompt(String pane, String name, AgentKind agent) async {
+    final waited = Stopwatch()..start();
+    while (true) {
+      try {
+        return await _client.agentStart(
+          pane,
+          name: name,
+          kind: agent.name,
+          args: agentArgs(agent),
+          ready: startDeadline,
+        );
+      } on HerdrApiException catch (e) {
+        if (e.code != 'agent_pane_busy' || waited.elapsed >= busyFor) rethrow;
+      }
+      await Future<void>.delayed(busyPoll);
+    }
+  }
+
+  /// Follows the agent named [name] after its start, as herdr 0.9.5 reports
+  /// it: `launch_pending` until it takes input (`interactive_ready`) or
+  /// waits on a question (`blocked`, still pending); the name dropped when
+  /// it ends first or at the deadline. Null once it takes input or waits,
+  /// and when herdr cannot be asked [maxFailures] times in a row or has not
+  /// decided some time after its deadline: the agent may run. Else why it
+  /// did not start.
+  Future<HerdrApiException?> _untilStarted(String name) async {
+    final waited = Stopwatch()..start();
+    var failures = 0;
+    while (true) {
+      final AgentLaunch launch;
+      try {
+        launch = await _client.agentLaunch(name);
+        failures = 0;
+      } on HerdrException catch (e) {
+        if (e case HerdrApiException(code: 'agent_not_found')) {
+          return const HerdrApiException(
+            'agent.start',
+            'agent_start_failed',
+            'the agent ended, or did not take input in time',
+          );
+        }
+        if (++failures >= maxFailures) return null;
+        await Future<void>.delayed(launchPoll);
+        continue;
+      }
+      if (launch.ready || launch.status == 'blocked') return null;
+      // herdr 0.9.5 drops the name instead; its CLI checks for this too.
+      if (!launch.pending &&
+          (launch.status == 'idle' || launch.status == 'done')) {
+        return const HerdrApiException(
+          'agent.start',
+          'agent_start_failed',
+          'the agent ended before it took input',
+        );
+      }
+      if (waited.elapsed > startDeadline + launchGrace) return null;
+      await Future<void>.delayed(launchPoll);
     }
   }
 
   /// `agent_not_ready` also comes for an agent that has quit to the shell.
-  /// False when the snapshot fails: the start's error is the one to tell.
-  Future<bool> _hasAgent(String pane) async {
+  /// Null when the snapshot fails.
+  Future<bool?> _hasAgent(String pane) async {
     try {
       return (await _client.snapshot()).agentIn(pane) != null;
     } on HerdrException {
-      return false;
+      return null;
     }
   }
 
@@ -192,14 +320,20 @@ class HerdrSessionControl implements SessionControl {
 /// that it alone writes, so changes to them go through its window, over
 /// [herdrApp]; without that runner (a host on another hc session than the
 /// window's) they are not offered. An agent's pane closes when its
-/// terminal ends, which herdr-core does alone.
+/// terminal ends. With the runner, the window ends it as on the PC: its
+/// hidden sub-agents too, also those started to outlive it, but not one
+/// with a pane or space of its own (herdr-app 0.1.21, which replies once
+/// it has started the kill). Without a window, or when the window
+/// did nothing, herdr-core ends it, and with it only the children that
+/// end with their parent.
 ///
 /// The window answers `space.new` and `tab.new` once the terminal runs,
 /// not the agent: it starts an agent in the user's shell, which stays when
 /// the agent ends, so a program that is not installed leaves a shell. So
 /// the agent's terminal, which the reply names, is read from herdr-core
 /// until the agent runs ([hcAgentLaunch]). An agent that ended there is a
-/// failure: the shell left in its terminal is killed, and the Herdr app
+/// failure: herdr-core kills the shell left in its terminal (it has no
+/// sub-agents for the window to end), and the Herdr app
 /// removes its pane, and with it a tab or space that has no other pane
 /// (model.rs `remove_pane`, herdr-app 0.1.21). So a pane, tab or program
 /// added to them meanwhile stays, which closing the tab or space would
@@ -264,7 +398,26 @@ class HcSessionControl implements SessionControl {
   }
 
   @override
-  Future<void> closeAgent(String paneId) => _client.kill(paneId);
+  Future<void> closeAgent(String paneId) async {
+    if (_herdrApp case final app?) {
+      try {
+        await app('terminal.kill', {'terminal': paneId});
+        return;
+      } on HerdrAppException catch (e) {
+        // Only when nothing ran: otherwise the window may be ending it,
+        // and the error says so.
+        if (!e.nothingRan) rethrow;
+      }
+    }
+    await _client.kill(paneId);
+  }
+
+  @override
+  bool get canPin => true;
+
+  @override
+  Future<void> pinAgent(String paneId, {required bool pinned}) =>
+      _client.label(paneId, {HcTerminal.pinnedLabel: pinned ? '1' : ''});
 
   /// Waits for [agent] in the terminal that [reply] names. If it ended,
   /// kills that terminal, the shell left in it, and throws.
@@ -292,25 +445,25 @@ class HcSessionControl implements SessionControl {
     final waited = Stopwatch()..start();
     var failures = 0;
     while (true) {
-      AgentLaunch launch;
+      HcLaunch launch;
       try {
         launch = hcAgentLaunch(await _client.terminal(terminal));
         failures = 0;
       } on HerdrException catch (e) {
         // A gone terminal has ended; another failure says nothing.
         if (e is HerdrApiException && e.code == 'pane_not_found') {
-          launch = AgentLaunch.ended;
+          launch = HcLaunch.ended;
         } else {
           if (++failures >= maxFailures) return null;
-          launch = AgentLaunch.starting;
+          launch = HcLaunch.starting;
         }
       }
       switch (launch) {
-        case AgentLaunch.running:
+        case HcLaunch.running:
           return null;
-        case AgentLaunch.ended:
+        case HcLaunch.ended:
           return _said(terminal, program);
-        case AgentLaunch.starting:
+        case HcLaunch.starting:
           if (waited.elapsed >= startDeadline) return null;
           await Future<void>.delayed(startPoll);
       }
@@ -328,7 +481,7 @@ class HcSessionControl implements SessionControl {
       lines = (await _client.read(
         terminal,
         lines: 20,
-      )).split('\n').where((l) => l.trim().isNotEmpty).toList();
+      )).text.split('\n').where((l) => l.trim().isNotEmpty).toList();
     } on HerdrException {
       return '';
     }
@@ -339,7 +492,7 @@ class HcSessionControl implements SessionControl {
 }
 
 /// Where the launch of an agent in a terminal of the Herdr app stands.
-enum AgentLaunch { starting, running, ended }
+enum HcLaunch { starting, running, ended }
 
 /// Where the agent's launch in [t] stands, from herdr-core's view of it.
 /// The Herdr app starts an agent in the user's shell as
@@ -353,16 +506,16 @@ enum AgentLaunch { starting, running, ended }
 /// is the agent. Under fish, and in the plain `sh -c` the app runs for
 /// other shells, the wrapper stays in front while the agent runs, so there
 /// only a status or the deadline tells.
-AgentLaunch hcAgentLaunch(HcTerminal t) {
-  if (!t.live) return AgentLaunch.ended;
-  if (t.status != null) return AgentLaunch.running;
+HcLaunch hcAgentLaunch(HcTerminal t) {
+  if (!t.live) return HcLaunch.ended;
+  if (t.status != null) return HcLaunch.running;
   return switch (t.foregroundArgv) {
-    null || [] => AgentLaunch.starting,
-    [_, '-i' || '-li'] => AgentLaunch.ended,
+    null || [] => HcLaunch.starting,
+    [_, '-i' || '-li'] => HcLaunch.ended,
     [_, '-c' || '-ic' || '-lic', final String script, ...]
         when script.contains('exec') =>
-      AgentLaunch.starting,
-    _ => AgentLaunch.running,
+      HcLaunch.starting,
+    _ => HcLaunch.running,
   };
 }
 
@@ -465,15 +618,17 @@ class HerdrPaneApi implements PaneApi {
   final HerdrClient _client;
 
   @override
-  Future<String> read(
+  Future<PaneText> read(
     String paneId, {
     required ReadSource source,
     int? lines,
-  }) => _client.paneRead(
-    paneId,
-    source: source,
-    format: ReadFormat.ansi,
-    lines: lines,
+  }) async => PaneText(
+    await _client.paneRead(
+      paneId,
+      source: source,
+      format: ReadFormat.ansi,
+      lines: lines,
+    ),
   );
 
   @override
@@ -506,14 +661,15 @@ class HcPaneApi implements PaneApi {
   final HcClient _client;
 
   @override
-  Future<String> read(
+  Future<PaneText> read(
     String paneId, {
     required ReadSource source,
     int? lines,
-  }) => _client.read(
-    paneId,
-    lines: source == ReadSource.visible ? 0 : lines ?? 0,
-  );
+  }) async {
+    final asked = source == ReadSource.visible ? 0 : lines ?? 0;
+    final r = await _client.read(paneId, lines: asked);
+    return PaneText(r.text, historyWaits: r.historyWaits);
+  }
 
   @override
   Future<void> keys(String paneId, List<String> keys) =>

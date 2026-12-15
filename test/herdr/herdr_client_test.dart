@@ -280,6 +280,41 @@ void main() {
       });
     });
 
+    test('agent.get reads how far a launch has got', () async {
+      late AgentLaunch launch;
+      final req = await capture(
+        () async => launch = await client.agentLaunch('claude-w1-p2'),
+        {
+          'type': 'agent_info',
+          'agent': {
+            'name': 'claude-w1-p2',
+            'agent_status': 'working',
+            'launch_pending': true,
+            'interactive_ready': false,
+          },
+        },
+      );
+      expect(req['method'], 'agent.get');
+      expect(req['params'], {'target': 'claude-w1-p2'});
+      expect(launch.pending, isTrue);
+      expect(launch.status, 'working');
+      expect(launch.ready, isFalse);
+    });
+
+    test('agent.get with no launch fields: not pending or ready', () async {
+      late AgentLaunch launch;
+      await capture(
+        () async => launch = await client.agentLaunch('a'),
+        {
+          'type': 'agent_info',
+          'agent': {'name': 'a'},
+        },
+      );
+      expect(launch.pending, isFalse);
+      expect(launch.status, isNull);
+      expect(launch.ready, isFalse);
+    });
+
     test('agent.start without args omits them', () async {
       final req = await capture(
         () => client.agentStart('w1:p2', name: 'claude-w1-p2', kind: 'claude'),

@@ -17,9 +17,14 @@ typedef HerdrAppRunner = Future<Map<String, Object?>> Function(
 
 /// The Herdr app's window refused a command, or no window runs.
 class HerdrAppException implements Exception {
-  const HerdrAppException(this.message);
+  const HerdrAppException(this.message, {this.nothingRan = false});
 
   final String message;
+
+  /// The command certainly did nothing: no window is open, herdr-app is
+  /// missing, or the window found no such terminal. Otherwise it may have
+  /// run.
+  final bool nothingRan;
 
   @override
   String toString() => message;
@@ -27,24 +32,32 @@ class HerdrAppException implements Exception {
 
 /// A [HerdrAppRunner] over an SSH exec on the PC. The window must be open
 /// there: `herdr-app do` talks to it, not to herdr-core. A link that fails
-/// or does not answer is a [HerdrAppException] too.
+/// or does not answer is a [HerdrAppException] too. A command waits
+/// [timeout], one that starts a terminal [launchTimeout]: see
+/// [herdrAppTimeout].
 HerdrAppRunner sshHerdrApp(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 30),
+  Duration launchTimeout = const Duration(seconds: 60),
 }) => (command, args) async {
+  final wait = herdrAppTimeout(
+    command,
+    timeout: timeout,
+    launch: launchTimeout,
+  );
   final String out;
   final int? code;
   try {
     (out, code) = await sshExec(
       ssh,
       herdrAppCommand(command, args),
-      timeout,
+      wait,
       maxBytes: 64 * 1024,
       allowMalformed: true,
     );
   } on TimeoutException {
     throw HerdrAppException(
-      'The Herdr app did not answer within ${timeout.inSeconds} s. It may '
+      'The Herdr app did not answer within ${wait.inSeconds} s. It may '
       'have happened anyway.',
     );
   } on SSHError catch (e) {
@@ -54,6 +67,22 @@ HerdrAppRunner sshHerdrApp(
   }
   return checkHerdrAppReply(out, code);
 };
+
+/// The commands that start a terminal: the window gives each 45 s (two
+/// folders, each with a shell to fall back to, at up to 10 s a call), and
+/// `herdr-app do` waits 5 s more for its reply.
+const _launches = {'space.new', 'tab.new', 'pane.split', 'terminal.open'};
+
+/// How long to wait for [command]: [launch] for one that starts a terminal,
+/// which must outlast the 50 s that `herdr-app do` waits for the window
+/// (herdr-app after 0.1.21; 0.1.21 itself answers after 5 s that the
+/// window did not answer), so that a slow start does not read as lost and
+/// get tried again; [timeout] for the others.
+Duration herdrAppTimeout(
+  String command, {
+  required Duration timeout,
+  required Duration launch,
+}) => _launches.contains(command) ? launch : timeout;
 
 /// App commands are dotted words, such as `space.new`.
 final _command = RegExp(r'^[a-z_]+(\.[a-z_]+)*$');
@@ -96,15 +125,31 @@ Map<String, Object?> checkHerdrAppReply(String out, int? code) {
   // A reply that is no JSON object names nothing to follow.
   if (code == 0) return _jsonObject(text) ?? const {};
   if (text.contains('no Herdr window')) {
-    throw const HerdrAppException('The Herdr app is not open on the PC.');
+    throw const HerdrAppException(
+      'The Herdr app is not open on the PC.',
+      nothingRan: true,
+    );
   }
   if (code == 127) {
     throw const HerdrAppException(
       'herdr-app is not on the PATH or in ~/.local/bin on the PC.',
+      nothingRan: true,
     );
   }
   if (_jsonObject(text) case {'error': final String error}) {
-    throw HerdrAppException(error);
+    // herdr-app 0.1.21 (control.rs) says this when the window took the
+    // command but did not reply within its wait: it may still run it.
+    if (error == 'the window did not answer') {
+      throw const HerdrAppException(
+        'The Herdr app did not answer in time. It may have happened anyway.',
+      );
+    }
+    // Of the window's other refusals, only this one is known to come
+    // before it acts (herdr-app 0.1.21, window.rs): any other may have run.
+    throw HerdrAppException(
+      error,
+      nothingRan: error.startsWith('no running terminal '),
+    );
   }
   // No exit status: the link can have dropped after the command started.
   if (code == null) {

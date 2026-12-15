@@ -47,19 +47,39 @@ Future<String> hcSocketLookup(
 }
 
 /// Where herdr-core puts its sockets, as hc decides it on Linux and macOS
-/// when neither `HC_SOCKET` nor `socket` in its config sets the path:
-/// `run <dir>` for a non-empty `$XDG_RUNTIME_DIR`, else for
-/// `/run/user/<uid>` if it exists; else `state <dir>` for the state home.
+/// (herdr-core `paths.rs` at 74d904e, hc 0.1.21): `socket <path>` for a
+/// non-empty `HC_SOCKET`, the socket of every session; else `run <dir>`
+/// for a non-empty `$XDG_RUNTIME_DIR`, else for `/run/user/<uid>` if it
+/// exists; else `state <dir>` for the state home.
+///
+/// `HC_SOCKET` counts only where the SSH shell sees it: exported in a file
+/// a non-interactive shell reads, such as `~/.bashrc`, `~/.zshenv` or
+/// fish's `config.fish`. hc's next choice, `socket` in herdr-core's
+/// `config.toml`, is not read: that needs a TOML parse.
+///
+/// One with a newline or a carriage return, which the line that brings the
+/// value back would cut, or longer than a socket path can be (107 bytes on
+/// Linux, fewer on macOS), gives `socket` alone: no path, never a cut one.
+/// That also bounds the output on the PC. The case patterns open with `(`
+/// for macOS's bash 3.2, which misreads a bare `)` inside `$(...)`.
 const hcSocketBase =
-    r'$(if [ -n "$XDG_RUNTIME_DIR" ]; then printf "run %s" "$XDG_RUNTIME_DIR"; '
+    r'$(if [ -n "$HC_SOCKET" ]; then n="$(printf "\n\r.")"; n="${n%.}"; '
+    r'case $HC_SOCKET in (*[$n]*) printf "socket";; '
+    r'(*) if [ ${#HC_SOCKET} -le 107 ]; then printf "socket %s" "$HC_SOCKET"; '
+    r'else printf "socket"; fi;; esac; '
+    r'elif [ -n "$XDG_RUNTIME_DIR" ]; then printf "run %s" "$XDG_RUNTIME_DIR"; '
     r'elif [ -d "/run/user/$(id -u)" ]; then printf "run /run/user/%s" "$(id -u)"; '
     r'else printf "state %s" "${XDG_STATE_HOME:-$HOME/.local/state}"; fi)';
 
 /// The socket of hc session [name] from what [hcSocketBase] gave:
+/// `HC_SOCKET` itself, whatever the session, as hc does;
 /// `<run>/herdr-core/<name>.sock`, or
-/// `<state>/herdr-core/<name>/<name>.sock`. Null for anything else.
+/// `<state>/herdr-core/<name>/<name>.sock`. Null for anything else, such
+/// as a relative `HC_SOCKET`: hc reads it from its own working folder,
+/// which is not known for the desktop's core.
 String? hcSocketPath(String base, String name) {
-  const run = 'run ', state = 'state ';
+  const socket = 'socket ', run = 'run ', state = 'state ';
+  if (base.startsWith('$socket/')) return base.substring(socket.length);
   if (base.startsWith('$run/')) {
     return '${base.substring(run.length)}/herdr-core/$name.sock';
   }
@@ -68,6 +88,12 @@ String? hcSocketPath(String base, String name) {
   }
   return null;
 }
+
+/// Whether [path] is where hc session [name] has its socket by default, not
+/// one that `HC_SOCKET` names elsewhere.
+bool isHcSessionSocket(String path, String name) =>
+    path.endsWith('/herdr-core/$name.sock') ||
+    path.endsWith('/herdr-core/$name/$name.sock');
 
 /// The hc session name that [session] stands for, by the rules of hc:
 /// spaces around it dropped, empty or null for `default`, and no name that

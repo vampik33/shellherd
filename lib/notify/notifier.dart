@@ -72,21 +72,53 @@ const reservedNotificationId = 1;
 
 /// The text of the notification of [alert].
 ({String title, String body}) alertText(Host host, AgentAlert alert) => (
-  title: switch (alert.status) {
-    AgentStatus.blocked => '${alert.agent} needs you',
+  title: switch ((alert.status, alert.kind)) {
+    (AgentStatus.blocked, BlockedKind.permission) =>
+      '${alert.agent} asks for permission',
+    (AgentStatus.blocked, BlockedKind.question) =>
+      '${alert.agent} has a question',
+    (AgentStatus.blocked, BlockedKind.auth) =>
+      '${alert.agent} needs you to sign in',
+    (AgentStatus.blocked, null) => '${alert.agent} needs you',
     _ => '${alert.agent} is done',
   },
-  body: [host.label, if (alert.where.isNotEmpty) alert.where].join(' · '),
+  // Where first: a long message is what gets cut.
+  body: [
+    host.label,
+    if (alert.where.isNotEmpty) alert.where,
+    if (alert.message?.trim() case final m? when m.isNotEmpty)
+      m.length > maxAlertMessage
+          ? '${m.substring(0, maxAlertMessage - 1)}…'
+          : m,
+  ].join(' · '),
 );
+
+/// The most of an agent's message a notification shows.
+const maxAlertMessage = 200;
+
+/// [text] for a body that the desktop reads as markup (the Desktop
+/// Notifications Specification's subset of XML): its own text.
+String escapeMarkup(String text) => text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 
 const _channelId = 'agents';
 
 /// [Notifier] on the system notifications: Android, or the desktop
 /// notification server on Linux.
 class LocalNotifier implements Notifier {
-  LocalNotifier._(this._plugin, this._linux, this._linuxDeadline);
+  LocalNotifier._(
+    this._plugin,
+    this._linux,
+    this._linuxDeadline,
+    this._linuxMarkup,
+  );
 
   final FlutterLocalNotificationsPlugin _plugin;
+
+  /// Whether the Linux desktop reads markup in a body (`body-markup`).
+  final bool _linuxMarkup;
 
   /// The Linux plugin, when it is the one this host registered. It is called
   /// directly: [_plugin] picks a platform by `defaultTargetPlatform`, so in a
@@ -207,16 +239,14 @@ class LocalNotifier implements Notifier {
       // the notification server first, and set the plugin up only once it
       // answers: a later try then starts clean. A subclass of the plugin,
       // as the tests' fake, answers for the server itself.
-      if (linux.runtimeType == LinuxFlutterLocalNotificationsPlugin) {
-        await _askNotificationServer(linuxDeadline);
-      } else {
-        await linux.getCapabilities().timeout(linuxDeadline);
-      }
+      final markup = linux.runtimeType == LinuxFlutterLocalNotificationsPlugin
+          ? await _askNotificationServer(linuxDeadline)
+          : (await linux.getCapabilities().timeout(linuxDeadline)).bodyMarkup;
       await linux.initialize(
         settings: linuxSettings,
         onDidReceiveNotificationResponse: onResponse,
       );
-      return LocalNotifier._(plugin, linux, linuxDeadline);
+      return LocalNotifier._(plugin, linux, linuxDeadline, markup);
     }
     await plugin.initialize(
       settings: const InitializationSettings(
@@ -226,26 +256,29 @@ class LocalNotifier implements Notifier {
       ),
       onDidReceiveNotificationResponse: onResponse,
     );
-    return LocalNotifier._(plugin, null, linuxDeadline);
+    return LocalNotifier._(plugin, null, linuxDeadline, false);
   }
 
   /// Asks the desktop's notification server for its capabilities, within
-  /// [deadline], on a session bus connection of its own that it closes.
-  static Future<void> _askNotificationServer(Duration deadline) async {
+  /// [deadline], on a session bus connection of its own that it closes;
+  /// true when it reads markup in a body.
+  static Future<bool> _askNotificationServer(Duration deadline) async {
     final client = DBusClient.session();
     try {
-      await DBusRemoteObject(
-            client,
-            name: 'org.freedesktop.Notifications',
-            path: DBusObjectPath('/org/freedesktop/Notifications'),
-          )
-          .callMethod(
-            'org.freedesktop.Notifications',
-            'GetCapabilities',
-            [],
-            replySignature: DBusSignature('as'),
-          )
-          .timeout(deadline);
+      final reply =
+          await DBusRemoteObject(
+                client,
+                name: 'org.freedesktop.Notifications',
+                path: DBusObjectPath('/org/freedesktop/Notifications'),
+              )
+              .callMethod(
+                'org.freedesktop.Notifications',
+                'GetCapabilities',
+                [],
+                replySignature: DBusSignature('as'),
+              )
+              .timeout(deadline);
+      return reply.values.single.asStringArray().contains('body-markup');
     } finally {
       await client.close();
     }
@@ -273,7 +306,8 @@ class LocalNotifier implements Notifier {
         () => linux.show(
           id: id,
           title: text.title,
-          body: text.body,
+          // Agent and place names are the server's: as text, not markup.
+          body: _linuxMarkup ? escapeMarkup(text.body) : text.body,
           payload: payload,
           notificationDetails: agentNotificationDetails(host.id).linux,
         ),
@@ -284,7 +318,10 @@ class LocalNotifier implements Notifier {
       title: text.title,
       body: text.body,
       payload: payload,
-      notificationDetails: agentNotificationDetails(host.id),
+      notificationDetails: agentNotificationDetails(
+        host.id,
+        update: alert.update,
+      ),
     );
   }
 
@@ -345,22 +382,27 @@ class _LinuxQueue {
 /// How an alert of an agent on host [hostId] shows. On Android its tag is
 /// the host id: the system lists a notification with its id and tag, not
 /// its payload, so a later run can tell which alerts are the host's.
-NotificationDetails agentNotificationDetails(String hostId) =>
-    NotificationDetails(
-      android: AndroidNotificationDetails(
-        _channelId,
-        'Agents',
-        channelDescription: 'An agent needs you or is done.',
-        importance: Importance.high,
-        priority: Priority.high,
-        category: AndroidNotificationCategory.status,
-        // A secure lock screen shows that shellherd has a notification, and
-        // hides its text (a title can hold code or file names) unless the
-        // phone is set to show sensitive content there.
-        visibility: NotificationVisibility.private,
-        tag: hostId,
-      ),
-      linux: const LinuxNotificationDetails(
-        category: LinuxNotificationCategory.imReceived,
-      ),
-    );
+/// An [update] of an alert that is up changes its text only: no sound or
+/// pop-up again.
+NotificationDetails agentNotificationDetails(
+  String hostId, {
+  bool update = false,
+}) => NotificationDetails(
+  android: AndroidNotificationDetails(
+    _channelId,
+    'Agents',
+    channelDescription: 'An agent needs you or is done.',
+    importance: Importance.high,
+    priority: Priority.high,
+    category: AndroidNotificationCategory.status,
+    // A secure lock screen shows that shellherd has a notification, and
+    // hides its text (a title can hold code or file names) unless the
+    // phone is set to show sensitive content there.
+    visibility: NotificationVisibility.private,
+    tag: hostId,
+    onlyAlertOnce: update,
+  ),
+  linux: const LinuxNotificationDetails(
+    category: LinuxNotificationCategory.imReceived,
+  ),
+);

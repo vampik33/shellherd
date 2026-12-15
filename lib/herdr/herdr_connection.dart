@@ -12,6 +12,7 @@ import 'api/herdr_client.dart';
 import 'api/hc_client.dart';
 import 'hc_cache.dart';
 import 'hc_link.dart';
+import 'hc_screen.dart';
 import 'herdr_app.dart';
 import 'herdr_cache.dart';
 import 'herdr_link.dart';
@@ -149,6 +150,7 @@ class OpenLink {
   }) => OpenLink(
     api: HcPaneApi(client),
     control: HcSessionControl(client, herdrApp: herdrApp),
+    screens: hcScreenOpener(client.dial, timeout: client.timeout),
     transcripts: transcripts,
     transcriptRanges: transcriptRanges,
     transcriptTails: transcriptTails,
@@ -257,7 +259,7 @@ LinkOpener sshLinkOpener(
           close: ({broken = false}) => lease.release(broken: broken),
         );
       case HerdrKind.herdrApp:
-        final client = await timed(
+        final (socket, client) = await timed(
           '${host.label}: herdr-core connect',
           () => atSocket(
             () => hcSocketLookup(
@@ -265,7 +267,8 @@ LinkOpener sshLinkOpener(
               session: host.herdrSession,
               timeout: timeout,
             ),
-            (path) => connectHc(ssh, socketPath: path, timeout: timeout),
+            (path) async =>
+                (path, await connectHc(ssh, socketPath: path, timeout: timeout)),
           ),
         );
         return OpenLink.hc(
@@ -280,7 +283,7 @@ LinkOpener sshLinkOpener(
           codexSessions: chat
               ? sshCodexSessionLookup(ssh, timeout: timeout)
               : null,
-          herdrApp: herdrAppDrives(host) ? sshHerdrApp(ssh) : null,
+          herdrApp: herdrAppDrives(host, socket) ? sshHerdrApp(ssh) : null,
           paused: connector.linksPaused,
           done: ssh.done,
           close: ({broken = false}) {
@@ -298,10 +301,14 @@ LinkOpener sshLinkOpener(
 };
 
 /// Whether the Herdr app's window on the PC shows the hc session that
-/// [host] links to: it drives the default session, so another session's
-/// spaces are not its own. A socket set by hand can be any session.
-bool herdrAppDrives(Host host) =>
-    host.herdrSocket == null && hcSessionName(host.herdrSession) == 'default';
+/// [host] links to at [socket]: it drives the default session, so another
+/// session's spaces are not its own. A socket set by hand can be any
+/// session, and so can one that `HC_SOCKET` named in the SSH shell: the
+/// window has its core from the desktop's environment, not that shell's.
+bool herdrAppDrives(Host host, String socket) =>
+    host.herdrSocket == null &&
+    hcSessionName(host.herdrSession) == 'default' &&
+    isHcSessionSocket(socket, 'default');
 
 /// 1, 2, 4, 8, 16 s, then 30 s for each further failure in a row.
 Duration linkBackoff(int failures) =>

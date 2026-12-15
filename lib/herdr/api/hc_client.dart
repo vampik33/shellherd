@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'hc_events.dart';
 import 'hc_models.dart';
 import 'herdr_client.dart';
 import 'json_fields.dart';
 
+export 'hc_events.dart';
 export 'hc_models.dart';
 
 /// Client for the herdr-core (`hc`) JSON-RPC 2.0 API: the core of the
@@ -28,7 +30,8 @@ class HcClient {
 
   /// Dials the request channel and says `hello`. Throws a
   /// [HerdrConnectException] when the dial fails, and a
-  /// [HerdrProtocolException] for a core of another generation.
+  /// [HerdrProtocolException] for a core of another generation, which
+  /// refuses the `hello` with `unsupported_generation`.
   static Future<HcClient> connect(
     HerdrDialer dial, {
     Duration timeout = const Duration(seconds: 15),
@@ -36,9 +39,17 @@ class HcClient {
     const method = 'hello';
     final rpc = _Rpc(await openChannel(dial, timeout, method));
     try {
-      final hello = HcHello.fromJson(
-        await rpc.call(method, {'generation': generation}, timeout),
-      );
+      final Map<String, Object?> reply;
+      try {
+        reply = await rpc.call(method, {'generation': generation}, timeout);
+      } on HerdrApiException catch (e) {
+        if (e.code != 'unsupported_generation') rethrow;
+        throw HerdrProtocolException(
+          'herdr-core does not speak generation $generation, as this app '
+          'does: ${e.explained}',
+        );
+      }
+      final hello = HcHello.fromJson(reply);
       if (hello.generation != generation) {
         throw HerdrProtocolException(
           'herdr-core speaks generation ${hello.generation}, '
@@ -100,13 +111,13 @@ class HcClient {
   }
 
   /// The screen of [terminal] plus [lines] of history, as plain text.
-  Future<String> read(String terminal, {required int lines}) async {
-    final r = await _callAlone('terminal.read', {
-      'terminal': terminal,
-      'lines': lines,
-    }, timeout);
-    return jsonField<String>(r, 'text');
-  }
+  Future<HcRead> read(String terminal, {required int lines}) async =>
+      HcRead.fromJson(
+        await _callAlone('terminal.read', {
+          'terminal': terminal,
+          'lines': lines,
+        }, timeout),
+      );
 
   /// Presses key names such as `esc`, `enter`, `ctrl+c` or `a`, once a
   /// person on the PC has stopped typing for a moment.
@@ -155,19 +166,22 @@ class HcClient {
   }
 
   /// Opens a subscription to every change of every terminal and of the
-  /// documents. Returns after herdr-core acknowledges it; changes after
-  /// that come as notifications.
+  /// documents. Returns after herdr-core acknowledges it, with the
+  /// terminals as of then; changes after that come as notifications.
   Future<HcSubscription> subscribe() async {
     const method = 'events.subscribe';
     final rpc = _Rpc(await openChannel(_dial, timeout, method));
     try {
-      await rpc.call(method, const {}, timeout);
+      return HcSubscription._(rpc, await rpc.call(method, const {}, timeout));
     } catch (_) {
       await rpc.close();
       rethrow;
     }
-    return HcSubscription._(rpc);
   }
+
+  /// Dials a connection of its own, as [subscribe] does: for a live
+  /// screen, which needs framed mode.
+  HerdrDialer get dial => _dial;
 
   /// Closes the request channel and the channels of single requests,
   /// which fail as closed.
@@ -180,25 +194,46 @@ class HcClient {
 /// A live subscription. [notes] ends when the connection ends, with an
 /// error first if the connection failed.
 class HcSubscription {
-  HcSubscription._(this._rpc);
+  HcSubscription._(this._rpc, this.snapshot);
 
   final _Rpc _rpc;
 
-  /// The method of each notification: `event` (a fact changed),
-  /// `heartbeat` (every 15 s) or `missed` (this subscriber fell behind).
-  /// Single-subscription.
-  Stream<String> get notes => _rpc.notes;
+  /// The terminals when it began, and the sequence they are current at:
+  /// `{seq, terminals}`, see [HcTerminalEvents].
+  final Map<String, Object?> snapshot;
+
+  /// Each notification: `event` (a fact changed), `heartbeat` (every
+  /// 15 s) or `missed` (this subscriber fell behind). Single-subscription.
+  Stream<HcNote> get notes => _rpc.notes;
 
   Future<void> close() => _rpc.close();
 }
 
 /// The herdr code for an error `kind` of herdr-core, where the app tells
-/// the two apart: a terminal that is gone, and a blocked program.
+/// the two apart: a terminal that is gone, and a blocked program. Other
+/// kinds stay as they are, such as `unavailable`: herdr-core refused it for
+/// now (a terminal whose program it starts again), or did it but could
+/// not save that it did, so input may have arrived.
 String herdrCodeOf(String kind) => switch (kind) {
   'not_found' || 'finished' => 'pane_not_found',
   'blocked' => 'agent_blocked',
   _ => kind,
 };
+
+/// A JSON-RPC error of herdr-core: `{"code": -32602, "message": "...",
+/// "data": {"kind": "invalid_params", "hint": "..."}}`.
+HerdrApiException hcApiException(String method, Map<String, Object?> error) {
+  final data = error['data'];
+  final (kind, hint) = data is Map<String, Object?>
+      ? (data['kind'], data['hint'])
+      : (null, null);
+  return HerdrApiException(
+    method,
+    herdrCodeOf(kind is String ? kind : 'unknown'),
+    error['message'] is String ? error['message']! as String : '',
+    hint: hint is String ? hint : null,
+  );
+}
 
 /// JSON-RPC over one channel: requests matched to replies by id, and
 /// notifications on [notes].
@@ -211,11 +246,11 @@ class _Rpc {
   final HerdrChannel _channel;
   late final StreamSubscription<Map<String, Object?>> _lines;
   final _pending = <int, (String, Completer<Map<String, Object?>>)>{};
-  final _notes = StreamController<String>();
+  final _notes = StreamController<HcNote>();
   final _done = Completer<void>();
   var _seq = 0;
 
-  Stream<String> get notes => _notes.stream;
+  Stream<HcNote> get notes => _notes.stream;
 
   Future<void> get done => _done.future;
 
@@ -260,7 +295,13 @@ class _Rpc {
     final id = line['id'];
     if (id == null) {
       if (line['method'] case final String method) {
-        if (!_notes.isClosed) _notes.add(method);
+        final params = line['params'];
+        if (!_notes.isClosed) {
+          _notes.add((
+            method: method,
+            params: params is Map<String, Object?> ? params : const {},
+          ));
+        }
       } else {
         _end(const HerdrProtocolException('a line with no id and no method'));
       }
@@ -271,7 +312,7 @@ class _Rpc {
     final (method, reply) = pending;
     switch ((line['error'], line['result'])) {
       case (final Map<String, Object?> error, _):
-        reply.completeError(_apiException(method, error));
+        reply.completeError(hcApiException(method, error));
       case (_, final Map<String, Object?> result):
         reply.complete(result);
       default:
@@ -279,20 +320,6 @@ class _Rpc {
           HerdrProtocolException('$method: reply has no result object'),
         );
     }
-  }
-
-  /// `{"code": -32602, "message": "...", "data": {"kind": "invalid_params"}}`.
-  static HerdrApiException _apiException(
-    String method,
-    Map<String, Object?> error,
-  ) {
-    final data = error['data'];
-    final kind = data is Map<String, Object?> ? data['kind'] : null;
-    return HerdrApiException(
-      method,
-      herdrCodeOf(kind is String ? kind : 'unknown'),
-      error['message'] is String ? error['message']! as String : '',
-    );
   }
 
   /// A line that is not JSON is the server's fault; any other error comes

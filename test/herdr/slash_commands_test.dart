@@ -503,6 +503,26 @@ void main() {
       ]);
     });
 
+    test('fallback frontmatter keeps background-only skills hidden', () {
+      final out = [
+        for (final (name, value) in [
+          ('hidden', 'false'),
+          ('quoted', '"false"'),
+          ('visible', 'true'),
+          ('literal', 'false#literal'),
+        ])
+          _rec(
+            'user-skill',
+            '/c/skills/$name/SKILL.md',
+            '# ${'[' * 65}\nuser-invocable: $value # comment',
+          ),
+      ].join('\n');
+      expect(
+        _names(parseSlashCommands(out)),
+        unorderedEquals(['visible', 'literal']),
+      );
+    });
+
     test('a malformed YAML directive drops nothing but its own values', () {
       final out = [
         _rec('user-skill', '/c/skills/a/SKILL.md', 'description: one'),
