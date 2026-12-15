@@ -18,9 +18,21 @@ class FakeChannel implements HerdrChannel {
   @override
   Stream<List<int>> get input => _input.stream;
 
+  /// Set once the connection is in herdr-core's framed mode: writes are
+  /// frames then, on [rawWrites].
+  var framed = false;
+  final _raw = StreamController<List<int>>();
+
+  /// What the client wrote in framed mode. Single-subscription.
+  Stream<List<int>> get rawWrites => _raw.stream;
+
   @override
   void write(List<int> bytes) {
     if (writeError case final error?) throw error;
+    if (framed) {
+      _raw.add(bytes);
+      return;
+    }
     final msg = jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
     sent.add(msg);
     _writes.add(msg);

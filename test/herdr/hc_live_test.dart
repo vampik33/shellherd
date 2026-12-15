@@ -9,15 +9,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_cache.dart';
 import 'package:shellherd/herdr/hc_link.dart';
+import 'package:shellherd/herdr/hc_screen.dart';
 import 'package:shellherd/herdr/hc_snapshot.dart';
 import 'package:shellherd/herdr/pane_history.dart';
 import 'package:shellherd/herdr/pane_poller.dart';
+import 'package:shellherd/herdr/pane_stream.dart';
 import 'package:shellherd/herdr/server_api.dart';
 import 'package:shellherd/herdr/transcript/claude_sessions.dart';
 import 'package:shellherd/herdr/transcript/codex_sessions.dart';
@@ -140,6 +143,38 @@ Future<void> main() async {
       } finally {
         await notes.cancel();
         await subscription.close();
+      }
+    });
+
+    test('the live screen of a terminal: its screen, then its output, until '
+        'it ends', () async {
+      final shell = await client.run(['sh']);
+      final t = await terminal(shell);
+      final stream = PaneStream(
+        () => hcScreenOpener(client.dial),
+        shell,
+        () => PaneSize(t.cols!, t.rows!),
+        changes: ValueNotifier(0),
+      )..running = true;
+      String shown() => stream.view.value.text ?? '';
+      try {
+        await HcPaneApi(client).submit(
+          shell,
+          r'printf "live-%s\n" one',
+          toAgent: false,
+        );
+        await eventually(
+          () async => shown().contains('live-one'),
+          'the output on the screen',
+        );
+        expect(stream.unavailable.value, isFalse);
+        await client.request('terminal.kill', {'terminal': shell});
+        await eventually(
+          () async => stream.view.value.gone,
+          'the terminal gone',
+        );
+      } finally {
+        stream.dispose();
       }
     });
 

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:shellherd/herdr/api/hc_client.dart';
+import 'package:shellherd/herdr/api/hc_frames.dart';
 
 import 'fake_channel.dart';
 
@@ -55,6 +57,62 @@ Map<String, Object?> hcTerminalView(HcTerminal t) => {
   'parent': t.parent,
   'pid': t.foregroundPid,
 };
+
+/// One screen a client attached to, on stream channel 1 of its
+/// connection.
+class FakeHcScreen {
+  FakeHcScreen._(this._c, this.terminal, this.params);
+
+  final FakeChannel _c;
+  final String terminal;
+
+  /// The params of its `terminal.attach`.
+  final Map<String, Object?> params;
+
+  /// The bytes sent, and the bytes the client gave credit for.
+  var sent = 0;
+  var credited = 0;
+
+  /// How many CREDIT frames came.
+  var credits = 0;
+
+  /// Whether the client sent CLOSE, or its connection closed.
+  bool get detached => _detached || _c.closed;
+  var _detached = false;
+
+  void got(HcFrame f) {
+    switch (f.kind) {
+      case HcFrameKind.credit:
+        credits++;
+        credited += ByteData.sublistView(f.payload).getUint32(0, Endian.little);
+      case HcFrameKind.close:
+        _detached = true;
+    }
+  }
+
+  void data(List<int> bytes) {
+    sent += bytes.length;
+    _c.replyRaw(encodeHcFrame(1, HcFrameKind.data, bytes));
+  }
+
+  void resize(int cols, int rows) {
+    final grid = ByteData(4)
+      ..setUint16(0, cols, Endian.little)
+      ..setUint16(2, rows, Endian.little);
+    _c.replyRaw(
+      encodeHcFrame(1, HcFrameKind.resize, grid.buffer.asUint8List()),
+    );
+  }
+
+  /// The core ends the stream, as when the program exits.
+  void close({String reason = 'exited'}) => _c.replyRaw(
+    encodeHcFrame(
+      1,
+      HcFrameKind.close,
+      utf8.encode(jsonEncode({'reason': reason, 'exit_code': 0})),
+    ),
+  );
+}
 
 /// One tab of the app's layout: a row of terminal panes.
 Map<String, Object?> hcTab(
@@ -149,6 +207,15 @@ class FakeHc {
   /// Methods that get no reply at all.
   final silent = <String>{};
 
+  /// Whether `hello` switches a connection to framed mode when asked.
+  var framed = true;
+
+  /// Whether an attach that asks for resize notices gets them.
+  var resizeNotices = true;
+
+  /// The live screens attached, oldest first.
+  final screens = <FakeHcScreen>[];
+
   /// Changes terminal [address]: its [turn], and [labels] set over its
   /// own.
   void update(String address, {int? turn, Map<String, String>? labels}) {
@@ -229,6 +296,73 @@ class FakeHc {
   void docChanged({String name = 'herdr-app', String? machine}) =>
       event('doc', data: {'name': name, 'version': 2}, machine: machine);
 
+  /// Sends [ansi] as output of [terminal] to its screens.
+  void output(String terminal, String ansi) {
+    for (final s in screens.where((s) => s.terminal == terminal)) {
+      s.data(utf8.encode(ansi));
+    }
+  }
+
+  void _serveFrames(FakeChannel c) {
+    final decoder = HcFrameDecoder();
+    FakeHcScreen? screen;
+    c.rawWrites.listen((bytes) {
+      for (final f in decoder.add(bytes)) {
+        if (f.channel != 0) {
+          screen?.got(f);
+          continue;
+        }
+        final request = jsonDecode(utf8.decode(f.payload)) as Map;
+        final method = request['method']! as String;
+        final params = (request['params']! as Map).cast<String, Object?>();
+        methods.add(method);
+        requests.add((method, params));
+        void reply(Map<String, Object?> body) => c.replyRaw(
+          encodeHcFrame(
+            0,
+            HcFrameKind.data,
+            utf8.encode(
+              jsonEncode({'jsonrpc': '2.0', 'id': request['id'], ...body}),
+            ),
+          ),
+        );
+        final record = terminals
+            .where((t) => t['address'] == params['terminal'])
+            .firstOrNull;
+        if (record == null || record['state'] != 'live') {
+          final kind = record == null ? 'not_found' : 'finished';
+          reply({
+            'error': {
+              'code': -32000,
+              'message': kind,
+              'data': {'kind': kind},
+            },
+          });
+          continue;
+        }
+        final s = screen = FakeHcScreen._(
+          c,
+          record['address']! as String,
+          params,
+        );
+        screens.add(s);
+        final notices = resizeNotices && params['resize_notifications'] == true;
+        reply({
+          'result': {
+            'channel': 1,
+            'terminal': record,
+            'resize_notifications': notices,
+            'automatic_input': false,
+            'size_control': false,
+          },
+        });
+        if (notices) s.resize(record['cols']! as int, record['rows']! as int);
+        // The first paint: the screen as it is.
+        s.data(utf8.encode('\x1b[H\x1b[2J${text.replaceAll('\n', '\r\n')}'));
+      }
+    });
+  }
+
   void _serve(FakeChannel c) {
     var turn = Future<void>.value();
     c.writes.listen((request) {
@@ -268,14 +402,23 @@ class FakeHc {
     final Map<String, Object?> result;
     switch (method) {
       case 'hello':
+        final switching = framed && params['framed'] == true;
         result = {
           'generation': generation,
           'version': '0.1.20',
           'core': {'id': 'c', 'name': 'box'},
-          'framed': false,
+          'framed': switching,
           'methods': const <String>[],
-          'features': const <String>[],
+          'features': ['resize_notifications'],
         };
+        if (switching) {
+          // As herdr-core: frames after the reply.
+          c
+            ..reply({'jsonrpc': '2.0', 'id': id, 'result': result})
+            ..framed = true;
+          _serveFrames(c);
+          return;
+        }
       case 'terminal.list':
         final now = [...terminals];
         result = {'terminals': now, 'hidden_finished': 0};

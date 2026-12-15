@@ -1542,6 +1542,36 @@ void main() {
         if (m == 'terminal.label') p,
     ];
 
+    testWidgets('the exact screen is live, at the terminal\'s grid, with no '
+        'reads beside it', (tester) async {
+      await openHc(tester);
+      await tester.tap(find.byTooltip('Exact screen'));
+      await until(tester, () => hc.screens.isNotEmpty, 'an attach');
+      expect(
+        (hc.screens.single.params['cols'], hc.screens.single.params['rows']),
+        (80, 24),
+      );
+      await untilFound(tester, paneText('hello'));
+      await tester.tap(find.byTooltip('Live screen'));
+      await untilFound(
+        tester,
+        find.text(
+          'Live: the Herdr app sends each change of the screen as it '
+          'happens.',
+        ),
+      );
+      final reads = hc.count('terminal.read');
+      hc.output('t1', ' there');
+      await untilFound(tester, paneText('hello there'));
+      await settle(tester);
+      expect(hc.count('terminal.read'), reads, reason: 'no reads beside it');
+
+      await tester.tap(find.byTooltip('Text view'));
+      await untilFound(tester, paneText('hello'));
+      await until(tester, () => hc.screens.single.detached, 'the detach');
+      await closeHc(tester);
+    });
+
     testWidgets('a Claude Code agent shows its chat; a turn it finishes '
         'while the chat shows is marked seen', (tester) async {
       await openHc(tester, chat: true);
