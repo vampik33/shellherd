@@ -214,7 +214,9 @@ void main() {
       expect(nothingRan('herdr-app: no Herdr window at /x.sock\n', 2), isTrue);
       expect(nothingRan('herdr-app is not on the PATH or in ~/.local/bin\n', 127), isTrue);
       expect(nothingRan('{"error":"no running terminal \\"t5\\""}\n', 1), isTrue);
-      expect(nothingRan('{"error":"no space sp9"}\n', null), isTrue);
+      expect(nothingRan('{"error":"no running terminal \\"t5\\""}\n', null), isTrue);
+      // Other refusals are not known to come before the window acts.
+      expect(nothingRan('{"error":"no space sp9"}\n', 1), isFalse);
       // The window took the command and may still run it.
       expect(nothingRan('{"error":"the window did not answer"}\n', 1), isFalse);
       expect(nothingRan('', null), isFalse);

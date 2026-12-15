@@ -236,7 +236,8 @@ class HcSessionControl implements SessionControl {
   Future<void> closeAgent(String paneId) async {
     if (_herdrApp case final app?) {
       try {
-        return await app('terminal.kill', {'terminal': paneId});
+        await app('terminal.kill', {'terminal': paneId});
+        return;
       } on HerdrAppException catch (e) {
         // Only when nothing ran: otherwise the window may be ending it,
         // and the error says so.

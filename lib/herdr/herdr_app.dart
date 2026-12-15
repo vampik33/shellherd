@@ -20,7 +20,8 @@ class HerdrAppException implements Exception {
   final String message;
 
   /// The command certainly did nothing: no window is open, herdr-app is
-  /// missing, or the window refused it. Otherwise it may have run.
+  /// missing, or the window found no such terminal. Otherwise it may have
+  /// run.
   final bool nothingRan;
 
   @override
@@ -121,7 +122,12 @@ void checkHerdrAppReply(String out, int? code) {
         'The Herdr app did not answer in time. It may have happened anyway.',
       );
     }
-    throw HerdrAppException(error, nothingRan: true);
+    // Of the window's other refusals, only this one is known to come
+    // before it acts (herdr-app 0.1.21, window.rs): any other may have run.
+    throw HerdrAppException(
+      error,
+      nothingRan: error.startsWith('no running terminal '),
+    );
   }
   // No exit status: the link can have dropped after the command started.
   if (code == null) {
