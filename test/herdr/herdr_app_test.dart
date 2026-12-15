@@ -231,6 +231,38 @@ void main() {
       expect(() => checkHerdrAppReply('{"error":"no space sp9"}\n', 1), says('no space sp9'));
     });
 
+    test('says when nothing ran, and only then', () {
+      bool? nothingRan(String out, int? code) {
+        try {
+          checkHerdrAppReply(out, code);
+          return null;
+        } on HerdrAppException catch (e) {
+          return e.nothingRan;
+        }
+      }
+
+      expect(nothingRan('herdr-app: no Herdr window at /x.sock\n', 2), isTrue);
+      expect(nothingRan('herdr-app is not on the PATH or in ~/.local/bin\n', 127), isTrue);
+      expect(nothingRan('{"error":"no running terminal \\"t5\\""}\n', 1), isTrue);
+      expect(nothingRan('{"error":"no running terminal \\"t5\\""}\n', null), isTrue);
+      // Other refusals are not known to come before the window acts.
+      expect(nothingRan('{"error":"no space sp9"}\n', 1), isFalse);
+      // The window took the command and may still run it.
+      expect(nothingRan('{"error":"the window did not answer"}\n', 1), isFalse);
+      expect(nothingRan('', null), isFalse);
+      expect(nothingRan('{"space":"sp1"', null), isFalse);
+      expect(nothingRan('herdr-app: bad flag\n', 2), isFalse);
+      expect(nothingRan('', 1), isFalse);
+      expect(nothingRan('{}', 0), isNull);
+    });
+
+    test('a window that did not answer may have done it', () {
+      expect(
+        () => checkHerdrAppReply('{"error":"the window did not answer"}\n', 1),
+        says('The Herdr app did not answer in time. It may have happened anyway.'),
+      );
+    });
+
     test('anything else shows as it came', () {
       expect(() => checkHerdrAppReply('herdr-app: bad flag\n', 2), says('herdr-app: bad flag'));
       expect(() => checkHerdrAppReply('{"error":3}', 1), says('{"error":3}'));

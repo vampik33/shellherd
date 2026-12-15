@@ -15,9 +15,14 @@ typedef HerdrAppRunner = Future<void> Function(
 
 /// The Herdr app's window refused a command, or no window runs.
 class HerdrAppException implements Exception {
-  const HerdrAppException(this.message);
+  const HerdrAppException(this.message, {this.nothingRan = false});
 
   final String message;
+
+  /// The command certainly did nothing: no window is open, herdr-app is
+  /// missing, or the window found no such terminal. Otherwise it may have
+  /// run.
+  final bool nothingRan;
 
   @override
   String toString() => message;
@@ -116,11 +121,15 @@ void checkHerdrAppReply(String out, int? code) {
   if (code == 0) return;
   final text = out.trim();
   if (text.contains('no Herdr window')) {
-    throw const HerdrAppException('The Herdr app is not open on the PC.');
+    throw const HerdrAppException(
+      'The Herdr app is not open on the PC.',
+      nothingRan: true,
+    );
   }
   if (code == 127) {
     throw const HerdrAppException(
       'herdr-app is not on the PATH or in ~/.local/bin on the PC.',
+      nothingRan: true,
     );
   }
   Object? reply;
@@ -129,7 +138,21 @@ void checkHerdrAppReply(String out, int? code) {
   } on FormatException {
     reply = null;
   }
-  if (reply case {'error': final String error}) throw HerdrAppException(error);
+  if (reply case {'error': final String error}) {
+    // herdr-app 0.1.21 (control.rs) says this when the window took the
+    // command but did not reply within its wait: it may still run it.
+    if (error == 'the window did not answer') {
+      throw const HerdrAppException(
+        'The Herdr app did not answer in time. It may have happened anyway.',
+      );
+    }
+    // Of the window's other refusals, only this one is known to come
+    // before it acts (herdr-app 0.1.21, window.rs): any other may have run.
+    throw HerdrAppException(
+      error,
+      nothingRan: error.startsWith('no running terminal '),
+    );
+  }
   // No exit status: the link can have dropped after the command started.
   if (code == null) {
     throw HerdrAppException(
