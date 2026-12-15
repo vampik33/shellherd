@@ -120,7 +120,7 @@ class FakeHc {
   final silent = <String>{};
 
   /// Changes terminal [address]: its [turn], and [labels] set over its
-  /// own.
+  /// own. An empty value removes its label, as herdr-core 0.1.21 does.
   void update(String address, {int? turn, Map<String, String>? labels}) {
     terminals = [
       for (final t in terminals)
@@ -130,7 +130,10 @@ class FakeHc {
                 ...t,
                 'turn': ?turn,
                 if (labels != null)
-                  'labels': {...t['labels']! as Map<String, String>, ...labels},
+                  'labels': {
+                    ...t['labels']! as Map<String, String>,
+                    ...labels,
+                  }..removeWhere((_, value) => value.isEmpty),
               },
     ];
   }

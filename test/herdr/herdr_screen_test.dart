@@ -1114,6 +1114,28 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a Pin picked after the agent left its pane pins nothing', (
+      tester,
+    ) async {
+      final control = _Pinning();
+      script.add(
+        () => FakeLink(_busySession(), null, null, null, null, control),
+      );
+      final herdr = await livePhone(tester);
+      await tester.tap(find.byTooltip('Actions for reviewer'));
+      await untilFound(tester, find.text('Pin'));
+      herdr.snapshotJson = busyWith('w1:p3', {'name': 'other', 'agent': 'claude'});
+      herdr.push();
+      await untilFound(tester, find.byTooltip('Actions for other'));
+      await tester.tap(find.text('Pin'));
+      await untilFound(
+        tester,
+        find.text('reviewer is no longer running there. Nothing was pinned.'),
+      );
+      expect(control.pins, isEmpty);
+      await close(tester);
+    });
+
     testWidgets('a pin that fails says why', (tester) async {
       script.add(
         () => FakeLink(_busySession(), null, null, null, null, _Pinning(fail: true)),

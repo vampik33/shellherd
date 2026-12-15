@@ -305,10 +305,20 @@ class _HerdrScreenState extends State<HerdrScreen> {
     );
   }
 
-  Future<void> _pinAgent(Agent agent, bool pinned) => _change(
-    (c) => c.pinAgent(agent.paneId, pinned: pinned),
-    failed: '${agent.displayName} was not ${pinned ? 'pinned' : 'unpinned'}',
-  );
+  /// The menu can outlive its row: an agent that has quit, or another one
+  /// in its pane by then, is not pinned, since the pin stays on the pane.
+  Future<void> _pinAgent(Agent agent, bool pinned) async {
+    final name = agent.displayName;
+    final what = pinned ? 'pinned' : 'unpinned';
+    if (_agentIn(agent.paneId) != (agent.name, agent.agent, agent.displayAgent)) {
+      _say('$name is no longer running there. Nothing was $what.');
+      return;
+    }
+    await _change(
+      (c) => c.pinAgent(agent.paneId, pinned: pinned),
+      failed: '$name was not $what',
+    );
+  }
 
   Future<void> _newSpace() async {
     final space = await newSpaceDialog(context);

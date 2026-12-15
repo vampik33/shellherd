@@ -423,6 +423,14 @@ void main() {
       );
     });
 
+    test('an empty label is removed, as herdr-core removes it', () async {
+      final control = HcSessionControl(client);
+      await control.pinAgent('t1', pinned: true);
+      expect((await client.terminal('t1')).pinned, isTrue);
+      await control.pinAgent('t1', pinned: false);
+      expect((await client.terminal('t1')).labels, isNot(contains('herdr.pinned')));
+    });
+
     test('pins and unpins with the herdr.pinned label, without the window', () async {
       final control = HcSessionControl(client);
       expect(control.canPin, isTrue);
