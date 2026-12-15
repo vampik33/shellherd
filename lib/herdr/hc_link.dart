@@ -89,15 +89,15 @@ String? hcSocketPath(String base, String name) {
   return null;
 }
 
-/// The hc session name that [session] stands for, by the rules of hc:
-/// spaces around it dropped, empty or null for `default`, and no name that
-/// cannot be a folder name. Throws [ArgumentError] for such a name.
 /// Whether [path] is where hc session [name] has its socket by default, not
 /// one that `HC_SOCKET` names elsewhere.
 bool isHcSessionSocket(String path, String name) =>
     path.endsWith('/herdr-core/$name.sock') ||
     path.endsWith('/herdr-core/$name/$name.sock');
 
+/// The hc session name that [session] stands for, by the rules of hc:
+/// spaces around it dropped, empty or null for `default`, and no name that
+/// cannot be a folder name. Throws [ArgumentError] for such a name.
 String hcSessionName(String? session) {
   final name = session?.trim() ?? '';
   if (name.isEmpty) return 'default';

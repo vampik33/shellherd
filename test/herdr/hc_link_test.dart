@@ -81,7 +81,8 @@ void main() {
       Map<String, String?> env, {
       String expression = hcSocketBase,
     }) async {
-      final environment = {...Platform.environment};
+      // Unless a test sets it, not the developer's own.
+      final environment = {...Platform.environment}..remove('HC_SOCKET');
       env.forEach((k, v) => v == null ? environment.remove(k) : environment[k] = v);
       final r = await Process.run(
         'sh',
@@ -94,7 +95,7 @@ void main() {
     }
 
     test('a set XDG_RUNTIME_DIR wins', () async {
-      expect(await base({'XDG_RUNTIME_DIR': '/x/run', 'HC_SOCKET': null}), 'run /x/run');
+      expect(await base({'XDG_RUNTIME_DIR': '/x/run'}), 'run /x/run');
     });
 
     test('a set HC_SOCKET wins over all, in every sh there is, and one '
@@ -140,7 +141,7 @@ void main() {
 
     test('unset or empty, /run/user/<uid> if it exists', () async {
       for (final run in [null, '']) {
-        expect(await base({'XDG_RUNTIME_DIR': run, 'HC_SOCKET': null}), 'run /run/user/$uid');
+        expect(await base({'XDG_RUNTIME_DIR': run}), 'run /run/user/$uid');
       }
     }, skip: runUser ? false : 'no /run/user/$uid here');
 
@@ -152,7 +153,6 @@ void main() {
       );
       expect(
         await base({
-          'HC_SOCKET': null,
           'XDG_RUNTIME_DIR': null,
           'XDG_STATE_HOME': '/x/state',
         }, expression: noRunUser),
@@ -160,7 +160,6 @@ void main() {
       );
       expect(
         await base({
-          'HC_SOCKET': null,
           'XDG_RUNTIME_DIR': '',
           'XDG_STATE_HOME': '',
           'HOME': '/h',

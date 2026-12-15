@@ -257,8 +257,7 @@ LinkOpener sshLinkOpener(
           close: ({broken = false}) => lease.release(broken: broken),
         );
       case HerdrKind.herdrApp:
-        String? socket;
-        final client = await timed(
+        final (socket, client) = await timed(
           '${host.label}: herdr-core connect',
           () => atSocket(
             () => hcSocketLookup(
@@ -266,10 +265,8 @@ LinkOpener sshLinkOpener(
               session: host.herdrSession,
               timeout: timeout,
             ),
-            (path) {
-              socket = path;
-              return connectHc(ssh, socketPath: path, timeout: timeout);
-            },
+            (path) async =>
+                (path, await connectHc(ssh, socketPath: path, timeout: timeout)),
           ),
         );
         return OpenLink.hc(
@@ -284,7 +281,7 @@ LinkOpener sshLinkOpener(
           codexSessions: chat
               ? sshCodexSessionLookup(ssh, timeout: timeout)
               : null,
-          herdrApp: herdrAppDrives(host, socket!) ? sshHerdrApp(ssh) : null,
+          herdrApp: herdrAppDrives(host, socket) ? sshHerdrApp(ssh) : null,
           paused: connector.linksPaused,
           done: ssh.done,
           close: ({broken = false}) {
