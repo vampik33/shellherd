@@ -116,6 +116,29 @@ void main() {
       expect(s.pane('t2')!.status, AgentStatus.unknown);
     });
 
+    test('an agent is pinned while its herdr.pinned label is not empty', () {
+      final working = _status('working');
+      final s = _snapshot(
+        [
+          hcTerminal('t1', status: working, labels: {'herdr.pinned': '1'}),
+          hcTerminal('t2', status: working, labels: {'herdr.pinned': 'yes'}),
+          hcTerminal('t3', status: working, labels: {'herdr.pinned': ''}),
+          hcTerminal('t4', status: working),
+        ],
+        [
+          hcSpace('s1', [
+            hcTab('b1', ['t1', 't2', 't3', 't4']),
+          ]),
+        ],
+      );
+      expect(s.agents.map((a) => (a.paneId, a.pinned)), [
+        ('t1', true),
+        ('t2', true),
+        ('t3', false),
+        ('t4', false),
+      ]);
+    });
+
     test('an agent outside the layout stands in the tab of its labels or '
         'of its parent', () {
       final s = _snapshot(

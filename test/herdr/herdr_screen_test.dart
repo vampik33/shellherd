@@ -1079,6 +1079,65 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('pinned agents go first in their own group, with a pin', (tester) async {
+      final session = _busySession();
+      for (final a in session['agents']! as List<Map<String, Object?>>) {
+        if (a['pane_id'] case 'w1:p2' || 'w1:p4') a['pinned'] = true;
+      }
+      script.add(() => FakeLink(session, null, null, null, null, _Pinning()));
+      await pumpScreen(tester);
+      await live(tester);
+      double y(Finder f) => tester.getTopLeft(f).dy;
+      // The pinned done agent goes before the blocked one; the pinned idle
+      // one stays under idle, after the working one.
+      expect(y(find.text('needs you')), lessThan(y(find.text('Codex CLI'))));
+      expect(y(find.text('Codex CLI')), lessThan(y(find.text('claude'))));
+      expect(y(find.text('reviewer')), lessThan(y(find.text('opencode'))));
+      expect(find.byIcon(Icons.push_pin), findsNWidgets(2));
+      await close(tester);
+    });
+
+    testWidgets('a Herdr app agent pins and unpins from its menu', (tester) async {
+      final session = _busySession();
+      for (final a in session['agents']! as List<Map<String, Object?>>) {
+        if (a['pane_id'] == 'w1:p2') a['pinned'] = true;
+      }
+      final control = _Pinning();
+      script.add(() => FakeLink(session, null, null, null, null, control));
+      await livePhone(tester);
+      await pick(tester, 'reviewer', 'Pin');
+      await until(tester, () => control.pins.length == 1, 'a pin');
+      await untilGone(tester, find.byType(LinearProgressIndicator));
+      await pick(tester, 'Codex CLI', 'Unpin');
+      await until(tester, () => control.pins.length == 2, 'an unpin');
+      expect(control.pins, [('w1:p3', true), ('w1:p2', false)]);
+      await close(tester);
+    });
+
+    testWidgets('a pin that fails says why', (tester) async {
+      script.add(
+        () => FakeLink(_busySession(), null, null, null, null, _Pinning(fail: true)),
+      );
+      await livePhone(tester);
+      await pick(tester, 'reviewer', 'Pin');
+      await untilFound(
+        tester,
+        find.textContaining('reviewer was not pinned: SSHStateError'),
+      );
+      await close(tester);
+    });
+
+    testWidgets('a herdr agent has no pin', (tester) async {
+      await livePhone(tester);
+      await tester.tap(find.byTooltip('Actions for reviewer'));
+      await untilFound(tester, find.text('Close agent'));
+      expect(find.text('Pin'), findsNothing);
+      expect(find.byIcon(Icons.push_pin), findsNothing);
+      await tester.tapAt(Offset.zero);
+      await untilGone(tester, find.text('Close agent'));
+      await close(tester);
+    });
+
     testWidgets('an agent closes from the agents list', (tester) async {
       final herdr = await livePhone(tester);
       await pick(tester, 'reviewer', 'Close agent');
@@ -1526,6 +1585,31 @@ class _Refusing implements SessionControl {
   @override
   Future<void> startAgent(String spaceId, AgentKind agent) =>
       throw UnimplementedError();
+
+  @override
+  bool get canPin => false;
+
+  @override
+  Future<void> pinAgent(String paneId, {required bool pinned}) =>
+      throw UnimplementedError();
+}
+
+/// Pins, as a Herdr app host does, and keeps each pin; with [fail], they
+/// fail as a dropped SSH link does.
+class _Pinning extends _Refusing {
+  _Pinning({this.fail = false});
+
+  final bool fail;
+  final pins = <(String, bool)>[];
+
+  @override
+  bool get canPin => true;
+
+  @override
+  Future<void> pinAgent(String paneId, {required bool pinned}) async {
+    if (fail) throw SSHStateError('channel gone');
+    pins.add((paneId, pinned));
+  }
 }
 
 /// Gets no answer when it closes an agent.

@@ -232,6 +232,7 @@ Map<String, Object?> savedSnapshotToJson(HerdrSnapshot s) => {
         'agent': ?a.agent,
         'display_agent': ?a.displayAgent,
         'title': ?a.title,
+        if (a.pinned) 'pinned': true,
       },
   ],
 };

@@ -35,7 +35,9 @@ shellherd is an independent project and is not affiliated with herdr.
 - Spaces and agents from the phone: make or close a space, start Claude Code
   or Codex in a new tab of a space, and close an agent. In the Herdr app, making or
   closing a space and starting an agent need its window open on the
-  computer, and the host on the default herdr-core session.
+  computer, and the host on the default herdr-core session. In the Herdr
+  app you can also pin an agent first in its group, which needs no window;
+  the desktop app and its other clients show the pin too.
 - A background service that notifies you when an agent is blocked or done.
 
 ## Requirements

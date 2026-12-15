@@ -90,7 +90,7 @@ class HcTerminal {
   final String title;
 
   /// Free-form `key=value` labels. The Herdr app sets [spaceLabel],
-  /// [tabLabel], [seenLabel] and [whereLabel].
+  /// [tabLabel], [seenLabel], [pinnedLabel] and [whereLabel].
   final Map<String, String> labels;
 
   /// Goes up each time the status leaves `working`.
@@ -117,6 +117,12 @@ class HcTerminal {
 
   /// The turn of [seenLabel]; null without one, which is not 0.
   int? get seen => int.tryParse(labels[seenLabel] ?? '');
+
+  /// Set (not empty) while some Herdr client has the agent pinned; the
+  /// Herdr app's labels.md. An empty value unpins, and removes it.
+  static const pinnedLabel = 'herdr.pinned';
+
+  bool get pinned => labels[pinnedLabel]?.isNotEmpty ?? false;
 
   /// "space / tab", as the Herdr app names the place.
   static const whereLabel = 'where';

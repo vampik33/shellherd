@@ -301,8 +301,14 @@ class _HerdrScreenState extends State<HerdrScreen> {
       newAgent: spaces ? _newAgent : null,
       closeSpace: spaces ? _closeSpace : null,
       closeAgent: (a) => _closeAgent(a.paneId, a.displayName),
+      pinAgent: control.canPin ? _pinAgent : null,
     );
   }
+
+  Future<void> _pinAgent(Agent agent, bool pinned) => _change(
+    (c) => c.pinAgent(agent.paneId, pinned: pinned),
+    failed: '${agent.displayName} was not ${pinned ? 'pinned' : 'unpinned'}',
+  );
 
   Future<void> _newSpace() async {
     final space = await newSpaceDialog(context);

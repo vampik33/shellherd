@@ -118,6 +118,7 @@ HerdrSnapshot hcSnapshot(
             agent: t.status!.app,
             displayAgent: t.status!.app,
             title: t.status!.msg,
+            pinned: t.pinned,
           ),
     ],
   );

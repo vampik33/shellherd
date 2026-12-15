@@ -210,6 +210,7 @@ class Agent {
     this.agent,
     this.displayAgent,
     this.title,
+    this.pinned = false,
   });
 
   factory Agent.fromJson(Map<String, Object?> j) => Agent(
@@ -221,12 +222,16 @@ class Agent {
     agent: jsonOptional<String>(j, 'agent'),
     displayAgent: jsonOptional<String>(j, 'display_agent'),
     title: jsonOptional<String>(j, 'title'),
+    pinned: jsonOptional<bool>(j, 'pinned') ?? false,
   );
 
   final String paneId;
   final String workspaceId;
   final String tabId;
   final AgentStatus status;
+
+  /// Pinned on some Herdr client: it goes first. herdr has no pins.
+  final bool pinned;
 
   /// Unique live agent name, if one was given.
   final String? name;
