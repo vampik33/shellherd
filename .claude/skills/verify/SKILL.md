@@ -13,6 +13,7 @@ From the repo root:
 .claude/skills/verify/verify.sh full run     # every test, then the real app
 .claude/skills/verify/verify.sh release      # read-only release checks, never picked by auto
 .claude/skills/verify/verify.sh --pick lib/main.dart   # what auto would pick, runs nothing
+.claude/skills/verify/verify.sh --help       # every tier (also apk, bump, self-test)
 ```
 
 "Changed" is `git diff` against the merge base with `origin/main` (or `VERIFY_BASE`) plus untracked files. A bad `VERIFY_BASE` or no merge base is `FAIL setup`.
