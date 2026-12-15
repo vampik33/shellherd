@@ -82,34 +82,30 @@ class HcTerminalEvents {
 
   HcChanged _event(Map<String, Object?> p) {
     final type = jsonField<String>(p, 'type');
-    final data = p['data'];
     if (type == 'doc') {
-      final name = data is Map<String, Object?> ? data['name'] : null;
+      final name = switch (p['data']) {
+        final Map<String, Object?> d => d['name'],
+        _ => null,
+      };
       final layout =
           p['machine'] == null && (name == null || name == HcLayout.document);
       return (terminals: false, layout: layout);
     }
     final address = jsonField<String>(p, 'terminal');
-    if (type == 'foreground') {
-      // Null once nothing runs in front.
-      if (data != null && data is! Map<String, Object?>) _bad(type);
-    } else if (data is! Map<String, Object?>) {
-      _bad(type);
-    }
+    Map<String, Object?> data() => jsonField<Map<String, Object?>>(p, 'data');
     final whole = switch (type) {
-      'created' || 'restarted' => data,
-      'labels' => (data! as Map<String, Object?>)['record'],
+      'created' || 'restarted' => data(),
+      'labels' => jsonOptional<Map<String, Object?>>(data(), 'record'),
       _ => null,
     };
     if (whole != null) {
-      if (whole is! Map<String, Object?>) _bad(type);
       _records[address] = {...whole};
       return (terminals: true, layout: false);
     }
     final t = _records[address];
     if (t == null) return _none;
     void set(List<String> keys) {
-      final fields = data! as Map<String, Object?>;
+      final fields = data();
       for (final key in keys) {
         t[key] = fields[key];
       }
@@ -121,12 +117,13 @@ class HcTerminalEvents {
       case 'finished' || 'lost':
         set(const ['reason', 'exit_code', 'signal', 'finished_ms']);
         // A kept terminal stays live while it waits for a new shell.
-        t['state'] = type == 'lost' ? 'live' : 'finished';
-        if (type == 'lost') t['pid'] = null;
+        final lost = type == 'lost';
+        t['state'] = lost ? 'live' : 'finished';
+        if (lost) t['pid'] = null;
         t.remove('foreground');
       case 'status':
         // Only the fields it has: an older machine's lacks `status_ms`.
-        final fields = data! as Map<String, Object?>;
+        final fields = data();
         final wasWorking = _working(t['status']);
         for (final key in const [
           'status',
@@ -154,7 +151,8 @@ class HcTerminalEvents {
       case 'size':
         set(const ['cols', 'rows']);
       case 'foreground':
-        t['foreground'] = data;
+        // Null once nothing runs in front.
+        t['foreground'] = jsonOptional<Map<String, Object?>>(p, 'data');
       default:
         return _none;
     }
@@ -163,7 +161,4 @@ class HcTerminalEvents {
 
   static bool _working(Object? status) =>
       status is Map<String, Object?> && status['state'] == 'working';
-
-  static Never _bad(String type) =>
-      throw HerdrProtocolException('a $type event without its data');
 }
