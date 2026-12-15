@@ -582,9 +582,9 @@ void main() {
 
       test('no verdict by the deadline is a start', () async {
         hc.terminals = [...hc.terminals, t9()];
-        await started(startDeadline: const Duration(milliseconds: 50))
+        await started(startDeadline: Duration.zero)
             .startAgent('sp1', AgentKind.claude);
-        expect(gets(), greaterThan(1));
+        expect(gets(), 1);
         expect(commands.map((c) => c.$1), ['tab.new']);
       });
 
@@ -667,6 +667,23 @@ void main() {
           ),
           AgentLaunch.running,
         );
+      });
+
+      test('a command line that is not a list of strings is unknown, and '
+          'the terminal stays', () {
+        for (final argv in <Object?>[
+          ['sh', 5, '-i'],
+          'sh -i',
+          {'0': 'sh'},
+        ]) {
+          final t = HcTerminal.fromJson({
+            ...t9(),
+            'foreground': {'pid': 1, 'name': 'sh', 'argv': argv, 'cwd': '/'},
+          });
+          expect(t.foregroundArgv, isNull, reason: '$argv');
+          expect(t.foregroundPid, 1);
+          expect(hcAgentLaunch(t), AgentLaunch.starting, reason: '$argv');
+        }
       });
 
       test('a reply that names no terminal is not followed', () async {

@@ -78,14 +78,13 @@ class HcTerminal {
       foregroundPid: foreground == null
           ? null
           : jsonOptional<int>(foreground, 'pid'),
-      foregroundArgv: foreground == null
-          ? null
-          : [
-              for (final a
-                  in jsonOptional<List<Object?>>(foreground, 'argv') ??
-                      const [])
-                if (a is String) a,
-            ],
+      foregroundArgv: switch (foreground?['argv']) {
+        // Anything else is unknown: a list without one of its items would
+        // read as another command line.
+        final List<Object?> argv when argv.every((a) => a is String) =>
+          argv.cast<String>(),
+        _ => null,
+      },
     );
   }
 
@@ -119,7 +118,8 @@ class HcTerminal {
   final int? foregroundPid;
 
   /// The command line of [foregroundPid], as the OS has it; null once the
-  /// terminal has finished, or before anything is in front.
+  /// terminal has finished, before anything is in front, or when it is not
+  /// a list of strings.
   final List<String>? foregroundArgv;
 
   static const spaceLabel = 'herdr.space';

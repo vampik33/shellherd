@@ -448,6 +448,7 @@ Future<void> main() async {
               // Under fish only a status or the deadline tells a start.
               startDeadline: const Duration(seconds: 5),
             );
+            final took = Stopwatch()..start();
             final start = control.startAgent('s1', AgentKind.claude);
             if (missing) {
               await expectLater(
@@ -468,6 +469,15 @@ Future<void> main() async {
             } else {
               await start;
               expect(commands, ['tab.new'], reason: shell);
+              // Not the deadline: sleep in front is the start. Under fish
+              // the wrapper stays in front, so only the deadline ends it.
+              if (!fish) {
+                expect(
+                  took.elapsed,
+                  lessThan(const Duration(seconds: 4)),
+                  reason: shell,
+                );
+              }
             }
           }
         }

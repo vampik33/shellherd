@@ -352,8 +352,9 @@ enum AgentLaunch { starting, running, ended }
 /// The Herdr app starts an agent in the user's shell as
 /// `[sh, -ic, '"$@"; exec "$0" -i', sh, ...argv]` (`-lic` and `-li` where
 /// it loads login profiles; fish and other shells, and another machine,
-/// wrap it alike: window.rs `unix_agent_argv`, remote_shell.rs). While
-/// that wrapper is in front the agent is starting; a shell in front as `[<shell>, -i]` or
+/// wrap it alike: window.rs `unix_agent_argv`, remote_shell.rs; checked
+/// against herdr-app 0.1.21's source and hc 0.1.21). While that wrapper is
+/// in front the agent is starting; a shell in front as `[<shell>, -i]` or
 /// `[<shell>, -li]` is what the wrapper became once the agent ended, or
 /// never ran. Anything else in front, or a status the program reported,
 /// is the agent. Under fish, and in the plain `sh -c` the app runs for
