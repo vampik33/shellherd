@@ -91,7 +91,7 @@ Future<void> main() async {
         String live(List<HcTerminal> terminals) => jsonEncode([
           for (final t in terminals.toList()
             ..sort((a, b) => a.address.compareTo(b.address)))
-            if (t.live) hcTerminalView(t),
+            if (t.live) {...hcTerminalView(t)}..remove('status_ms'),
         ]);
         final want = live(await client.terminals());
         final got = live(events.terminals());
@@ -132,6 +132,13 @@ Future<void> main() async {
               (now[shell]!['foreground'] as Map?)?['name'] == 'sleep';
         }, 'the status, the turn, the title and sleep in front');
         await same('labels, a status, a turn, a title and a program in front');
+        // Its time, which the events may not tell: when one came, here.
+        final listed = (await client.terminal(agent)).since!;
+        final applied = events.terminals().firstWhere((t) => t.address == agent);
+        expect(
+          applied.since!.difference(listed).inMilliseconds.abs(),
+          lessThan(5000),
+        );
         await client.request('terminal.kill', {'terminal': agent});
         await eventually(
           () async => !(await client.terminals()).any(

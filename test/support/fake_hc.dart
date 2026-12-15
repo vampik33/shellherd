@@ -53,7 +53,9 @@ Map<String, Object?> hcTerminalView(HcTerminal t) => {
   'name': t.name,
   'status': t.status == null
       ? null
-      : [t.status!.state, t.status!.app, t.status!.msg],
+      : [t.status!.state, t.status!.app, t.status!.msg, t.status!.kind?.name],
+  // The core's own: one seen here differs from a full read by its delay.
+  'status_ms': t.statusMs?.millisecondsSinceEpoch,
   'parent': t.parent,
   'pid': t.foregroundPid,
 };

@@ -164,7 +164,8 @@ class _HerdrScreenState extends State<HerdrScreen> {
                 ? _sideBySide(state)
                 : _withSnapshot(
                     state,
-                    (s, {required saved}) => _lists(s, state, saved: saved),
+                    (s, {required saved, asOf}) =>
+                        _lists(s, state, saved: saved, asOf: asOf),
                   ),
           ),
         ],
@@ -205,11 +206,12 @@ class _HerdrScreenState extends State<HerdrScreen> {
           color: Graphite.chrome,
           child: _withSnapshot(
             state,
-            (snapshot, {required saved}) => HerdrSidebar(
+            (snapshot, {required saved, asOf}) => HerdrSidebar(
               snapshot,
               onOpen: saved ? _openNothing : _openPane,
               selected: _pane,
               actions: _actions(state),
+              asOf: asOf,
             ),
           ),
         ),
@@ -231,7 +233,12 @@ class _HerdrScreenState extends State<HerdrScreen> {
   /// pane on the screen holds its alerts back.
   Widget _withSnapshot(
     LinkState state,
-    Widget Function(HerdrSnapshot snapshot, {required bool saved}) build,
+    Widget Function(
+      HerdrSnapshot snapshot, {
+      required bool saved,
+      DateTime? asOf,
+    })
+    build,
   ) => ListenableBuilder(
     listenable: Listenable.merge([_link.snapshot, _link.saved]),
     builder: (context, _) {
@@ -259,7 +266,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
           Expanded(
             child: Opacity(
               opacity: current ? 1 : 0.5,
-              child: build(snapshot, saved: live == null),
+              child: build(snapshot, saved: live == null, asOf: asOf),
             ),
           ),
         ],
@@ -280,10 +287,20 @@ class _HerdrScreenState extends State<HerdrScreen> {
         : '${local.formatShortMonthDay(time)} $clock';
   }
 
-  Widget _lists(HerdrSnapshot snapshot, LinkState state, {bool saved = false}) {
+  Widget _lists(
+    HerdrSnapshot snapshot,
+    LinkState state, {
+    bool saved = false,
+    DateTime? asOf,
+  }) {
     final open = saved ? _openNothing : _openPane;
     return _tab == 0
-        ? AgentsList(snapshot, onOpen: open, actions: _actions(state))
+        ? AgentsList(
+            snapshot,
+            onOpen: open,
+            actions: _actions(state),
+            asOf: asOf,
+          )
         : SpacesList(snapshot, onOpen: open, actions: _actions(state));
   }
 

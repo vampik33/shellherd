@@ -38,6 +38,9 @@ shellherd is an independent project and is not affiliated with herdr.
   closing a space and starting an agent need its window open on the
   computer, and the host on the default herdr-core session.
 - A background service that notifies you when an agent is blocked or done.
+  In the Herdr app, the notification says what a blocked agent waits for
+  (permission, an answer or a sign-in), when the agent says, and the
+  agents list shows how long each agent has been in its state.
 
 ## Requirements
 

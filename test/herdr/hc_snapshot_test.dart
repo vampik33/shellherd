@@ -46,6 +46,56 @@ void main() {
       expect(s.paneSizes, {'t1': const PaneSize(80, 24)});
     });
 
+    test('an agent has what it waits for while blocked, and when its status '
+        'changed; a bad or unknown value leaves it without', () {
+      Map<String, Object?> blocked(Object? kind, {String state = 'blocked'}) =>
+          {..._status(state), 'kind': kind};
+      final s = _snapshot(
+        [
+          {...hcTerminal('t1', status: blocked('permission')), 'status_ms': 5000},
+          hcTerminal('t2', status: blocked('question')),
+          hcTerminal('t3', status: blocked('auth')),
+          hcTerminal('t4', status: blocked('captcha')),
+          {...hcTerminal('t5', status: blocked(7)), 'status_ms': 'soon'},
+          // Only a blocked agent waits for something.
+          {...hcTerminal('t6', status: blocked('permission', state: 'error')), 'status_ms': -1},
+          hcTerminal('t7', status: blocked('question', state: 'working')),
+          // Past what a DateTime holds.
+          {...hcTerminal('t8', status: blocked('auth')), 'status_ms': 1 << 62},
+        ],
+        [
+          hcSpace('s1', [
+            hcTab('b1', ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8']),
+          ]),
+        ],
+      );
+      expect(s.agents.map((a) => (a.paneId, a.blockedKind)), [
+        ('t1', BlockedKind.permission),
+        ('t2', BlockedKind.question),
+        ('t3', BlockedKind.auth),
+        ('t4', null),
+        ('t5', null),
+        ('t6', null),
+        ('t7', null),
+        ('t8', BlockedKind.auth),
+      ]);
+      expect(s.agents.first.since, DateTime.fromMillisecondsSinceEpoch(5000));
+      expect(s.agents.skip(1).map((a) => a.since), everyElement(isNull));
+      expect(s.agents[5].status, AgentStatus.blocked, reason: 'an error');
+    });
+
+    test('a saved agent whose time is past what a DateTime holds has none', () {
+      final a = Agent.fromJson({
+        'pane_id': 'w1:p1',
+        'workspace_id': 'w1',
+        'tab_id': 't1',
+        'agent_status': 'blocked',
+        Agent.statusMsField: 1 << 62,
+        Agent.blockedKindField: 'auth',
+      });
+      expect((a.since, a.blockedKind), (null, BlockedKind.auth));
+    });
+
     test('spaces, tabs and panes follow the layout', () {
       final s = _snapshot(
         [

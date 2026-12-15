@@ -153,5 +153,35 @@ Future<void> main() async {
         [AgentStatus.done],
       );
     });
+
+    test('a blocked agent notifies with what it waits for and its message, '
+        'and has the time its status changed', () async {
+      final agent = await watchWorkingAgent();
+      final before = DateTime.now();
+
+      await client.send(
+        agent,
+        HcTestSession.report(
+          'blocked',
+          app: 'claude',
+          kind: 'permission',
+          msg: 'Apply these changes?',
+        ),
+      );
+      await until(() => notifier.shown.isNotEmpty, 'a notification');
+      final (_, alert) = notifier.shown.single;
+      expect(alert.status, AgentStatus.blocked);
+      expect(
+        (alert.kind, alert.message),
+        (BlockedKind.permission, 'Apply these changes?'),
+      );
+      final since = (await client.terminal(agent)).since;
+      expect(since, isNotNull);
+      // The same clock, give or take the core's ms.
+      expect(
+        since!.isBefore(before.subtract(const Duration(seconds: 1))),
+        isFalse,
+      );
+    });
   });
 }
