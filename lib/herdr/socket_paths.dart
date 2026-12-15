@@ -12,6 +12,10 @@ import 'api/herdr_client.dart';
 class SocketPaths {
   final _paths = <String, String>{};
 
+  /// How many lookups have started for each key: only the latest keeps
+  /// the path it found.
+  final _lookups = <String, int>{};
+
   /// What the path of [host] is kept under: anything that can make the
   /// lookup find another socket, so that an edited host looks it up again.
   static String keyOf(Host host) => jsonEncode([
@@ -37,6 +41,11 @@ class SocketPaths {
   /// tries the path it finds; the same path again throws the first error.
   /// Other errors, such as a timeout, keep the path: the server may only be
   /// slow.
+  ///
+  /// A found path is kept only if no lookup for [host] started after the
+  /// one that found it: a later lookup saw the server more recently. An
+  /// attempt that ends after a newer one, such as one its link gave up on,
+  /// keeps nothing.
   Future<T> connect<T>(
     Host host,
     Future<String> Function() lookup,
@@ -55,12 +64,13 @@ class SocketPaths {
         staleTrace = trace;
       }
     }
+    final turn = _lookups[key] = (_lookups[key] ?? 0) + 1;
     final path = await lookup();
     if (stale != null && path == kept) {
       Error.throwWithStackTrace(stale, staleTrace!);
     }
     final result = await connect(path);
-    _paths[key] = path;
+    if (_lookups[key] == turn) _paths[key] = path;
     return result;
   }
 }

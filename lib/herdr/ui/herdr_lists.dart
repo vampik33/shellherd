@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../ui/palette.dart';
@@ -67,6 +69,7 @@ class AgentsList extends StatelessWidget {
     super.key,
     required this.onOpen,
     this.actions = ListActions.none,
+    this.asOf,
   });
 
   final HerdrSnapshot snapshot;
@@ -75,12 +78,20 @@ class AgentsList extends StatelessWidget {
   final void Function(String paneId) onOpen;
   final ListActions actions;
 
+  /// The time an out-of-date [snapshot] is as of; null while it is current.
+  final DateTime? asOf;
+
   @override
   Widget build(BuildContext context) => snapshot.agents.isEmpty
       ? const _Empty(_noAgents)
       : ListView(
           key: const PageStorageKey('agents'),
-          children: _agentRows(snapshot, onOpen: onOpen, actions: actions),
+          children: _agentRows(
+            snapshot,
+            onOpen: onOpen,
+            actions: actions,
+            asOf: asOf,
+          ),
         );
 }
 
@@ -99,6 +110,7 @@ List<Widget> _agentRows(
   required void Function(String paneId) onOpen,
   required ListActions actions,
   String? selected,
+  DateTime? asOf,
 }) {
   final workspaces = {for (final w in snapshot.workspaces) w.id: w.label};
   final tabs = {for (final t in snapshot.tabs) t.id: t.label};
@@ -109,6 +121,8 @@ List<Widget> _agentRows(
     aside: '${workspaces[a.workspaceId]} › ${tabs[a.tabId]}',
     detail: a.title ?? _statusLine(a.status),
     detailColor: a.status == AgentStatus.blocked ? Graphite.blocked : null,
+    since: a.since,
+    asOf: asOf,
     selected: a.paneId == selected,
     pinned: a.pinned,
     onTap: () => onOpen(a.paneId),
@@ -214,6 +228,7 @@ class HerdrSidebar extends StatelessWidget {
     required this.onOpen,
     this.selected,
     this.actions = ListActions.none,
+    this.asOf,
   });
 
   final HerdrSnapshot snapshot;
@@ -222,6 +237,9 @@ class HerdrSidebar extends StatelessWidget {
   final void Function(String paneId) onOpen;
   final String? selected;
   final ListActions actions;
+
+  /// The time an out-of-date [snapshot] is as of; null while it is current.
+  final DateTime? asOf;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -244,6 +262,7 @@ class HerdrSidebar extends StatelessWidget {
           onOpen: onOpen,
           actions: actions,
           selected: selected,
+          asOf: asOf,
         ),
     ],
   );
@@ -321,6 +340,8 @@ class _Row extends StatelessWidget {
     this.aside,
     this.detail,
     this.detailColor,
+    this.since,
+    this.asOf,
     this.indent = 0,
     this.selected = false,
     this.pinned = false,
@@ -333,6 +354,13 @@ class _Row extends StatelessWidget {
   final String? aside;
   final String? detail;
   final Color? detailColor;
+
+  /// When the state on the [detail] line began; its age follows the line.
+  final DateTime? since;
+
+  /// What the age counts to: the time an out-of-date row is as of; null,
+  /// now, as it goes on.
+  final DateTime? asOf;
   final int indent;
   final bool selected;
 
@@ -424,11 +452,18 @@ class _Row extends StatelessWidget {
           if (detail case final detail?)
             Padding(
               padding: const EdgeInsets.only(left: 17),
-              child: Text(
-                detail,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _dim.copyWith(color: detailColor),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _dim.copyWith(color: detailColor),
+                    ),
+                  ),
+                  if (since case final since?) _Age(since, asOf: asOf),
+                ],
               ),
             ),
         ],
@@ -458,3 +493,71 @@ class _Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(child: Text(text));
 }
+
+/// " · 4 min": how long ago [since] was, at [asOf] or, without it, now,
+/// which it follows each minute. A time after that, as a computer's clock
+/// ahead of the phone's gives, is "just now".
+class _Age extends StatefulWidget {
+  const _Age(this.since, {this.asOf});
+
+  final DateTime since;
+  final DateTime? asOf;
+
+  @override
+  State<_Age> createState() => _AgeState();
+}
+
+class _AgeState extends State<_Age> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticks();
+  }
+
+  @override
+  void didUpdateWidget(_Age old) {
+    super.didUpdateWidget(old);
+    _ticks();
+  }
+
+  /// A minute tick while the age counts to now; none for a time as of.
+  void _ticks() {
+    if (widget.asOf != null) {
+      _tick?.cancel();
+      _tick = null;
+    } else {
+      _tick ??= Timer.periodic(
+        const Duration(minutes: 1),
+        (_) => setState(() {}),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(
+    ' · ${ageText((widget.asOf ?? listClock()).difference(widget.since))}',
+    maxLines: 1,
+    style: _Row._dim,
+  );
+}
+
+/// The time the ages count to while the lists are current.
+@visibleForTesting
+DateTime Function() listClock = DateTime.now;
+
+/// [age] as the lists write it: "just now", "4 min", "3 h", "2 d".
+@visibleForTesting
+String ageText(Duration age) => switch (age) {
+  _ when age.inMinutes < 1 => 'just now',
+  _ when age.inHours < 1 => '${age.inMinutes} min',
+  _ when age.inDays < 1 => '${age.inHours} h',
+  _ => '${age.inDays} d',
+};

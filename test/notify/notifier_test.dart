@@ -90,6 +90,29 @@ void main() {
         },
       );
 
+      test('a desktop that reads markup gets the body as text; one that '
+          'does not, as it is', () async {
+        const tagged = AgentAlert(
+          paneId: 'p2',
+          status: AgentStatus.blocked,
+          agent: 'claude',
+          where: 'a<b>',
+          message: '<a href="https://x">Sign in</a> & go',
+        );
+        for (final markup in [true, false]) {
+          FlutterLocalNotificationsPlatform.instance = linux =
+              FakeLinuxNotifications()..bodyMarkup = markup;
+          final notifier = await LocalNotifier.init();
+          await notifier.show(host, tagged);
+          expect(
+            linux.shown.single.body,
+            markup
+                ? 'box · a&lt;b&gt; · &lt;a href="https://x"&gt;Sign in&lt;/a&gt; &amp; go'
+                : 'box · a<b> · <a href="https://x">Sign in</a> & go',
+          );
+        }
+      });
+
       test('shows and cancels alerts on the Linux plugin', () async {
         final notifier = await LocalNotifier.init();
         await notifier.show(host, alert);
@@ -301,6 +324,13 @@ void main() {
       );
     });
 
+    test('an update of an alert that is up does not alert again', () async {
+      final notifier = await LocalNotifier.init();
+      await notifier.show(host, alert);
+      await notifier.show(host, alert.asUpdate());
+      expect(android.onlyAlertOnce, [false, true]);
+    });
+
     test('takes back the alerts of the host that the system still shows, '
         'but those to keep', () async {
       final notifier = await LocalNotifier.init();
@@ -438,7 +468,13 @@ class _AndroidRecorder extends AndroidFlutterLocalNotificationsPlugin {
     String? body,
     AndroidNotificationDetails? notificationDetails,
     String? payload,
-  }) async => shown.add((id, notificationDetails?.tag));
+  }) async {
+    shown.add((id, notificationDetails?.tag));
+    onlyAlertOnce.add(notificationDetails?.onlyAlertOnce);
+  }
+
+  /// Of each show: whether it alerts only when not up yet.
+  final onlyAlertOnce = <bool?>[];
 
   @override
   Future<void> cancel({required int id, String? tag}) async =>

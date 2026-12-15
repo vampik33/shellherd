@@ -1455,6 +1455,11 @@ final _spaceOrSlash = RegExp(r'[\s/]');
 /// A `key: value` line of frontmatter that is not YAML.
 final _keyLine = RegExp(r'^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$');
 
+final _commentedFalse = RegExp(
+  r'''^(?:false|"false"|'false')[ \t]+#''',
+  caseSensitive: false,
+);
+
 String _oneLine(String s, int max) {
   final line = s.replaceAll(_spaces, ' ').trim();
   return line.length <= max ? line : '${line.substring(0, max - 1)}…';
@@ -1477,7 +1482,8 @@ const _maxListValue = 1000;
 /// list. A nested list or a map has no value: aliases could make it huge.
 /// Where the YAML does not parse, as for `argument-hint: [a] [b]`, or
 /// has a key that is a collection or its alias ([yamlHasCollectionKey]),
-/// each `key: value` line counts, without its quotes.
+/// each `key: value` line counts, without its quotes. An inline comment
+/// does not make `user-invocable: false` visible in that fallback.
 Map<String, String> parseFrontmatter(String text) {
   Object? yaml;
   if (yamlHasCollectionKey(text) == false) {
@@ -1499,8 +1505,14 @@ Map<String, String> parseFrontmatter(String text) {
   return {
     for (final l in const LineSplitter().convert(text))
       if (_keyLine.firstMatch(l) case final m?)
-        if (_frontmatterKeys.contains(m[1])) m[1]!: _unquote(m[2]!.trim()),
+        if (_frontmatterKeys.contains(m[1]))
+          m[1]!: _fallbackFrontmatterValue(m[1]!, m[2]!.trim()),
   };
+}
+
+String _fallbackFrontmatterValue(String key, String value) {
+  if (key == 'user-invocable' && _commentedFalse.hasMatch(value)) return 'false';
+  return _unquote(value);
 }
 
 /// Whether a mapping in [text] has a key that is a collection, or an

@@ -46,9 +46,10 @@ Future<void> main() async {
       await control.createSpace(name: 'a', folder: '/tmp', agent: AgentKind.claude);
       await control.closeSpace('sp1');
       await control.startAgent('sp1', AgentKind.claude);
+      await control.closeAgent('t1');
       await client.close();
 
-      expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'tab.new']);
+      expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'tab.new', 'terminal.kill']);
       for (final (command, args) in sent) {
         final known = commands![command];
         expect(known, isNotNull, reason: 'no command $command');

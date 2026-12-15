@@ -51,15 +51,17 @@ class HerdrTestSession {
     }
   }
 
-  static Future<HerdrTestSession> start() async {
+  /// With [path], the server and its panes have that PATH.
+  static Future<HerdrTestSession> start({String? path}) async {
     final name = 'shellherd-test-$pid-${DateTime.now().microsecondsSinceEpoch}';
     final home = Platform.environment['HOME']!;
     final socketPath = '$home/.config/herdr/sessions/$name/herdr.sock';
     final log = StringBuffer();
     final server = await Process.start(
-      'herdr',
+      // Found on the PATH of the tests, not on [path].
+      path == null ? 'herdr' : _herdrPath(),
       ['--session', name, 'server'],
-      environment: {'SHELL': '/bin/sh'},
+      environment: {'SHELL': '/bin/sh', 'PATH': ?path},
     );
     server.stdout.transform(const SystemEncoding().decoder).listen(log.write);
     server.stderr.transform(const SystemEncoding().decoder).listen(log.write);
@@ -84,6 +86,10 @@ class HerdrTestSession {
       rethrow;
     }
   }
+
+  static String _herdrPath() =>
+      (Process.runSync('sh', ['-c', 'command -v herdr']).stdout as String)
+          .trim();
 
   Future<void> stop() async {
     await Process.run('herdr', ['--session', name, 'server', 'stop']);

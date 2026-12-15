@@ -225,6 +225,17 @@ class SshConnector {
     }
     logTiming('${host.label}: tcp connect', watch);
     watch.reset();
+    final InternetAddress peer;
+    try {
+      peer = socket.remoteAddress;
+    } catch (e) {
+      // A connection the server already reset has no peer.
+      socket.destroy();
+      if (expected != null) {
+        logTiming('${host.label}: ssh login', watch, failed: true);
+      }
+      throw SshNetworkException(host, e);
+    }
     HostKey? seen;
     final password = login.password;
     // dartssh2 tries each method once, and the password method first, even
@@ -280,7 +291,7 @@ class SshConnector {
       // [LinkLiveness] pings instead, with a deadline.
       keepAliveInterval: null,
     );
-    _peers[client] = socket.remoteAddress;
+    _peers[client] = peer;
     try {
       await client.authenticated;
       if (expected != null) logTiming('${host.label}: ssh login', watch);
@@ -369,8 +380,11 @@ class _NativeSocket implements SSHSocket {
   @override
   Future<void> get done => _socket.done;
 
+  /// Never fails: a failed write fails [done] as well, which dartssh2
+  /// handles. dartssh2 closes on the server's EOF without waiting, so the
+  /// same error from here would go unhandled.
   @override
-  Future<void> close() => _socket.close();
+  Future<void> close() => _socket.close().then((_) {}, onError: (Object _) {});
 
   @override
   void destroy() => _socket.destroy();

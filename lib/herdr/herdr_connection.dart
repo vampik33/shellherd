@@ -12,6 +12,7 @@ import 'api/herdr_client.dart';
 import 'api/hc_client.dart';
 import 'hc_cache.dart';
 import 'hc_link.dart';
+import 'hc_screen.dart';
 import 'herdr_app.dart';
 import 'herdr_cache.dart';
 import 'herdr_link.dart';
@@ -149,6 +150,7 @@ class OpenLink {
   }) => OpenLink(
     api: HcPaneApi(client),
     control: HcSessionControl(client, herdrApp),
+    screens: hcScreenOpener(client.dial, timeout: client.timeout),
     transcripts: transcripts,
     transcriptRanges: transcriptRanges,
     transcriptTails: transcriptTails,

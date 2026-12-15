@@ -311,6 +311,37 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a dimmed list counts the ages to the time it is as of', (
+    tester,
+  ) async {
+    final since = DateTime.now().subtract(const Duration(minutes: 4));
+    script.add(
+      () => FakeLink(
+        fakeSnapshot(
+          workspaces: [fakeWorkspace('w1', 1, 'api', 'working')],
+          tabs: [fakeTab('w1', 'server', 'working')],
+          agents: [
+            fakeAgent('w1:p1', 'w1', 'working', {
+              'name': 'reviewer',
+              'status_ms': since.millisecondsSinceEpoch,
+            }),
+          ],
+        ),
+      ),
+    );
+    addTearDown(() => listClock = DateTime.now);
+    await pumpScreen(tester);
+    await live(tester);
+    expect(find.text(' · 4 min'), findsOneWidget);
+
+    // Hours on: a current list would say so.
+    listClock = () => DateTime.now().add(const Duration(hours: 3));
+    links.single.done.complete();
+    await untilFound(tester, find.textContaining('As of '));
+    expect(find.text(' · 4 min'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('while the next attempt runs, it says it retries', (
     tester,
   ) async {
