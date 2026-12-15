@@ -15,7 +15,7 @@ shellherd is an independent project and is not affiliated with herdr.
   the OpenSSH format), a password, or Tailscale SSH.
 - A terminal over SSH or mosh, with a bar of extra keys.
 - The agents of herdr or of the Herdr desktop app (herdr-core) and their
-  panes; a herdr pane's screen updates live as it changes.
+  panes; a pane's screen updates live as it changes.
 - A Claude Code or Codex agent in herdr or the Herdr app shows as a
   chat: its prompts, replies and tool calls, read from its transcript. Other panes show their text; scroll to its top to load older lines (herdr gives at
   most 1000, the Herdr app up to 10,000 of a shell's, and 1000 of a

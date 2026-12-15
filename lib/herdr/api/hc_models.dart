@@ -93,6 +93,8 @@ class HcTerminal {
     this.status,
     this.parent,
     this.foregroundPid,
+    this.cols,
+    this.rows,
   });
 
   factory HcTerminal.fromJson(Map<String, Object?> j) {
@@ -115,6 +117,9 @@ class HcTerminal {
       foregroundPid: foreground == null
           ? null
           : jsonOptional<int>(foreground, 'pid'),
+      // Only for the live screen: a bad value leaves the terminal without.
+      cols: j['cols'] is int ? j['cols']! as int : null,
+      rows: j['rows'] is int ? j['rows']! as int : null,
     );
   }
 
@@ -146,6 +151,10 @@ class HcTerminal {
   /// The leader of the process group in front, such as the agent that the
   /// shell started; null once the terminal has finished.
   final int? foregroundPid;
+
+  /// The grid of its screen, in cells; null where the core does not say.
+  final int? cols;
+  final int? rows;
 
   static const spaceLabel = 'herdr.space';
   static const tabLabel = 'herdr.tab';

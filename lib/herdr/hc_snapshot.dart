@@ -83,6 +83,11 @@ HerdrSnapshot hcSnapshot(
     workspaces: workspaces,
     tabs: tabs,
     panes: panes,
+    paneSizes: {
+      for (final p in panes)
+        if (live[p.id] case HcTerminal(:final cols?, :final rows?))
+          p.id: PaneSize(cols, rows),
+    },
     agents: [
       for (final p in panes)
         if (live[p.id] case final t? when t.status != null)

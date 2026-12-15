@@ -1,7 +1,9 @@
 /// herdr sends no event for a rename or a cwd change, and its JSON API has no
 /// output stream. The exact pane screen streams over an SSH exec of
 /// `herdr terminal session observe` (this file); the text view and the
-/// fallback poll `pane.read`. At the top of the text view, older lines come
+/// fallback poll `pane.read`. In the Herdr app it streams from herdr-core's
+/// `terminal.attach` as an observer (hc_screen.dart), at the terminal's own
+/// grid; the text view and the fallback poll `terminal.read`. At the top of the text view, older lines come
 /// from deeper reads (`historySteps` in pane_history.dart); herdr 0.9.5's
 /// `pane.read` gives at most 1000 lines, whatever `lines` asks, and counts
 /// the blank lines at the end of the screen in `lines` but leaves them out
@@ -19,13 +21,39 @@ import 'api/herdr_client.dart';
 import 'api/json_fields.dart';
 import 'pane_poller.dart';
 
+/// One live screen stream: its records, and a way to stop it.
+abstract interface class ScreenChannel {
+  /// Ends when the stream ends; with an error when it failed.
+  Stream<ScreenRecord> get records;
+
+  void close();
+}
+
 /// One running `herdr terminal session observe`: its output is one JSON
 /// record per line.
-typedef ScreenChannel = ExecChannel;
+class ObserveChannel implements ScreenChannel {
+  ObserveChannel(this._exec);
+
+  final ExecChannel _exec;
+
+  @override
+  late final Stream<ScreenRecord> records = _exec.output
+      .cast<List<int>>()
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .map(ScreenRecord.parse)
+      .where((r) => r != null)
+      .cast<ScreenRecord>();
+
+  @override
+  void close() => _exec.close();
+}
 
 /// Starts an observer of [paneId] that draws it at [size].
-typedef ScreenOpener =
-    Future<ScreenChannel> Function(String paneId, PaneSize size);
+typedef ScreenOpener = Future<ScreenChannel> Function(
+  String paneId,
+  PaneSize size,
+);
 
 /// A record of `terminal session observe`.
 sealed class ScreenRecord {
@@ -66,25 +94,37 @@ sealed class ScreenRecord {
 /// Terminal output that brings the drawn screen up to date: all of it in
 /// the first frame, then the changes.
 class ScreenFrame extends ScreenRecord {
-  const ScreenFrame({
-    required this.cols,
-    required this.rows,
-    required this.bytes,
-  });
+  const ScreenFrame({this.cols, this.rows, required this.bytes});
 
-  final int cols;
-  final int rows;
+  /// The size herdr's observer drew it at; null where the stream gives
+  /// the grid as [ScreenResize].
+  final int? cols;
+  final int? rows;
   final List<int> bytes;
 }
 
-/// herdr ended the stream, for example because the pane closed.
+/// The grid the output that follows is drawn at, where it is not the size
+/// the stream started at: herdr-core's terminal was resized.
+class ScreenResize extends ScreenRecord {
+  const ScreenResize(this.cols, this.rows);
+
+  final int cols;
+  final int rows;
+}
+
+/// The server ended the stream, for example because the pane closed.
 class ScreenClosed extends ScreenRecord {
-  const ScreenClosed(this.reason);
+  const ScreenClosed(this.reason, {this.gone});
   final String? reason;
 
-  /// herdr no longer has the pane: "terminal target … not found" before
-  /// the stream started, "terminal … not found" after.
-  bool get paneGone => reason?.contains('not found') ?? false;
+  /// Whether the server said the pane is gone; null where only [reason]
+  /// tells.
+  final bool? gone;
+
+  /// The server no longer has the pane. herdr says so in [reason]:
+  /// "terminal target … not found" before the stream started, "terminal …
+  /// not found" after.
+  bool get paneGone => gone ?? reason?.contains('not found') ?? false;
 }
 
 /// The screen of one pane as herdr draws it, pushed by an observer instead
@@ -215,15 +255,30 @@ class PaneStream {
   }
 
   /// Whether an observer can start: the link has an opener, the pane a
-  /// size, and the stream is not [unavailable].
+  /// size that [fits], and the stream is not [unavailable].
   bool get canObserve =>
-      !unavailable.value && _opener() != null && _size() != null;
+      !unavailable.value && _opener() != null && _fitSize() != null;
+
+  /// The largest grid drawn, so that a size from the server cannot make
+  /// the emulator take more memory than a phone has; a real terminal is
+  /// smaller.
+  static const maxCols = 1000;
+  static const maxRows = 500;
+
+  /// Whether a grid of [cols] by [rows] can be drawn.
+  static bool fits(int cols, int rows) =>
+      cols >= 1 && rows >= 1 && cols <= maxCols && rows <= maxRows;
+
+  PaneSize? _fitSize() => switch (_size()) {
+    final s? when fits(s.cols, s.rows) => s,
+    _ => null,
+  };
 
   void _start() {
     if (!_running || _closed || view.value.gone || !canObserve) return;
     if (_runSize != null || _retry != null) return;
     final opener = _opener()!;
-    final size = _size()!;
+    final size = _fitSize()!;
     _runSize = size;
     unawaited(_observe(opener, size, ++_run));
   }
@@ -254,21 +309,23 @@ class PaneStream {
       _terminal
         ..resize(size.cols, size.rows)
         ..write('\x1b[0m\x1b[2J\x1b[H');
-      final lines = channel.output
-          .cast<List<int>>()
-          .transform(utf8.decoder)
-          .transform(const LineSplitter());
-      await for (final line in lines) {
+      // UTF-8 split across frames joins up.
+      final text = Utf8Decoder(allowMalformed: true)
+          .startChunkedConversion(_TerminalSink(_terminal));
+      await for (final record in channel.records) {
         if (!current()) return;
-        switch (ScreenRecord.parse(line)) {
+        switch (record) {
           case ScreenFrame(:final bytes):
             frames++;
-            _terminal.write(utf8.decode(bytes, allowMalformed: true));
+            text.add(bytes);
             _publish ??= Timer(Duration.zero, _draw);
+          case ScreenResize(:final cols, :final rows):
+            if (!fits(cols, rows)) {
+              throw HerdrProtocolException('a grid of $cols by $rows');
+            }
+            _terminal.resize(cols, rows);
           case final ScreenClosed c:
             closed = c;
-          case null:
-            break;
         }
         if (closed != null) break;
       }
@@ -289,7 +346,9 @@ class PaneStream {
     }
     if (frames == 0) {
       final why = '${failure ?? closed?.reason ?? 'no first frame'}';
-      debugPrint('shellherd: no screen stream for $paneId, reading it instead: $why');
+      debugPrint(
+        'shellherd: no screen stream for $paneId, reading it instead: $why',
+      );
       _why = why.trim().split('\n').first;
       unavailable.value = true;
       return;
@@ -299,6 +358,19 @@ class PaneStream {
       _start();
     });
   }
+}
+
+/// Writes the text it gets to a terminal.
+class _TerminalSink implements Sink<String> {
+  _TerminalSink(this._terminal);
+
+  final Terminal _terminal;
+
+  @override
+  void add(String data) => _terminal.write(data);
+
+  @override
+  void close() {}
 }
 
 /// The visible screen of [terminal] as text with colour and style

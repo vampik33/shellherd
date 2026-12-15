@@ -179,6 +179,10 @@ class HcClient {
     }
   }
 
+  /// Dials a connection of its own, as [subscribe] does: for a live
+  /// screen, which needs framed mode.
+  HerdrDialer get dial => _dial;
+
   /// Closes the request channel and the channels of single requests,
   /// which fail as closed.
   Future<void> close() => Future.wait([
@@ -215,6 +219,21 @@ String herdrCodeOf(String kind) => switch (kind) {
   'blocked' => 'agent_blocked',
   _ => kind,
 };
+
+/// A JSON-RPC error of herdr-core: `{"code": -32602, "message": "...",
+/// "data": {"kind": "invalid_params", "hint": "..."}}`.
+HerdrApiException hcApiException(String method, Map<String, Object?> error) {
+  final data = error['data'];
+  final (kind, hint) = data is Map<String, Object?>
+      ? (data['kind'], data['hint'])
+      : (null, null);
+  return HerdrApiException(
+    method,
+    herdrCodeOf(kind is String ? kind : 'unknown'),
+    error['message'] is String ? error['message']! as String : '',
+    hint: hint is String ? hint : null,
+  );
+}
 
 /// JSON-RPC over one channel: requests matched to replies by id, and
 /// notifications on [notes].
@@ -293,7 +312,7 @@ class _Rpc {
     final (method, reply) = pending;
     switch ((line['error'], line['result'])) {
       case (final Map<String, Object?> error, _):
-        reply.completeError(_apiException(method, error));
+        reply.completeError(hcApiException(method, error));
       case (_, final Map<String, Object?> result):
         reply.complete(result);
       default:
@@ -301,24 +320,6 @@ class _Rpc {
           HerdrProtocolException('$method: reply has no result object'),
         );
     }
-  }
-
-  /// `{"code": -32602, "message": "...", "data": {"kind": "invalid_params",
-  /// "hint": "..."}}`.
-  static HerdrApiException _apiException(
-    String method,
-    Map<String, Object?> error,
-  ) {
-    final data = error['data'];
-    final (kind, hint) = data is Map<String, Object?>
-        ? (data['kind'], data['hint'])
-        : (null, null);
-    return HerdrApiException(
-      method,
-      herdrCodeOf(kind is String ? kind : 'unknown'),
-      error['message'] is String ? error['message']! as String : '',
-      hint: hint is String ? hint : null,
-    );
   }
 
   /// A line that is not JSON is the server's fault; any other error comes

@@ -28,6 +28,24 @@ AgentStatus _of(Map<String, Object?> terminal) =>
 
 void main() {
   group('hcSnapshot', () {
+    test('each pane has the grid of its terminal; a bad one leaves the pane '
+        'without, and the rest as they are', () {
+      final s = _snapshot(
+        [
+          hcTerminal('t1'),
+          {...hcTerminal('t2'), 'cols': 80.5},
+          {...hcTerminal('t3'), 'rows': 'many'},
+        ],
+        [
+          hcSpace('s1', [
+            hcTab('b1', ['t1', 't2', 't3']),
+          ]),
+        ],
+      );
+      expect(s.panes, hasLength(3));
+      expect(s.paneSizes, {'t1': const PaneSize(80, 24)});
+    });
+
     test('spaces, tabs and panes follow the layout', () {
       final s = _snapshot(
         [
