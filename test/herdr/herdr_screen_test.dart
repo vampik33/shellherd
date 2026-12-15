@@ -52,6 +52,15 @@ Map<String, Object?> _busySession() => fakeSnapshot(
   ],
 );
 
+/// The busy session with the agents of [panes] pinned.
+Map<String, Object?> _pinnedIn(Set<String> panes) {
+  final session = _busySession();
+  for (final a in session['agents']! as List<Map<String, Object?>>) {
+    if (panes.contains(a['pane_id'])) a['pinned'] = true;
+  }
+  return session;
+}
+
 /// A herdr whose one pane runs a Claude Code session.
 Map<String, Object?> _claudeSession() => fakeSnapshot(
   workspaces: [fakeWorkspace('w1', 1, 'api', 'working')],
@@ -1080,10 +1089,7 @@ void main() {
     });
 
     testWidgets('pinned agents go first in their own group, with a pin', (tester) async {
-      final session = _busySession();
-      for (final a in session['agents']! as List<Map<String, Object?>>) {
-        if (a['pane_id'] case 'w1:p2' || 'w1:p4') a['pinned'] = true;
-      }
+      final session = _pinnedIn({'w1:p2', 'w1:p4'});
       script.add(() => FakeLink(session, null, null, null, null, _Pinning()));
       await pumpScreen(tester);
       await live(tester);
@@ -1098,10 +1104,7 @@ void main() {
     });
 
     testWidgets('a Herdr app agent pins and unpins from its menu', (tester) async {
-      final session = _busySession();
-      for (final a in session['agents']! as List<Map<String, Object?>>) {
-        if (a['pane_id'] == 'w1:p2') a['pinned'] = true;
-      }
+      final session = _pinnedIn({'w1:p2'});
       final control = _Pinning();
       script.add(() => FakeLink(session, null, null, null, null, control));
       await livePhone(tester);

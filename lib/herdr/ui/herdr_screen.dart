@@ -310,7 +310,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
   Future<void> _pinAgent(Agent agent, bool pinned) async {
     final name = agent.displayName;
     final what = pinned ? 'pinned' : 'unpinned';
-    if (_agentIn(agent.paneId) != (agent.name, agent.agent, agent.displayAgent)) {
+    if (_agentIn(agent.paneId) != _who(agent)) {
       _say('$name is no longer running there. Nothing was $what.');
       return;
     }
@@ -392,9 +392,12 @@ class _HerdrScreenState extends State<HerdrScreen> {
   /// [Agent] has no ==: these fields tell one apart.
   (String?, String?, String?)? _agentIn(String paneId) =>
       switch (_link.snapshot.value?.agentIn(paneId)) {
-        final a? => (a.name, a.agent, a.displayAgent),
+        final a? => _who(a),
         null => null,
       };
+
+  static (String?, String?, String?) _who(Agent a) =>
+      (a.name, a.agent, a.displayAgent);
 
   /// Runs [change] over the live link and says why it [failed], if it
   /// did. True if it worked.
