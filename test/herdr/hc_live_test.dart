@@ -658,6 +658,16 @@ Future<void> main() async {
       expect(await client.terminals(), isA<List<HcTerminal>>());
     });
 
+    test("a shell's HC_SOCKET is the socket, whatever the session", () async {
+      final other = await TestSshd.start(env: {'HC_SOCKET': core.socketPath});
+      addTearDown(other.stop);
+      final ssh = await other.connect();
+      addTearDown(ssh.close);
+      final client = await connectHc(ssh, session: 'shellherd-test-no-such-core');
+      addTearDown(client.close);
+      expect(client.hello.generation, 1);
+    });
+
     test('the live screen streams over the SSH channel, past the credit a '
         'stream starts with', () async {
       final client = await connectHc(ssh, session: core.name);

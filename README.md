@@ -54,6 +54,11 @@ shellherd is an independent project and is not affiliated with herdr.
   the app re-reads the pane instead. In herdr the chat needs herdr's integration
   for the agent (`herdr integration install claude`, or `codex`). In the
   Herdr app, Claude Code needs nothing more.
+- The app finds herdr-core's socket where `hc` does, also at `HC_SOCKET`
+  when the shell exports it in a file that SSH commands read
+  (`~/.bashrc`, `~/.zshenv` or fish's `config.fish`). It does not read
+  `socket` in herdr-core's `config.toml`: export `HC_SOCKET` with that
+  path instead.
 - For Codex's chat, Codex must run without its background server, which
   holds the sessions of all its terminals. The app starts it as
   `codex --no-daemon`, which needs Codex 0.156.0 or newer; one you start
