@@ -182,8 +182,14 @@ void main() {
     Matcher says(Object message) =>
         throwsA(isA<HerdrAppException>().having((e) => e.message, 'message', message));
 
-    test('a command that worked', () {
-      checkHerdrAppReply('{"space":"sp1","tab":"tb1","terminal":"t7"}\n', 0);
+    test('a command that worked gives its reply, or none', () {
+      expect(
+        checkHerdrAppReply('{"space":"sp1","tab":"tb1","terminal":"t7"}\n', 0),
+        {'space': 'sp1', 'tab': 'tb1', 'terminal': 't7'},
+      );
+      expect(checkHerdrAppReply('', 0), isEmpty);
+      expect(checkHerdrAppReply('done\n', 0), isEmpty);
+      expect(checkHerdrAppReply('["t7"]', 0), isEmpty);
     });
 
     test('no window', () {

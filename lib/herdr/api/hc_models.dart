@@ -55,6 +55,7 @@ class HcTerminal {
     this.status,
     this.parent,
     this.foregroundPid,
+    this.foregroundArgv,
   });
 
   factory HcTerminal.fromJson(Map<String, Object?> j) {
@@ -77,6 +78,14 @@ class HcTerminal {
       foregroundPid: foreground == null
           ? null
           : jsonOptional<int>(foreground, 'pid'),
+      foregroundArgv: foreground == null
+          ? null
+          : [
+              for (final a
+                  in jsonOptional<List<Object?>>(foreground, 'argv') ??
+                      const [])
+                if (a is String) a,
+            ],
     );
   }
 
@@ -108,6 +117,10 @@ class HcTerminal {
   /// The leader of the process group in front, such as the agent that the
   /// shell started; null once the terminal has finished.
   final int? foregroundPid;
+
+  /// The command line of [foregroundPid], as the OS has it; null once the
+  /// terminal has finished, or before anything is in front.
+  final List<String>? foregroundArgv;
 
   static const spaceLabel = 'herdr.space';
   static const tabLabel = 'herdr.tab';

@@ -6,9 +6,11 @@ import 'package:dartssh2/dartssh2.dart';
 import '../ssh/ssh_exec.dart';
 
 /// Runs one command of the Herdr app's window, as `herdr-app do` does:
-/// [command] with its arguments [args]. Throws [HerdrAppException] when
+/// [command] with its arguments [args]. Returns the window's reply, such
+/// as `{"space": "sp1", "tab": "tb1", "terminal": "t7"}` for `tab.new`;
+/// empty when it printed no JSON object. Throws [HerdrAppException] when
 /// the window refuses it or there is none.
-typedef HerdrAppRunner = Future<void> Function(
+typedef HerdrAppRunner = Future<Map<String, Object?>> Function(
   String command,
   Map<String, Object?> args,
 );
@@ -50,7 +52,7 @@ HerdrAppRunner sshHerdrApp(
       'The link to the PC failed: $e. It may have happened anyway.',
     );
   }
-  checkHerdrAppReply(out, code);
+  return checkHerdrAppReply(out, code);
 };
 
 /// App commands are dotted words, such as `space.new`.
@@ -85,12 +87,20 @@ String herdrAppCommand(String command, Map<String, Object?> args) {
   return 'sh -c ${shQuote(inner)}';
 }
 
-/// Throws [HerdrAppException] for what `herdr-app do` printed, [out], and
-/// its exit [code], unless the command worked. It prints
+/// The reply in what `herdr-app do` printed, [out], with its exit [code]:
+/// the JSON object it printed, or an empty one. Throws
+/// [HerdrAppException] unless the command worked. It prints
 /// `{"error": "..."}` for a refused command.
-void checkHerdrAppReply(String out, int? code) {
-  if (code == 0) return;
+Map<String, Object?> checkHerdrAppReply(String out, int? code) {
   final text = out.trim();
+  if (code == 0) {
+    try {
+      if (jsonDecode(text) case final Map<String, Object?> reply) return reply;
+    } on FormatException {
+      // A reply that is no JSON object names nothing to follow.
+    }
+    return const {};
+  }
   if (text.contains('no Herdr window')) {
     throw const HerdrAppException('The Herdr app is not open on the PC.');
   }

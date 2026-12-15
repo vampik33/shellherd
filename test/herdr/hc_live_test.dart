@@ -16,6 +16,7 @@ import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_cache.dart';
 import 'package:shellherd/herdr/hc_link.dart';
 import 'package:shellherd/herdr/hc_snapshot.dart';
+import 'package:shellherd/herdr/herdr_app.dart';
 import 'package:shellherd/herdr/pane_history.dart';
 import 'package:shellherd/herdr/pane_poller.dart';
 import 'package:shellherd/herdr/server_api.dart';
@@ -413,6 +414,66 @@ Future<void> main() async {
       expect(all, contains('1'));
       expect(olderLines(deeper, all), all.length - deeper.length);
     });
+
+    test(
+      'a start follows the agent in the Herdr app\'s wrapper: a program '
+      'that is not installed fails with its error, one that runs starts',
+      () async {
+        for (final shell in [
+          '/bin/sh',
+          for (final s in ['/bin/bash', '/usr/bin/zsh', '/usr/bin/fish'])
+            if (File(s).existsSync()) s,
+        ]) {
+          final fish = shell.endsWith('fish');
+          for (final missing in [true, false]) {
+            final commands = <String>[];
+            // The window's launch of the agent, as window.rs unix_agent_argv
+            // makes it, with a stand-in for the agent.
+            final control = HcSessionControl(
+              client,
+              herdrApp: (command, args) async {
+                commands.add(command);
+                if (command != 'tab.new') return const {};
+                final terminal = await client.run([
+                  shell,
+                  '-ic',
+                  fish
+                      ? r'command $argv[2..]; exec $argv[1] -i'
+                      : r'"$@"; exec "$0" -i',
+                  shell,
+                  ...missing ? ['claude-not-installed'] : ['sleep', '30'],
+                ]);
+                return {'space': 's1', 'tab': 'b1', 'terminal': terminal};
+              },
+              // Under fish only a status or the deadline tells a start.
+              startDeadline: const Duration(seconds: 5),
+            );
+            final start = control.startAgent('s1', AgentKind.claude);
+            if (missing) {
+              await expectLater(
+                start,
+                throwsA(
+                  isA<HerdrAppException>().having(
+                    (e) => e.message,
+                    'message',
+                    allOf(
+                      startsWith('Claude Code ended at once:'),
+                      contains('claude-not-installed'),
+                    ),
+                  ),
+                ),
+                reason: shell,
+              );
+              expect(commands, ['tab.new', 'tab.close'], reason: shell);
+            } else {
+              await start;
+              expect(commands, ['tab.new'], reason: shell);
+            }
+          }
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
 
     test('a terminal that is not there is pane_not_found', () async {
       await expectLater(

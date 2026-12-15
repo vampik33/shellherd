@@ -16,6 +16,7 @@ Map<String, Object?> hcTerminal(
   String title = '',
   String cwd = '/home/u/work',
   int pid = 1,
+  List<String>? foreground = const ['sh'],
 }) => {
   'address': address,
   'argv': ['/bin/sh'],
@@ -31,12 +32,9 @@ Map<String, Object?> hcTerminal(
   'name': ?name,
   'parent': ?parent,
   'status': ?status,
-  'foreground': {
-    'pid': pid,
-    'name': 'sh',
-    'argv': ['sh'],
-    'cwd': cwd,
-  },
+  'foreground': foreground == null
+      ? null
+      : {'pid': pid, 'name': 'sh', 'argv': foreground, 'cwd': cwd},
 };
 
 /// One tab of the app's layout: a row of terminal panes.
@@ -111,6 +109,10 @@ class FakeHc {
 
   /// While set, `terminal.get` replies wait for it.
   Completer<void>? holdGets;
+
+  /// Replies to the next `terminal.get` requests, before [terminals]
+  /// answers them.
+  final gets = <Map<String, Object?>>[];
 
   /// While set, `terminal.send` replies wait for it, as for a person's
   /// draft on the PC.
@@ -191,9 +193,25 @@ class FakeHc {
         result = {'terminals': now, 'hidden_finished': 0};
       case 'terminal.get':
         await holdGets?.future;
-        result = terminals.singleWhere(
-          (t) => t['address'] == params['terminal'],
-        );
+        if (gets.isNotEmpty) {
+          result = gets.removeAt(0);
+        } else if (terminals
+                .where((t) => t['address'] == params['terminal'])
+                .toList()
+            case [final t]) {
+          result = t;
+        } else {
+          c.reply({
+            'jsonrpc': '2.0',
+            'id': id,
+            'error': {
+              'code': -32000,
+              'message': 'fake',
+              'data': {'kind': 'not_found'},
+            },
+          });
+          return;
+        }
       case 'doc.get':
         result = {'value': layout, 'version': layout == null ? 0 : 1};
       case 'terminal.read':
