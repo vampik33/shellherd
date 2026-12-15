@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/herdr_app.dart';
 import 'package:shellherd/herdr/server_api.dart';
 
 import '../support/fake_hc.dart';
@@ -39,17 +40,33 @@ Future<void> main() async {
       final hc = FakeHc();
       final client = await hc.connect();
       final sent = <(String, Map<String, Object?>)>[];
+      // The agent ends at once: a start kills its shell, and closes
+      // nothing through the window.
+      hc.terminals = [
+        hcTerminal('t9', foreground: ['/bin/sh', '-i']),
+      ];
       final control = HcSessionControl(
         client,
-        (command, args) async => sent.add((command, args)),
+        herdrApp: (command, args) async {
+          sent.add((command, args));
+          return {'space': 'sp9', 'tab': 'tb9', 'terminal': 't9'};
+        },
+        startPoll: Duration.zero,
       );
-      await control.createSpace(name: 'a', folder: '/tmp', agent: AgentKind.claude);
+      await expectLater(
+        control.createSpace(name: 'a', folder: '/tmp', agent: AgentKind.claude),
+        throwsA(isA<HerdrAppException>()),
+      );
       await control.closeSpace('sp1');
-      await control.startAgent('sp1', AgentKind.claude);
+      await expectLater(
+        control.startAgent('sp1', AgentKind.claude),
+        throwsA(isA<HerdrAppException>()),
+      );
       await control.closeAgent('t1');
       await client.close();
 
       expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'tab.new', 'terminal.kill']);
+      expect(hc.count('terminal.kill'), 2);
       for (final (command, args) in sent) {
         final known = commands![command];
         expect(known, isNotNull, reason: 'no command $command');

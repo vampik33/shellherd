@@ -107,6 +107,7 @@ class HcTerminal {
     this.rows,
     this.statusMs,
     this.since,
+    this.foregroundArgv,
   });
 
   factory HcTerminal.fromJson(Map<String, Object?> j) {
@@ -134,6 +135,13 @@ class HcTerminal {
       rows: j['rows'] is int ? j['rows']! as int : null,
       statusMs: statusTime(j[Agent.statusMsField]),
       since: sinceOf(j),
+      foregroundArgv: switch (foreground?['argv']) {
+        // Anything else is unknown: a list without one of its items would
+        // read as another command line.
+        final List<Object?> argv when argv.every((a) => a is String) =>
+          argv.cast<String>(),
+        _ => null,
+      },
     );
   }
 
@@ -187,6 +195,10 @@ class HcTerminal {
   static DateTime? sinceOf(Map<String, Object?> record) =>
       statusTime(record[observedSinceField]) ??
       statusTime(record[Agent.statusMsField]);
+  /// The command line of [foregroundPid], as the OS has it; null once the
+  /// terminal has finished, before anything is in front, or when it is not
+  /// a list of strings.
+  final List<String>? foregroundArgv;
 
   static const spaceLabel = 'herdr.space';
   static const tabLabel = 'herdr.tab';

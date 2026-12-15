@@ -149,7 +149,7 @@ class OpenLink {
     ValueListenable<bool>? paused,
   }) => OpenLink(
     api: HcPaneApi(client),
-    control: HcSessionControl(client, herdrApp),
+    control: HcSessionControl(client, herdrApp: herdrApp),
     screens: hcScreenOpener(client.dial, timeout: client.timeout),
     transcripts: transcripts,
     transcriptRanges: transcriptRanges,

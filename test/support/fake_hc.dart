@@ -19,6 +19,7 @@ Map<String, Object?> hcTerminal(
   String title = '',
   String cwd = '/home/u/work',
   int pid = 1,
+  List<String>? foreground = const ['sh'],
 }) => {
   'address': address,
   'argv': ['/bin/sh'],
@@ -34,12 +35,9 @@ Map<String, Object?> hcTerminal(
   'name': ?name,
   'parent': ?parent,
   'status': ?status,
-  'foreground': {
-    'pid': pid,
-    'name': 'sh',
-    'argv': ['sh'],
-    'cwd': cwd,
-  },
+  'foreground': foreground == null
+      ? null
+      : {'pid': pid, 'name': 'sh', 'argv': foreground, 'cwd': cwd},
 };
 
 /// What the app reads of [t], to compare.
@@ -201,6 +199,9 @@ class FakeHc {
   /// [holdReadsOver] lines wait for it.
   Completer<void>? holdReads;
   var holdReadsOver = 0;
+  /// Replies to the next `terminal.get` requests, before [terminals]
+  /// answers them.
+  final gets = <Map<String, Object?>>[];
 
   /// While set, `terminal.send` replies wait for it, as for a person's
   /// draft on the PC.
@@ -435,9 +436,17 @@ class FakeHc {
         result = {'terminals': now, 'hidden_finished': 0};
       case 'terminal.get':
         await holdGets?.future;
-        result = terminals.singleWhere(
-          (t) => t['address'] == params['terminal'],
-        );
+        if (gets.isNotEmpty) {
+          result = gets.removeAt(0);
+        } else if (terminals
+                .where((t) => t['address'] == params['terminal'])
+                .toList()
+            case [final t]) {
+          result = t;
+        } else {
+          fail('not_found');
+          return;
+        }
       case 'doc.get':
         await holdDocs?.future;
         result = {'value': layout, 'version': layout == null ? 0 : 1};

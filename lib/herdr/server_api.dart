@@ -76,7 +76,9 @@ abstract interface class PaneApi {
 /// argv. Both come from `agentArgs`: Codex starts as `codex --no-daemon`, since
 /// under its shared server herdr's Codex hook gives the session to the server's
 /// pane, not the new one (herdr #4649), and in the Herdr app no pid leads to
-/// it.
+/// it. The Herdr app runs an agent in the user's shell, which stays when
+/// the agent ends: a start there waits until herdr-core shows the agent,
+/// and one that ended at once fails ([HcSessionControl]).
 ///
 /// Pins are the Herdr app's `herdr.pinned` label, which every Herdr client
 /// shares (its labels.md): written through herdr-core, as the window's
@@ -324,11 +326,40 @@ class HerdrSessionControl implements SessionControl {
 /// it has started the kill). Without a window, or when the window
 /// did nothing, herdr-core ends it, and with it only the children that
 /// end with their parent.
+///
+/// The window answers `space.new` and `tab.new` once the terminal runs,
+/// not the agent: it starts an agent in the user's shell, which stays when
+/// the agent ends, so a program that is not installed leaves a shell. So
+/// the agent's terminal, which the reply names, is read from herdr-core
+/// until the agent runs ([hcAgentLaunch]). An agent that ended there is a
+/// failure: herdr-core kills the shell left in its terminal (it has no
+/// sub-agents for the window to end), and the Herdr app
+/// removes its pane, and with it a tab or space that has no other pane
+/// (model.rs `remove_pane`, herdr-app 0.1.21). So a pane, tab or program
+/// added to them meanwhile stays, which closing the tab or space would
+/// end. The error has the terminal's lines that name the program, such as
+/// `claude: command not found`, else its last lines. No verdict within
+/// [startDeadline], [maxFailures] failed reads in a row, or a reply that
+/// names no terminal (an older Herdr app) end the wait as a start.
 class HcSessionControl implements SessionControl {
-  const HcSessionControl(this._client, [this._herdrApp]);
+  const HcSessionControl(
+    this._client, {
+    this._herdrApp,
+    this.startDeadline = const Duration(seconds: 30),
+    this.startPoll = const Duration(milliseconds: 500),
+  });
 
   final HcClient _client;
   final HerdrAppRunner? _herdrApp;
+
+  /// How long to read the agent's terminal after its start.
+  final Duration startDeadline;
+
+  /// How often to read it.
+  final Duration startPoll;
+
+  /// Failed reads in a row that end the wait.
+  static const maxFailures = 3;
 
   @override
   bool get canChangeSpaces => _herdrApp != null;
@@ -342,23 +373,29 @@ class HcSessionControl implements SessionControl {
     required String name,
     String? folder,
     AgentKind? agent,
-  }) => _app('space.new', {
-    if (name.isNotEmpty) 'name': name,
-    'folder': ?folder,
-    if (agent != null) 'argv': agentArgv(agent),
-    'focus': false,
-  });
+  }) async {
+    final reply = await _app('space.new', {
+      if (name.isNotEmpty) 'name': name,
+      'folder': ?folder,
+      if (agent != null) 'argv': agentArgv(agent),
+      'focus': false,
+    });
+    if (agent != null) await _follow(reply, agent);
+  }
 
   @override
   Future<void> closeSpace(String spaceId) =>
       _app('space.close', {'id': spaceId, 'confirmed': true});
 
   @override
-  Future<void> startAgent(String spaceId, AgentKind agent) => _app('tab.new', {
-    'space': spaceId,
-    'argv': agentArgv(agent),
-    'focus': false,
-  });
+  Future<void> startAgent(String spaceId, AgentKind agent) async {
+    final reply = await _app('tab.new', {
+      'space': spaceId,
+      'argv': agentArgv(agent),
+      'focus': false,
+    });
+    await _follow(reply, agent);
+  }
 
   @override
   Future<void> closeAgent(String paneId) async {
@@ -381,6 +418,105 @@ class HcSessionControl implements SessionControl {
   @override
   Future<void> pinAgent(String paneId, {required bool pinned}) =>
       _client.label(paneId, {HcTerminal.pinnedLabel: pinned ? '1' : ''});
+
+  /// Waits for [agent] in the terminal that [reply] names. If it ended,
+  /// kills that terminal, the shell left in it, and throws.
+  Future<void> _follow(Map<String, Object?> reply, AgentKind agent) async {
+    if (reply['terminal'] case final String terminal) {
+      final ended = await _ended(terminal, agentArgv(agent).first);
+      if (ended == null) return;
+      try {
+        await _client.kill(terminal);
+      } on HerdrException {
+        // Gone already, or no link: the error to tell is the start's.
+      }
+      throw HerdrAppException(
+        ended.isEmpty
+            ? '${agent.label} ended at once.'
+            : '${agent.label} ended at once:\n$ended',
+      );
+    }
+  }
+
+  /// Reads [terminal] until its agent runs. Returns null when it runs, or
+  /// when no verdict came; else what the terminal says of [program] (see
+  /// [_said]), which can be nothing.
+  Future<String?> _ended(String terminal, String program) async {
+    final waited = Stopwatch()..start();
+    var failures = 0;
+    while (true) {
+      HcLaunch launch;
+      try {
+        launch = hcAgentLaunch(await _client.terminal(terminal));
+        failures = 0;
+      } on HerdrException catch (e) {
+        // A gone terminal has ended; another failure says nothing.
+        if (e is HerdrApiException && e.code == 'pane_not_found') {
+          launch = HcLaunch.ended;
+        } else {
+          if (++failures >= maxFailures) return null;
+          launch = HcLaunch.starting;
+        }
+      }
+      switch (launch) {
+        case HcLaunch.running:
+          return null;
+        case HcLaunch.ended:
+          return _said(terminal, program);
+        case HcLaunch.starting:
+          if (waited.elapsed >= startDeadline) return null;
+          await Future<void>.delayed(startPoll);
+      }
+    }
+  }
+
+  /// The last five lines of [terminal] that name [program], such as
+  /// `claude: command not found`; without one, its last five lines with
+  /// text, as the Herdr app shows a launch that failed. The shell that
+  /// stays can print more after the error (fish its greeting), so the
+  /// last lines alone can miss it. Nothing when it cannot be read.
+  Future<String> _said(String terminal, String program) async {
+    final List<String> lines;
+    try {
+      lines = (await _client.read(
+        terminal,
+        lines: 20,
+      )).text.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    } on HerdrException {
+      return '';
+    }
+    final naming = lines.where((l) => l.contains(program)).toList();
+    final told = naming.isEmpty ? lines : naming;
+    return told.sublist(max(0, told.length - 5)).join('\n');
+  }
+}
+
+/// Where the launch of an agent in a terminal of the Herdr app stands.
+enum HcLaunch { starting, running, ended }
+
+/// Where the agent's launch in [t] stands, from herdr-core's view of it.
+/// The Herdr app starts an agent in the user's shell as
+/// `[sh, -ic, '"$@"; exec "$0" -i', sh, ...argv]` (`-lic` and `-li` where
+/// it loads login profiles; fish and other shells, and another machine,
+/// wrap it alike: window.rs `unix_agent_argv`, remote_shell.rs; checked
+/// against herdr-app 0.1.21's source and hc 0.1.21). While that wrapper is
+/// in front the agent is starting; a shell in front as `[<shell>, -i]` or
+/// `[<shell>, -li]` is what the wrapper became once the agent ended, or
+/// never ran. Anything else in front, or a status the program reported,
+/// is the agent. Under fish, and in the plain `sh -c` the app runs for
+/// other shells, the wrapper stays in front while the agent runs, so there
+/// only a status or the deadline tells.
+HcLaunch hcAgentLaunch(HcTerminal t) {
+  if (!t.live) return HcLaunch.ended;
+  if (t.status != null) return HcLaunch.running;
+  return switch (t.foregroundArgv) {
+    null || [] => HcLaunch.starting,
+    [_, '-i' || '-li'] => HcLaunch.ended,
+    [_, '-c' || '-ic' || '-lic', final String script, ...]
+        when script.contains('exec') =>
+      HcLaunch.starting,
+    _ => HcLaunch.running,
+  };
 }
 
 /// Keeps a copy of the session current over one link.
