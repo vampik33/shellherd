@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:shellherd/herdr/api/hc_client.dart';
 
@@ -37,6 +38,22 @@ Map<String, Object?> hcTerminal(
     'argv': ['sh'],
     'cwd': cwd,
   },
+};
+
+/// What the app reads of [t], to compare.
+Map<String, Object?> hcTerminalView(HcTerminal t) => {
+  'address': t.address,
+  'live': t.live,
+  'cwd': t.cwd,
+  'title': t.title,
+  'labels': t.labels,
+  'turn': t.turn,
+  'name': t.name,
+  'status': t.status == null
+      ? null
+      : [t.status!.state, t.status!.app, t.status!.msg],
+  'parent': t.parent,
+  'pid': t.foregroundPid,
 };
 
 /// One tab of the app's layout: a row of terminal panes.
@@ -114,8 +131,8 @@ class FakeHc {
   /// `{'complete': false, 'how': 'screen', 'why': 'working'}`.
   Map<String, Object?> historyRead = const {'complete': true, 'how': 'history'};
 
-  /// While set, `terminal.list` replies wait for it.
-  Completer<void>? holdLists;
+  /// While set, `doc.get` replies wait for it.
+  Completer<void>? holdDocs;
 
   /// While set, `terminal.get` replies wait for it.
   Completer<void>? holdGets;
@@ -153,12 +170,64 @@ class FakeHc {
   Future<HcClient> connect({Duration timeout = const Duration(seconds: 2)}) =>
       HcClient.connect(dialer.call, timeout: timeout);
 
-  /// Sends a notification on the newest subscription.
-  void note(String method) => subscriptions.last.reply({
-    'jsonrpc': '2.0',
-    'method': method,
-    'params': {'seq': 1},
-  });
+  /// The `seq` of the last event.
+  var seq = 0;
+
+  /// Each terminal as the subscribers last heard of it, by address.
+  var _told = <String, String>{};
+
+  void _tell() => _told = {
+    for (final t in terminals) t['address']! as String: jsonEncode(t),
+  };
+
+  /// Sends a notification on the newest subscription: `heartbeat`, or
+  /// `missed` with the terminals now.
+  void note(String method) {
+    if (method == 'missed') _tell();
+    _notify(method, {
+      'seq': seq,
+      if (method == 'missed') 'terminals': [...terminals],
+    });
+  }
+
+  void _notify(String method, Map<String, Object?> params) => subscriptions.last
+      .reply({'jsonrpc': '2.0', 'method': method, 'params': params});
+
+  /// Sends the event [type] about [terminal] with [data], as the next in
+  /// sequence. The terminals stay as they are.
+  void event(String type, {String? terminal, Object? data, String? machine}) =>
+      _notify('event', {
+        'seq': ++seq,
+        'type': type,
+        'terminal': ?terminal,
+        'data': data,
+        'machine': ?machine,
+      });
+
+  /// Tells the subscribers how [terminals] changed since they last heard:
+  /// `created` with the whole record for a new or changed terminal, as
+  /// herdr-core sends it for one of a machine that comes back, and
+  /// `removed` for one that went.
+  void publish() {
+    final told = _told;
+    _tell();
+    for (final t in terminals) {
+      final address = t['address']! as String;
+      if (told[address] != _told[address]) {
+        event('created', terminal: address, data: t);
+      }
+    }
+    for (final address in told.keys) {
+      if (!_told.containsKey(address)) {
+        event('removed', terminal: address, data: const <String, Object?>{});
+      }
+    }
+  }
+
+  /// Tells the subscribers that the document [name] changed: by default
+  /// the layout.
+  void docChanged({String name = 'herdr-app', String? machine}) =>
+      event('doc', data: {'name': name, 'version': 2}, machine: machine);
 
   void _serve(FakeChannel c) {
     var turn = Future<void>.value();
@@ -209,7 +278,6 @@ class FakeHc {
         };
       case 'terminal.list':
         final now = [...terminals];
-        await holdLists?.future;
         result = {'terminals': now, 'hidden_finished': 0};
       case 'terminal.get':
         await holdGets?.future;
@@ -217,6 +285,7 @@ class FakeHc {
           (t) => t['address'] == params['terminal'],
         );
       case 'doc.get':
+        await holdDocs?.future;
         result = {'value': layout, 'version': layout == null ? 0 : 1};
       case 'terminal.read':
         final lines = params['lines'] as int? ?? 0;
@@ -235,12 +304,25 @@ class FakeHc {
           labels: (params['labels']! as Map).cast<String, String>(),
         );
         result = terminals.singleWhere((t) => t['address'] == address);
+        // As herdr-core tells its subscribers.
+        if (subscriptions.isNotEmpty) {
+          _told[address] = jsonEncode(result);
+          event(
+            'labels',
+            terminal: address,
+            data: {'labels': result['labels']},
+          );
+        }
       case 'terminal.send':
         await holdSends?.future;
         result = {'turn': 0};
       case 'events.subscribe':
         subscriptions.add(c);
-        result = {'seq': 0, 'terminals': terminals};
+        _tell();
+        result = {
+          'seq': seq,
+          'terminals': [...terminals],
+        };
       default:
         result = {};
     }

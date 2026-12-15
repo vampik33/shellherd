@@ -22,6 +22,7 @@ import 'package:shellherd/herdr/server_api.dart';
 import 'package:shellherd/herdr/transcript/claude_sessions.dart';
 import 'package:shellherd/herdr/transcript/codex_sessions.dart';
 
+import '../support/fake_hc.dart';
 import '../support/hc_test_session.dart';
 import '../support/poll.dart';
 import '../support/test_sshd.dart';
@@ -72,6 +73,74 @@ Future<void> main() async {
           isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found'),
         ),
       );
+    });
+
+    test('the events, applied to the terminals the subscription came with, '
+        'give what terminal.list gives', () async {
+      final subscription = await client.subscribe();
+      final events = HcTerminalEvents(subscription.snapshot);
+      final notes = subscription.notes.listen(events.apply);
+      Future<void> same(String what) => eventually(() async {
+        // What the app reads: `records` and `status_ms` can differ, as
+        // the record leaves out empty `records`, and a status event of
+        // herdr-core 0.1.21 can have a null `status_ms` where the record
+        // has one.
+        String live(List<HcTerminal> terminals) => jsonEncode([
+          for (final t in terminals.toList()
+            ..sort((a, b) => a.address.compareTo(b.address)))
+            if (t.live) hcTerminalView(t),
+        ]);
+        final want = live(await client.terminals());
+        final got = live(events.terminals());
+        if (want != got) printOnFailure('$what\nlisted  $want\napplied $got');
+        return want == got;
+      }, what);
+      try {
+        final shell = await client.run(['sh']);
+        final agent = await client.run(['sh', '-c', HcTestSession.agentScript]);
+        await same('two new terminals');
+        await client.label(shell, {'herdr.space': 's1', 'herdr.tab': 'b1'});
+        final api = HcPaneApi(client);
+        await api.submit(
+          agent,
+          HcTestSession.report(
+            'working',
+            msg: 'reading x.rs',
+            app: 'claude-code',
+          ),
+          toAgent: false,
+        );
+        await api.submit(agent, HcTestSession.report('idle'), toAgent: false);
+        await api.submit(
+          shell,
+          r'printf "\033]0;vim\007"; exec sleep 600',
+          toAgent: false,
+        );
+        // The core has taken each of them in, so the events came.
+        await eventually(() async {
+          final listed = await client.request('terminal.list', {});
+          final now = {
+            for (final t in (listed['terminals']! as List).cast<Map>())
+              t['address']: t,
+          };
+          return (now[agent]?['status'] as Map?)?['state'] == 'idle' &&
+              now[agent]!['turn'] == 1 &&
+              now[shell]?['title'] == 'vim' &&
+              (now[shell]!['foreground'] as Map?)?['name'] == 'sleep';
+        }, 'the status, the turn, the title and sleep in front');
+        await same('labels, a status, a turn, a title and a program in front');
+        await client.request('terminal.kill', {'terminal': agent});
+        await eventually(
+          () async => !(await client.terminals()).any(
+            (t) => t.address == agent && t.live,
+          ),
+          'the agent to end',
+        );
+        await same('a terminal that ended');
+      } finally {
+        await notes.cancel();
+        await subscription.close();
+      }
     });
 
     test('says hello in generation 1', () {

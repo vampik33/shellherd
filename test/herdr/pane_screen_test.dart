@@ -1561,7 +1561,7 @@ void main() {
       expect(labels().last['labels'], {'herdr.seen': '2'});
       final reads = hc.count('terminal.read');
       hc.update('t1', turn: 3);
-      hc.note('event');
+      hc.publish();
       await until(
         tester,
         () => labels().any((l) => (l['labels']! as Map)['herdr.seen'] == '3'),
@@ -1685,7 +1685,7 @@ void main() {
       expect(labels().single['labels'], {'herdr.seen': '2'});
       // The next turn finishes while it stays on the screen.
       hc.update('t1', turn: 3);
-      hc.note('event');
+      hc.publish();
       await until(tester, () => labels().length == 2, 'the next turn');
       expect(labels().last['labels'], {'herdr.seen': '3'});
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -1714,7 +1714,7 @@ void main() {
       await openHc(tester);
       await until(tester, () => labels().isNotEmpty, 'the seen label');
       hc.update('t1', labels: {'herdr.seen': '1'});
-      hc.note('event');
+      hc.publish();
       await until(
         tester,
         () => hcConnection.snapshot.value?.pane('t1')?.status == AgentStatus.done,
@@ -1724,7 +1724,7 @@ void main() {
       expect(labels(), hasLength(1));
       // Nor does it ask the core again on every change.
       final gets = hc.count('terminal.get');
-      hc.note('event');
+      hc.event('size', terminal: 't1', data: {'cols': 80, 'rows': 24});
       await settle(tester);
       expect(hc.count('terminal.get'), gets);
 
@@ -1772,7 +1772,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       hc.update('t1', turn: 3);
-      hc.note('event');
+      hc.publish();
       // A hidden app draws no frames: a pump would wait for one.
       await poll.until(
         () => hcConnection.snapshot.value?.pane('t1')?.status == AgentStatus.done,
