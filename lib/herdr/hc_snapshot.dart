@@ -101,6 +101,8 @@ HerdrSnapshot hcSnapshot(
             displayAgent: t.status!.app,
             title: t.status!.msg,
             subAgent: t.parent?.isNotEmpty ?? false,
+            blockedKind: t.status!.kind,
+            since: t.since,
           ),
     ],
   );

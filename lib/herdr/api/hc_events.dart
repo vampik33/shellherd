@@ -1,6 +1,7 @@
 import 'hc_models.dart';
 import 'herdr_errors.dart';
 import 'json_fields.dart';
+import 'models.dart' show statusTime;
 
 /// One notification of an `events.subscribe` connection: `event`,
 /// `heartbeat` or `missed`, and its `params`.
@@ -99,7 +100,16 @@ class HcTerminalEvents {
       _ => null,
     };
     if (whole != null) {
-      _records[address] = {...whole};
+      final record = {...whole};
+      // A label change brings the whole record, with the core's time of
+      // the status: the time seen here holds while the word does.
+      final was = _records[address];
+      if (type == 'labels' &&
+          was?[observedSinceField] != null &&
+          _word(was?['status']) == _word(record['status'])) {
+        record[observedSinceField] = was![observedSinceField];
+      }
+      _records[address] = record;
       return (terminals: true, layout: false);
     }
     final t = _records[address];
@@ -125,6 +135,7 @@ class HcTerminalEvents {
         // Only the fields it has: an older machine's lacks `status_ms`.
         final fields = data();
         final wasWorking = _working(t['status']);
+        final changed = _word(t['status']) != _word(fields['status']);
         for (final key in const [
           'status',
           'records',
@@ -139,6 +150,13 @@ class HcTerminalEvents {
         // replay (runtime.rs `take_over`), which sends none.
         if (wasWorking && !_working(t['status']) && t['turn'] is int) {
           t['turn'] = (t['turn']! as int) + 1;
+        }
+        // An older core's event has no time: a new word began when it came,
+        // as the Herdr app takes it (herdr-app `EventLines::apply`).
+        if (statusTime(fields['status_ms']) != null) {
+          t.remove(observedSinceField);
+        } else if (changed) {
+          t[observedSinceField] = DateTime.now().millisecondsSinceEpoch;
         }
       case 'turn':
         set(const ['turn']);
@@ -158,6 +176,15 @@ class HcTerminalEvents {
     }
     return (terminals: true, layout: false);
   }
+
+  /// Where a record keeps the time its status word changed as seen here,
+  /// when the core's event did not say ([HcTerminal.since]); the core's
+  /// own `status_ms` stays as it sent it.
+  static const observedSinceField = 'agent_since';
+
+  /// The state word of [status], or null without one.
+  static Object? _word(Object? status) =>
+      status is Map<String, Object?> ? status['state'] : null;
 
   static bool _working(Object? status) =>
       status is Map<String, Object?> && status['state'] == 'working';

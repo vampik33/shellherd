@@ -131,6 +131,60 @@ void main() {
     expect(byAddress(e)['t2']!['pid'], isNull);
   });
 
+  test('a new word with no time in its event began when the event came; '
+      'the time of a later event, or of a full read, is the core\'s', () {
+    DateTime since(HcTerminalEvents e) => e.terminals().single.since!;
+    final e = events([
+      {...hcTerminal('t1', status: {'state': 'idle'}), 'status_ms': 2},
+    ]);
+    expect(since(e), DateTime.fromMillisecondsSinceEpoch(2));
+
+    final before = DateTime.now().millisecondsSinceEpoch;
+    e.apply(
+      _event(16, 'status', terminal: 't1', data: {
+        'status': {'state': 'working'},
+      }),
+    );
+    final seen = since(e);
+    expect(
+      seen.millisecondsSinceEpoch,
+      inInclusiveRange(before, DateTime.now().millisecondsSinceEpoch),
+    );
+    expect(e.terminals().single.statusMs, DateTime.fromMillisecondsSinceEpoch(2));
+
+    // The same word: the time holds, through a label change too.
+    e.apply(
+      _event(17, 'status', terminal: 't1', data: {
+        'status': {'state': 'working', 'msg': 'more'},
+      }),
+    );
+    e.apply(
+      _event(18, 'labels', terminal: 't1', data: {
+        'labels': {'a': 'b'},
+        'record': {...hcTerminal('t1', status: {'state': 'working'}), 'status_ms': 2},
+      }),
+    );
+    expect(since(e), seen);
+
+    // Another word in a label change's record: the core's time.
+    e.apply(
+      _event(19, 'labels', terminal: 't1', data: {
+        'labels': {'a': 'c'},
+        'record': {...hcTerminal('t1', status: {'state': 'idle'}), 'status_ms': 9},
+      }),
+    );
+    expect(since(e), DateTime.fromMillisecondsSinceEpoch(9));
+
+    // An event that says: its time.
+    e.apply(
+      _event(20, 'status', terminal: 't1', data: {
+        'status': {'state': 'blocked'},
+        'status_ms': 12,
+      }),
+    );
+    expect(since(e), DateTime.fromMillisecondsSinceEpoch(12));
+  });
+
   test(
     'status sets the fields it has; one without status_ms keeps the last',
     () {
@@ -154,6 +208,8 @@ void main() {
         'status_ms': 2,
         'records': {'a': 1},
         'reported': true,
+        // A new word, and no time: when it came (the test below).
+        HcTerminalEvents.observedSinceField: isA<int>(),
       });
       e.apply(
         _event(
@@ -307,7 +363,15 @@ void main() {
       final queue = <Map<String, Object?>>[];
       void check(String when) {
         expect(e.seq, core.seq, reason: 'seed $seed, $when');
-        expect(byAddress(e), core.records, reason: 'seed $seed, $when');
+        // Less the time an event came, which only this side knows.
+        expect(
+          {
+            for (final MapEntry(:key, :value) in byAddress(e).entries)
+              key: {...value}..remove(HcTerminalEvents.observedSinceField),
+          },
+          core.records,
+          reason: 'seed $seed, $when',
+        );
         // What the cache reads from them.
         expect(
           jsonEncode(e.terminals().map(hcTerminalView).toList()),
@@ -414,6 +478,8 @@ class _Core {
           'state': _pick(['idle', 'working', 'done', 'blocked', 'error']),
           if (rnd.nextBool()) 'app': _pick(['claude-code', 'codex']),
           if (rnd.nextBool()) 'msg': 'm${rnd.nextInt(9)}',
+          if (rnd.nextBool())
+            'kind': _pick(['permission', 'question', 'auth', 'other', null]),
         };
 
   Map<String, Object?> _foreground() => {

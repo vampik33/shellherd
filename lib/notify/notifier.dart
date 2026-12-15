@@ -72,11 +72,22 @@ const reservedNotificationId = 1;
 
 /// The text of the notification of [alert].
 ({String title, String body}) alertText(Host host, AgentAlert alert) => (
-  title: switch (alert.status) {
-    AgentStatus.blocked => '${alert.agent} needs you',
+  title: switch ((alert.status, alert.kind)) {
+    (AgentStatus.blocked, BlockedKind.permission) =>
+      '${alert.agent} asks for permission',
+    (AgentStatus.blocked, BlockedKind.question) =>
+      '${alert.agent} has a question',
+    (AgentStatus.blocked, BlockedKind.auth) =>
+      '${alert.agent} needs you to sign in',
+    (AgentStatus.blocked, null) => '${alert.agent} needs you',
     _ => '${alert.agent} is done',
   },
-  body: [host.label, if (alert.where.isNotEmpty) alert.where].join(' · '),
+  // Where first: a long message is what gets cut.
+  body: [
+    host.label,
+    if (alert.where.isNotEmpty) alert.where,
+    if (alert.message?.trim() case final m? when m.isNotEmpty) m,
+  ].join(' · '),
 );
 
 const _channelId = 'agents';

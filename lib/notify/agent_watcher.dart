@@ -18,6 +18,8 @@ class AgentAlert {
     required this.status,
     required this.agent,
     required this.where,
+    this.kind,
+    this.message,
   });
 
   final String paneId;
@@ -31,6 +33,13 @@ class AgentAlert {
 
   /// Workspace and tab, for example "api-server › 1".
   final String where;
+
+  /// What a blocked agent waits for, when it says.
+  final BlockedKind? kind;
+
+  /// What the agent says it is doing, or its title (herdr): "Apply these
+  /// changes?".
+  final String? message;
 }
 
 /// The notifications to show and to take back, from the statuses [before]
@@ -90,6 +99,8 @@ AgentAlert _alert(HerdrSnapshot s, Agent agent, AgentStatus status) =>
       status: status,
       agent: agent.displayName,
       where: _where(s, agent),
+      kind: status == AgentStatus.blocked ? agent.blockedKind : null,
+      message: agent.title,
     );
 
 String _where(HerdrSnapshot s, Agent agent) {

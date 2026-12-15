@@ -83,6 +83,12 @@ HerdrSnapshot _randomSnapshot(Random r) {
         agent: maybe('codex'),
         displayAgent: maybe('Codex CLI'),
         title: maybe('Allow?'),
+        blockedKind: r.nextBool()
+            ? BlockedKind.values[r.nextInt(BlockedKind.values.length)]
+            : null,
+        since: r.nextBool()
+            ? DateTime.fromMillisecondsSinceEpoch(1 + r.nextInt(1 << 30))
+            : null,
       ),
   ];
   return HerdrSnapshot(
@@ -108,7 +114,7 @@ Object _lists(HerdrSnapshot s) => [
   ],
   [
     for (final a in s.agents)
-      [a.paneId, a.workspaceId, a.tabId, a.status, a.name, a.agent, a.displayAgent, a.title],
+      [a.paneId, a.workspaceId, a.tabId, a.status, a.name, a.agent, a.displayAgent, a.title, a.blockedKind, a.since],
   ],
 ];
 
