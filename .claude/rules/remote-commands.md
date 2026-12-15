@@ -2,6 +2,7 @@
 paths:
   - "lib/herdr/transcript/**"
   - "lib/herdr/*_link.dart"
+  - "lib/herdr/herdr_app.dart"
   - "lib/ssh/ssh_exec.dart"
   - "lib/terminal/mosh_shell_session.dart"
 ---
