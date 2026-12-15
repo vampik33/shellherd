@@ -114,6 +114,13 @@ void checkHerdrAppReply(String out, int? code) {
     reply = null;
   }
   if (reply case {'error': final String error}) {
+    // herdr-app 0.1.21 (control.rs) says this when the window took the
+    // command but did not reply within its wait: it may still run it.
+    if (error == 'the window did not answer') {
+      throw const HerdrAppException(
+        'The Herdr app did not answer in time. It may have happened anyway.',
+      );
+    }
     throw HerdrAppException(error, nothingRan: true);
   }
   // No exit status: the link can have dropped after the command started.

@@ -215,11 +215,20 @@ void main() {
       expect(nothingRan('herdr-app is not on the PATH or in ~/.local/bin\n', 127), isTrue);
       expect(nothingRan('{"error":"no running terminal \\"t5\\""}\n', 1), isTrue);
       expect(nothingRan('{"error":"no space sp9"}\n', null), isTrue);
+      // The window took the command and may still run it.
+      expect(nothingRan('{"error":"the window did not answer"}\n', 1), isFalse);
       expect(nothingRan('', null), isFalse);
       expect(nothingRan('{"space":"sp1"', null), isFalse);
       expect(nothingRan('herdr-app: bad flag\n', 2), isFalse);
       expect(nothingRan('', 1), isFalse);
       expect(nothingRan('{}', 0), isNull);
+    });
+
+    test('a window that did not answer may have done it', () {
+      expect(
+        () => checkHerdrAppReply('{"error":"the window did not answer"}\n', 1),
+        says('The Herdr app did not answer in time. It may have happened anyway.'),
+      );
     });
 
     test('anything else shows as it came', () {

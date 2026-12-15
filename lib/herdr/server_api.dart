@@ -192,7 +192,8 @@ class HerdrSessionControl implements SessionControl {
 /// window's) they are not offered. An agent's pane closes when its
 /// terminal ends. With the runner, the window ends it as on the PC: its
 /// hidden sub-agents too, also those started to outlive it, but not one
-/// with a pane or space of its own. Without a window, or when the window
+/// with a pane or space of its own (herdr-app 0.1.21, which replies once
+/// it has started the kill). Without a window, or when the window
 /// did nothing, herdr-core ends it, and with it only the children that
 /// end with their parent.
 class HcSessionControl implements SessionControl {
