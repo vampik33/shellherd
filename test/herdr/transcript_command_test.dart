@@ -1203,7 +1203,13 @@ Future<String> inodeOf(File file) async => (await Process.run('stat', [
 /// The pids of tail processes that follow [path], by name or open.
 Future<List<int>> _tailsOf(String path) async {
   final found = <int>[];
-  for (final dir in Directory('/proc').listSync().whereType<Directory>()) {
+  // A process that ends while /proc is listed fails its entry: the listing
+  // goes on past it, and it is no tail to find.
+  final entries = Directory('/proc').list().handleError(
+    (_) {},
+    test: (e) => e is PathNotFoundException,
+  );
+  await for (final dir in entries.where((e) => e is Directory)) {
     final pid = int.tryParse(
       dir.uri.pathSegments.lastWhere((s) => s.isNotEmpty),
     );
