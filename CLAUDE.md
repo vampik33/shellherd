@@ -9,6 +9,7 @@ this file adds only what agents need. Area rules are in `.claude/rules/`.
 
 ```sh
 .claude/skills/verify/verify.sh    # before a commit: picks its tiers from the diff
+flutter test test/<file>_test.dart # one file while iterating; offline tests need no tags
 xvfb-run -a flutter run -d linux   # by hand only (your hosts and keyring); q on stdin quits
 ```
 
@@ -27,7 +28,7 @@ The full `flutter test` takes about two minutes.
   screens and mosh's start and kill share, kept 60 s after its last use)
 - lib/herdr/api: herdr client (NDJSON, one request per connection) and hc
   client (herdr-core JSON-RPC, persistent)
-- lib/herdr: caches, links, PaneApi (server_api.dart) shared by both
+- lib/herdr: caches and links per backend (herdr_*/hc_*), PaneApi (server_api.dart) shared by both
   backends; seen_marker.dart (marks a pane's agent seen on the server
   while it is on screen); socket_paths.dart (in-memory cache of the
   herdr/hc socket path per host and session, skips the lookup exec);
