@@ -122,44 +122,39 @@ void main() {
 
     test('any name and folder arrive as they were typed', () async {
       await fakeApp('${dir.path}/bin/herdr-app');
-      bool has(String program) =>
-          Process.runSync('sh', ['-c', 'command -v $program']).exitCode == 0;
+      String? find(String program) {
+        final r = Process.runSync('sh', ['-c', 'command -v $program']);
+        return r.exitCode == 0 ? (r.stdout as String).trim() : null;
+      }
+
+      // The shells by their full paths, and a PATH of the fake and sh
+      // alone: no run reaches a real herdr-app, also once tearDown deletes
+      // the fake.
       final shells = [
-        'sh',
-        for (final s in ['dash', 'bash', 'fish'])
-          if (has(s)) s,
-        if (has('busybox')) 'busybox sh',
+        for (final s in ['sh', 'dash', 'bash', 'fish']) ?find(s),
+        if (find('busybox') case final path?) '$path sh',
       ];
+      await Link('${dir.path}/bin/sh').create(find('sh')!);
       final random = Random(11);
-      // The PATH goes on past the fake to find the shells, and so to any
-      // real herdr-app: a run must not start once tearDown deletes the
-      // fake, also after a timeout, which does not stop this body.
+      // A timeout does not stop this body: it stops at the test's end.
       var ended = false;
-      final done = Completer<void>();
-      addTearDown(() {
-        ended = true;
-        return done.future;
-      });
-      try {
-        for (var i = 0; i < 60 && !ended; i++) {
-          final args = {'name': randomText(random), 'folder': randomText(random), 'focus': false};
-          // Each case starts about four processes: the shells run side by
-          // side, or 300 cases one after another near the test's 30 s
-          // under a loaded machine.
-          final results = await Future.wait([
-            for (final shell in shells)
-              run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin:${Platform.environment['PATH']}'),
-          ]);
-          for (final (j, r) in results.indexed) {
-            final shell = shells[j];
-            expect(r.exitCode, 0, reason: '$shell: ${r.stdout}');
-            final lines = const LineSplitter().convert(r.stdout as String);
-            // The JSON has no raw newline: jsonEncode escapes it.
-            expect(jsonDecode(lines[2]), args, reason: '$shell: ${jsonEncode(args)}');
-          }
+      addTearDown(() => ended = true);
+      for (var i = 0; i < 60 && !ended; i++) {
+        final args = {'name': randomText(random), 'folder': randomText(random), 'focus': false};
+        // Each case starts about four processes: the shells run side by
+        // side, or 300 cases one after another near the test's 30 s
+        // under a loaded machine.
+        final results = await Future.wait([
+          for (final shell in shells)
+            run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin'),
+        ]);
+        for (final (j, r) in results.indexed) {
+          final shell = shells[j];
+          expect(r.exitCode, 0, reason: '$shell: ${r.stdout}');
+          final lines = const LineSplitter().convert(r.stdout as String);
+          // The JSON has no raw newline: jsonEncode escapes it.
+          expect(jsonDecode(lines[2]), args, reason: '$shell: ${jsonEncode(args)}');
         }
-      } finally {
-        done.complete();
       }
     });
   });
