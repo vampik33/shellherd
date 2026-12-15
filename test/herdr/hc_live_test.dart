@@ -583,6 +583,49 @@ Future<void> main() async {
       expect(await client.terminals(), isA<List<HcTerminal>>());
     });
 
+    test('the live screen streams over the SSH channel, past the credit a '
+        'stream starts with', () async {
+      final client = await connectHc(ssh, session: core.name);
+      addTearDown(client.close);
+      final shell = await client.run(['sh']);
+      addTearDown(
+        () => client.request('terminal.kill', {'terminal': shell}).then(
+          (_) {},
+          onError: (_) {},
+        ),
+      );
+      final t = (await client.terminals()).singleWhere(
+        (t) => t.address == shell,
+      );
+      final stream = PaneStream(
+        () => hcScreenOpener(client.dial),
+        shell,
+        () => PaneSize(t.cols!, t.rows!),
+        changes: ValueNotifier(0),
+      )..running = true;
+      addTearDown(stream.dispose);
+      String shown() => stream.view.value.text ?? '';
+      // About 290 KB: more than the 256 KiB a stream starts with, so it
+      // stalls unless the app gives credit back.
+      await HcPaneApi(client).submit(
+        shell,
+        r'seq 1 50000; printf "after-%s\n" seq',
+        toAgent: false,
+      );
+      await eventually(
+        () async => shown().contains('after-seq'),
+        'the end of the output on the screen',
+        within: const Duration(seconds: 20),
+      );
+      expect(shown(), contains('50000'));
+      expect(stream.unavailable.value, isFalse);
+      await client.request('terminal.kill', {'terminal': shell});
+      await eventually(
+        () async => stream.view.value.gone,
+        'the terminal gone',
+      );
+    });
+
     test('no core names the socket it looked for', () async {
       await expectLater(
         connectHc(ssh, session: 'shellherd-test-no-such-core'),
