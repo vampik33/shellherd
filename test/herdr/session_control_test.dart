@@ -396,16 +396,58 @@ void main() {
       );
     });
 
-    test('ends an agent through herdr-core, with or without the window', () async {
-      await HcSessionControl(client).closeAgent('t4');
+    Iterable<Map<String, Object?>> coreKills() =>
+        hc.requests.where((r) => r.$1 == 'terminal.kill').map((r) => r.$2);
+
+    test('ends an agent in the window, which ends its hidden sub-agents too', () async {
       await withApp().closeAgent('t5');
-      expect(commands, isEmpty);
-      expect(
-        hc.requests.where((r) => r.$1 == 'terminal.kill').map((r) => r.$2),
-        [
-          {'terminal': 't4'},
+      expectChanges(commands, [
+        ('terminal.kill', {'terminal': 't5'}),
+      ]);
+      expect(coreKills(), isEmpty);
+    });
+
+    test('ends an agent through herdr-core without the window', () async {
+      await HcSessionControl(client).closeAgent('t4');
+      expect(coreKills(), [
+        {'terminal': 't4'},
+      ]);
+    });
+
+    for (final nothing in [
+      const HerdrAppException('The Herdr app is not open on the PC.', nothingRan: true),
+      const HerdrAppException('herdr-app is not on the PATH', nothingRan: true),
+      const HerdrAppException('no running terminal "t5"', nothingRan: true),
+    ]) {
+      test('herdr-core ends the agent when the window did nothing: $nothing', () async {
+        await HcSessionControl(client, (command, args) async {
+          commands.add((command, args));
+          throw nothing;
+        }).closeAgent('t5');
+        expect(commands, hasLength(1));
+        expect(coreKills(), [
           {'terminal': 't5'},
-        ],
+        ]);
+      });
+    }
+
+    test('a window that may have ended the agent is not followed by a kill', () async {
+      const maybe = HerdrAppException('The link to the PC failed. It may have happened anyway.');
+      await expectLater(
+        HcSessionControl(client, (command, args) async => throw maybe).closeAgent('t5'),
+        throwsA(same(maybe)),
+      );
+      expect(coreKills(), isEmpty);
+    });
+
+    test('a gone terminal is the error of a gone pane, also after the window refused', () async {
+      hc.errors['terminal.kill'] = ['not_found'];
+      await expectLater(
+        HcSessionControl(
+          client,
+          (command, args) async => throw const HerdrAppException('no running terminal "t4"', nothingRan: true),
+        ).closeAgent('t4'),
+        throwsA(isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found')),
       );
     });
 

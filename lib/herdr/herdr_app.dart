@@ -15,9 +15,13 @@ typedef HerdrAppRunner = Future<void> Function(
 
 /// The Herdr app's window refused a command, or no window runs.
 class HerdrAppException implements Exception {
-  const HerdrAppException(this.message);
+  const HerdrAppException(this.message, {this.nothingRan = false});
 
   final String message;
+
+  /// The command certainly did nothing: no window is open, herdr-app is
+  /// missing, or the window refused it. Otherwise it may have run.
+  final bool nothingRan;
 
   @override
   String toString() => message;
@@ -92,11 +96,15 @@ void checkHerdrAppReply(String out, int? code) {
   if (code == 0) return;
   final text = out.trim();
   if (text.contains('no Herdr window')) {
-    throw const HerdrAppException('The Herdr app is not open on the PC.');
+    throw const HerdrAppException(
+      'The Herdr app is not open on the PC.',
+      nothingRan: true,
+    );
   }
   if (code == 127) {
     throw const HerdrAppException(
       'herdr-app is not on the PATH or in ~/.local/bin on the PC.',
+      nothingRan: true,
     );
   }
   Object? reply;
@@ -105,7 +113,9 @@ void checkHerdrAppReply(String out, int? code) {
   } on FormatException {
     reply = null;
   }
-  if (reply case {'error': final String error}) throw HerdrAppException(error);
+  if (reply case {'error': final String error}) {
+    throw HerdrAppException(error, nothingRan: true);
+  }
   // No exit status: the link can have dropped after the command started.
   if (code == null) {
     throw HerdrAppException(

@@ -190,7 +190,11 @@ class HerdrSessionControl implements SessionControl {
 /// that it alone writes, so changes to them go through its window, over
 /// [herdrApp]; without that runner (a host on another hc session than the
 /// window's) they are not offered. An agent's pane closes when its
-/// terminal ends, which herdr-core does alone.
+/// terminal ends. With the runner, the window ends it as on the PC: its
+/// hidden sub-agents too, also those started to outlive it, but not one
+/// with a pane or space of its own. Without a window, or when the window
+/// did nothing, herdr-core ends it, and with it only the children that
+/// end with their parent.
 class HcSessionControl implements SessionControl {
   const HcSessionControl(this._client, [this._herdrApp]);
 
@@ -228,7 +232,18 @@ class HcSessionControl implements SessionControl {
   });
 
   @override
-  Future<void> closeAgent(String paneId) => _client.kill(paneId);
+  Future<void> closeAgent(String paneId) async {
+    if (_herdrApp case final app?) {
+      try {
+        return await app('terminal.kill', {'terminal': paneId});
+      } on HerdrAppException catch (e) {
+        // Only when nothing ran: otherwise the window may be ending it,
+        // and the error says so.
+        if (!e.nothingRan) rethrow;
+      }
+    }
+    await _client.kill(paneId);
+  }
 }
 
 /// Keeps a copy of the session current over one link.
