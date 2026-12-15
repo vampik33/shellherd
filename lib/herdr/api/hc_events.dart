@@ -108,9 +108,8 @@ class HcTerminalEvents {
       if (type == 'labels' &&
           was != null &&
           _word(was['status']) == _word(record['status'])) {
-        if (statusTime(was[observedSinceField]) ?? statusTime(was['status_ms'])
-            case final since?) {
-          record[observedSinceField] = since.millisecondsSinceEpoch;
+        if (HcTerminal.sinceOf(was) case final since?) {
+          record[HcTerminal.observedSinceField] = since.millisecondsSinceEpoch;
         }
       }
       _records[address] = record;
@@ -158,9 +157,10 @@ class HcTerminalEvents {
         // An older core's event has no time: a new word began when it came,
         // as the Herdr app takes it (herdr-app `EventLines::apply`).
         if (statusTime(fields['status_ms']) != null) {
-          t.remove(observedSinceField);
+          t.remove(HcTerminal.observedSinceField);
         } else if (changed) {
-          t[observedSinceField] = DateTime.now().millisecondsSinceEpoch;
+          t[HcTerminal.observedSinceField] =
+              DateTime.now().millisecondsSinceEpoch;
         }
       case 'turn':
         set(const ['turn']);
@@ -180,11 +180,6 @@ class HcTerminalEvents {
     }
     return (terminals: true, layout: false);
   }
-
-  /// Where a record keeps the time its status word changed as seen here,
-  /// when the core's event did not say ([HcTerminal.since]); the core's
-  /// own `status_ms` stays as it sent it.
-  static const observedSinceField = 'agent_since';
 
   /// The state word of [status], or null without one.
   static Object? _word(Object? status) =>

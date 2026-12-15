@@ -488,9 +488,26 @@ class _AgeState extends State<_Age> {
   @override
   void initState() {
     super.initState();
-    _tick = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (widget.asOf == null) setState(() {});
-    });
+    _ticks();
+  }
+
+  @override
+  void didUpdateWidget(_Age old) {
+    super.didUpdateWidget(old);
+    _ticks();
+  }
+
+  /// A minute tick while the age counts to now; none for a time as of.
+  void _ticks() {
+    if (widget.asOf != null) {
+      _tick?.cancel();
+      _tick = null;
+    } else {
+      _tick ??= Timer.periodic(
+        const Duration(minutes: 1),
+        (_) => setState(() {}),
+      );
+    }
   }
 
   @override

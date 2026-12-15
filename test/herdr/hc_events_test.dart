@@ -239,7 +239,7 @@ void main() {
         'records': {'a': 1},
         'reported': true,
         // A new word, and no time: when it came (the test below).
-        HcTerminalEvents.observedSinceField: isA<int>(),
+        HcTerminal.observedSinceField: isA<int>(),
       });
       e.apply(
         _event(
@@ -397,7 +397,7 @@ void main() {
         expect(
           {
             for (final MapEntry(:key, :value) in byAddress(e).entries)
-              key: {...value}..remove(HcTerminalEvents.observedSinceField),
+              key: {...value}..remove(HcTerminal.observedSinceField),
           },
           core.records,
           reason: 'seed $seed, $when',

@@ -5,7 +5,6 @@
 /// missing required field or a wrong type raises [HerdrProtocolException].
 library;
 
-import 'hc_events.dart' show HcTerminalEvents;
 import 'herdr_errors.dart';
 import 'json_fields.dart';
 import 'models.dart' show Agent, BlockedKind, statusTime;
@@ -134,9 +133,7 @@ class HcTerminal {
       cols: j['cols'] is int ? j['cols']! as int : null,
       rows: j['rows'] is int ? j['rows']! as int : null,
       statusMs: statusTime(j[Agent.statusMsField]),
-      since:
-          statusTime(j[HcTerminalEvents.observedSinceField]) ??
-          statusTime(j[Agent.statusMsField]),
+      since: sinceOf(j),
     );
   }
 
@@ -178,8 +175,18 @@ class HcTerminal {
   final DateTime? statusMs;
 
   /// When [status] last changed: the time an event told it here, for a
-  /// core whose events do not say ([HcTerminalEvents]), else [statusMs].
+  /// core whose events do not say (hc_events.dart), else [statusMs].
   final DateTime? since;
+
+  /// Where a record keeps the time its status word changed as seen here,
+  /// when the core's event did not say ([since]); the core's own
+  /// `status_ms` stays as it sent it.
+  static const observedSinceField = 'agent_since';
+
+  /// The [since] of [record], a terminal as the core sends it.
+  static DateTime? sinceOf(Map<String, Object?> record) =>
+      statusTime(record[observedSinceField]) ??
+      statusTime(record[Agent.statusMsField]);
 
   static const spaceLabel = 'herdr.space';
   static const tabLabel = 'herdr.tab';
