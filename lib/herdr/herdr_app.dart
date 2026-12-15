@@ -93,14 +93,8 @@ String herdrAppCommand(String command, Map<String, Object?> args) {
 /// `{"error": "..."}` for a refused command.
 Map<String, Object?> checkHerdrAppReply(String out, int? code) {
   final text = out.trim();
-  if (code == 0) {
-    try {
-      if (jsonDecode(text) case final Map<String, Object?> reply) return reply;
-    } on FormatException {
-      // A reply that is no JSON object names nothing to follow.
-    }
-    return const {};
-  }
+  // A reply that is no JSON object names nothing to follow.
+  if (code == 0) return _jsonObject(text) ?? const {};
   if (text.contains('no Herdr window')) {
     throw const HerdrAppException('The Herdr app is not open on the PC.');
   }
@@ -109,13 +103,9 @@ Map<String, Object?> checkHerdrAppReply(String out, int? code) {
       'herdr-app is not on the PATH or in ~/.local/bin on the PC.',
     );
   }
-  Object? reply;
-  try {
-    reply = jsonDecode(text);
-  } on FormatException {
-    reply = null;
+  if (_jsonObject(text) case {'error': final String error}) {
+    throw HerdrAppException(error);
   }
-  if (reply case {'error': final String error}) throw HerdrAppException(error);
   // No exit status: the link can have dropped after the command started.
   if (code == null) {
     throw HerdrAppException(
@@ -128,4 +118,16 @@ Map<String, Object?> checkHerdrAppReply(String out, int? code) {
         ? 'herdr-app ended with exit code $code.'
         : text,
   );
+}
+
+/// [text] as a JSON object; null when it is none.
+Map<String, Object?>? _jsonObject(String text) {
+  try {
+    return switch (jsonDecode(text)) {
+      final Map<String, Object?> object => object,
+      _ => null,
+    };
+  } on FormatException {
+    return null;
+  }
 }

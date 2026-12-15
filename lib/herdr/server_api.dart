@@ -243,7 +243,7 @@ class HcSessionControl implements SessionControl {
       if (agent != null) 'argv': agentArgv(agent),
       'focus': false,
     });
-    if (agent != null) await _follow(reply, agent, 'space.close', 'space');
+    if (agent != null) await _follow(reply, agent, 'space');
   }
 
   @override
@@ -257,36 +257,37 @@ class HcSessionControl implements SessionControl {
       'argv': agentArgv(agent),
       'focus': false,
     });
-    await _follow(reply, agent, 'tab.close', 'tab');
+    await _follow(reply, agent, 'tab');
   }
 
   @override
   Future<void> closeAgent(String paneId) => _client.kill(paneId);
 
   /// Waits for [agent] in the terminal that [reply] names. If it ended,
-  /// closes what the reply's [made] names with [close], and throws.
+  /// closes the `tab` or `space` the reply names as [made], and throws.
   Future<void> _follow(
     Map<String, Object?> reply,
     AgentKind agent,
-    String close,
     String made,
   ) async {
-    if (reply['terminal'] case final String terminal) {
-      final ended = await _ended(terminal, agentArgv(agent).first);
-      if (ended == null) return;
-      if (reply[made] case final String id) {
-        try {
-          await _app(close, {'id': id, 'confirmed': true});
-        } on HerdrAppException {
-          // The error to tell is the start's.
-        }
+    if (reply['terminal'] is! String) return;
+    final ended = await _ended(
+      reply['terminal']! as String,
+      agentArgv(agent).first,
+    );
+    if (ended == null) return;
+    if (reply[made] case final String id) {
+      try {
+        await _app('$made.close', {'id': id, 'confirmed': true});
+      } on HerdrAppException {
+        // The error to tell is the start's.
       }
-      throw HerdrAppException(
-        ended.isEmpty
-            ? '${agent.label} ended at once.'
-            : '${agent.label} ended at once:\n$ended',
-      );
     }
+    throw HerdrAppException(
+      ended.isEmpty
+          ? '${agent.label} ended at once.'
+          : '${agent.label} ended at once:\n$ended',
+    );
   }
 
   /// Reads [terminal] until its agent runs. Returns null when it runs, or
@@ -300,17 +301,14 @@ class HcSessionControl implements SessionControl {
       try {
         launch = hcAgentLaunch(await _client.terminal(terminal));
         failures = 0;
-      } on HerdrApiException catch (e) {
-        // A gone terminal has ended; another refusal says nothing.
-        if (e.code == 'pane_not_found') {
+      } on HerdrException catch (e) {
+        // A gone terminal has ended; another failure says nothing.
+        if (e is HerdrApiException && e.code == 'pane_not_found') {
           launch = AgentLaunch.ended;
         } else {
           if (++failures >= maxFailures) return null;
           launch = AgentLaunch.starting;
         }
-      } on HerdrException {
-        if (++failures >= maxFailures) return null;
-        launch = AgentLaunch.starting;
       }
       switch (launch) {
         case AgentLaunch.running:

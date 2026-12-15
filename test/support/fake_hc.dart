@@ -156,6 +156,17 @@ class FakeHc {
     });
   }
 
+  /// Answers request [id] with an error of [kind].
+  void _fail(FakeChannel c, Object? id, String kind) => c.reply({
+    'jsonrpc': '2.0',
+    'id': id,
+    'error': {
+      'code': -32000,
+      'message': 'fake',
+      'data': {'kind': kind},
+    },
+  });
+
   Future<void> _answer(FakeChannel c, Map<String, Object?> request) async {
     final id = request['id'];
     final method = request['method']! as String;
@@ -165,15 +176,7 @@ class FakeHc {
     if (silent.contains(method)) return;
     final queued = errors[method];
     if (queued != null && queued.isNotEmpty) {
-      c.reply({
-        'jsonrpc': '2.0',
-        'id': id,
-        'error': {
-          'code': -32000,
-          'message': 'fake',
-          'data': {'kind': queued.removeAt(0)},
-        },
-      });
+      _fail(c, id, queued.removeAt(0));
       return;
     }
     final Map<String, Object?> result;
@@ -201,15 +204,7 @@ class FakeHc {
             case [final t]) {
           result = t;
         } else {
-          c.reply({
-            'jsonrpc': '2.0',
-            'id': id,
-            'error': {
-              'code': -32000,
-              'message': 'fake',
-              'data': {'kind': 'not_found'},
-            },
-          });
+          _fail(c, id, 'not_found');
           return;
         }
       case 'doc.get':
