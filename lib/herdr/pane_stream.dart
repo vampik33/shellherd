@@ -50,8 +50,10 @@ class ObserveChannel implements ScreenChannel {
 }
 
 /// Starts an observer of [paneId] that draws it at [size].
-typedef ScreenOpener =
-    Future<ScreenChannel> Function(String paneId, PaneSize size);
+typedef ScreenOpener = Future<ScreenChannel> Function(
+  String paneId,
+  PaneSize size,
+);
 
 /// A record of `terminal session observe`.
 sealed class ScreenRecord {
@@ -255,15 +257,30 @@ class PaneStream {
   }
 
   /// Whether an observer can start: the link has an opener, the pane a
-  /// size, and the stream is not [unavailable].
+  /// size that [fits], and the stream is not [unavailable].
   bool get canObserve =>
-      !unavailable.value && _opener() != null && _size() != null;
+      !unavailable.value && _opener() != null && _fitSize() != null;
+
+  /// The largest grid drawn, so that a size from the server cannot make
+  /// the emulator take more memory than a phone has; a real terminal is
+  /// smaller.
+  static const maxCols = 1000;
+  static const maxRows = 500;
+
+  /// Whether a grid of [cols] by [rows] can be drawn.
+  static bool fits(int cols, int rows) =>
+      cols >= 1 && rows >= 1 && cols <= maxCols && rows <= maxRows;
+
+  PaneSize? _fitSize() => switch (_size()) {
+    final s? when fits(s.cols, s.rows) => s,
+    _ => null,
+  };
 
   void _start() {
     if (!_running || _closed || view.value.gone || !canObserve) return;
     if (_runSize != null || _retry != null) return;
     final opener = _opener()!;
-    final size = _size()!;
+    final size = _fitSize()!;
     _runSize = size;
     unawaited(_observe(opener, size, ++_run));
   }
@@ -295,9 +312,8 @@ class PaneStream {
         ..resize(size.cols, size.rows)
         ..write('\x1b[0m\x1b[2J\x1b[H');
       // UTF-8 split across frames joins up.
-      final text = Utf8Decoder(allowMalformed: true).startChunkedConversion(
-        _TerminalSink(_terminal),
-      );
+      final text = Utf8Decoder(allowMalformed: true)
+          .startChunkedConversion(_TerminalSink(_terminal));
       await for (final record in channel.records) {
         if (!current()) return;
         switch (record) {
@@ -306,6 +322,9 @@ class PaneStream {
             text.add(bytes);
             _publish ??= Timer(Duration.zero, _draw);
           case ScreenResize(:final cols, :final rows):
+            if (!fits(cols, rows)) {
+              throw HerdrProtocolException('a grid of $cols by $rows');
+            }
             _terminal.resize(cols, rows);
           case final ScreenClosed c:
             closed = c;
@@ -329,7 +348,9 @@ class PaneStream {
     }
     if (frames == 0) {
       final why = '${failure ?? closed?.reason ?? 'no first frame'}';
-      debugPrint('shellherd: no screen stream for $paneId, reading it instead: $why');
+      debugPrint(
+        'shellherd: no screen stream for $paneId, reading it instead: $why',
+      );
       _why = why.trim().split('\n').first;
       unavailable.value = true;
       return;

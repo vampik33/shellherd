@@ -1563,12 +1563,24 @@ void main() {
       final reads = hc.count('terminal.read');
       hc.output('t1', ' there');
       await untilFound(tester, paneText('hello there'));
-      await settle(tester);
+      // Longer than the poller's longest wait between reads: a poller that
+      // ran would read in it.
+      await Future<void>.delayed(
+        PanePoller.defaultSlow + const Duration(milliseconds: 500),
+      );
+      await tester.pump();
       expect(hc.count('terminal.read'), reads, reason: 'no reads beside it');
 
       await tester.tap(find.byTooltip('Text view'));
       await untilFound(tester, paneText('hello'));
       await until(tester, () => hc.screens.single.detached, 'the detach');
+      // The positive control: the text view's poller reads.
+      final textReads = hc.count('terminal.read');
+      await until(
+        tester,
+        () => hc.count('terminal.read') > textReads,
+        'a read for the text view',
+      );
       await closeHc(tester);
     });
 

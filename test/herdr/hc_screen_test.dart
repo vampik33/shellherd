@@ -76,6 +76,20 @@ void main() {
     same.close();
   });
 
+  test('the grid and the first paint in the same read as the attach reply '
+      'are not lost', () async {
+    hc.oneRead = true;
+    for (final notices in [true, false]) {
+      hc.resizeNotices = notices;
+      final channel = await open(size: const PaneSize(100, 30));
+      final (got, _) = collect(channel);
+      await until(() => text(got).contains('hello'), 'the first paint');
+      final grid = got.first as ScreenResize;
+      expect((grid.cols, grid.rows), (80, 24), reason: 'notices: $notices');
+      channel.close();
+    }
+  });
+
   test('the output and the resizes follow, in order', () async {
     final channel = await open();
     final (got, _) = collect(channel);
@@ -206,6 +220,28 @@ void main() {
       hc.screens.last.close();
       await until(() => stream.view.value.gone, 'gone');
       expect(stream.unavailable.value, isFalse);
+    });
+
+    test(
+      'a grid too large to draw ends the stream, and is never drawn',
+      () async {
+        await until(() => shown().startsWith('hello'), 'the screen');
+        hc.screens.single.resize(PaneStream.maxCols + 1, 24);
+        hc.output('t1', ' more');
+        await until(() => hc.screens.length == 2, 'the next attach');
+        expect(shown(), isNot(contains('more')));
+        expect(shown().split('\n').first.length, 80);
+      },
+    );
+
+    test('a pane size too large to draw is not observed', () async {
+      stream.running = false;
+      size = const PaneSize(80, PaneStream.maxRows + 1);
+      changes.value++;
+      stream.running = true;
+      expect(stream.canObserve, isFalse);
+      size = const PaneSize(PaneStream.maxCols, PaneStream.maxRows);
+      expect(stream.canObserve, isTrue);
     });
 
     test('a core without framed mode reads the pane instead', () async {

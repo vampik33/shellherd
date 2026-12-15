@@ -117,8 +117,9 @@ class HcTerminal {
       foregroundPid: foreground == null
           ? null
           : jsonOptional<int>(foreground, 'pid'),
-      cols: jsonOptional<int>(j, 'cols'),
-      rows: jsonOptional<int>(j, 'rows'),
+      // Only for the live screen: a bad value leaves the terminal without.
+      cols: j['cols'] is int ? j['cols']! as int : null,
+      rows: j['rows'] is int ? j['rows']! as int : null,
     );
   }
 

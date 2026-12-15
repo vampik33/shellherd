@@ -213,6 +213,10 @@ class FakeHc {
   /// Whether an attach that asks for resize notices gets them.
   var resizeNotices = true;
 
+  /// Whether the attach reply, the grid and the first paint come in one
+  /// read, as they can over SSH.
+  var oneRead = false;
+
   /// The live screens attached, oldest first.
   final screens = <FakeHcScreen>[];
 
@@ -347,6 +351,7 @@ class FakeHc {
         );
         screens.add(s);
         final notices = resizeNotices && params['resize_notifications'] == true;
+        if (oneRead) c.hold();
         reply({
           'result': {
             'channel': 1,
@@ -359,6 +364,7 @@ class FakeHc {
         if (notices) s.resize(record['cols']! as int, record['rows']! as int);
         // The first paint: the screen as it is.
         s.data(utf8.encode('\x1b[H\x1b[2J${text.replaceAll('\n', '\r\n')}'));
+        c.release();
       }
     });
   }

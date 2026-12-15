@@ -123,21 +123,27 @@ class HcScreenChannel implements ScreenChannel {
     _write(
       encodeHcFrame(0, HcFrameKind.data, utf8.encode(jsonEncode(request))),
     );
-    final attached = await _reply(_attached.future, 'terminal.attach', timeout);
-    // Without resize notices, the grid is the terminal's at the attach.
-    if (attached['resize_notifications'] != true) {
-      if (attached['terminal']
-          case {'cols': final int cols, 'rows': final int rows}
-          when cols != _size.cols || rows != _size.rows) {
-        _add(ScreenResize(cols, rows));
-      }
-    }
-    _stream = switch (attached['channel']) {
+    await _reply(_attached.future, 'terminal.attach', timeout);
+  }
+
+  /// Takes the attach reply [result] as it comes: the frames after it in
+  /// the same read are the stream's already.
+  void _attachedBy(Map<String, Object?> result) {
+    final channel = switch (result['channel']) {
       final int c => c,
       _ => throw const HerdrProtocolException(
         'terminal.attach: no channel in the reply',
       ),
     };
+    // Without resize notices, the grid is the terminal's at the attach.
+    if (result['resize_notifications'] != true) {
+      if (result['terminal']
+          case {'cols': final int cols, 'rows': final int rows}
+          when cols != _size.cols || rows != _size.rows) {
+        _add(ScreenResize(cols, rows));
+      }
+    }
+    _stream = channel;
   }
 
   Future<Map<String, Object?>> _reply(
@@ -175,7 +181,13 @@ class HcScreenChannel implements ScreenChannel {
       final message = _json(frame.payload);
       // Only the attach is asked on channel 0.
       if (message['id'] == 2) {
-        _answer(_attached, 'terminal.attach', message);
+        try {
+          final result = _result('terminal.attach', message);
+          _attachedBy(result);
+          _attached.complete(result);
+        } on HerdrException catch (e) {
+          _attached.completeError(e);
+        }
       }
       return;
     }
