@@ -45,6 +45,7 @@ class ListActions {
     this.newAgent,
     this.closeSpace,
     this.closeAgent,
+    this.pinAgent,
   });
 
   static const none = ListActions();
@@ -55,9 +56,13 @@ class ListActions {
   final void Function(Workspace space, AgentKind agent)? newAgent;
   final void Function(Workspace space)? closeSpace;
   final void Function(Agent agent)? closeAgent;
+
+  /// Pins the agent, or unpins it with false.
+  final void Function(Agent agent, bool pinned)? pinAgent;
 }
 
-/// All agents of the session, the ones that need attention first.
+/// All agents of the session, the ones that need attention first, and
+/// pinned ones first in each group.
 class AgentsList extends StatelessWidget {
   const AgentsList(
     this.snapshot, {
@@ -119,15 +124,22 @@ List<Widget> _agentRows(
     since: a.since,
     asOf: asOf,
     selected: a.paneId == selected,
+    pinned: a.pinned,
     onTap: () => onOpen(a.paneId),
     menu: [
+      if (actions.pinAgent case final pin?)
+        (a.pinned ? 'Unpin' : 'Pin', () => pin(a, !a.pinned)),
       if (actions.closeAgent case final close?) ('Close agent', () => close(a)),
     ],
   );
 
   List<Widget> section(String title, List<AgentStatus> statuses) {
-    final agents = [
+    final group = [
       for (final s in statuses) ...snapshot.agents.where((a) => a.status == s),
+    ];
+    final agents = [
+      ...group.where((a) => a.pinned),
+      ...group.where((a) => !a.pinned),
     ];
     return agents.isEmpty
         ? const []
@@ -332,6 +344,7 @@ class _Row extends StatelessWidget {
     this.asOf,
     this.indent = 0,
     this.selected = false,
+    this.pinned = false,
     this.onTap,
     this.menu = const [],
   });
@@ -350,6 +363,9 @@ class _Row extends StatelessWidget {
   final DateTime? asOf;
   final int indent;
   final bool selected;
+
+  /// A pin after the title.
+  final bool pinned;
   final VoidCallback? onTap;
 
   /// Items of a menu at the end of the title line; none, no menu.
@@ -397,6 +413,15 @@ class _Row extends StatelessWidget {
                   ),
                 ),
               ),
+              if (pinned) ...[
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.push_pin,
+                  size: 12,
+                  color: Graphite.muted,
+                  semanticLabel: 'pinned',
+                ),
+              ],
               if (aside case final aside?) ...[
                 const SizedBox(width: 8),
                 Expanded(

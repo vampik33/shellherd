@@ -318,6 +318,22 @@ class _HerdrScreenState extends State<HerdrScreen> {
       newAgent: spaces ? _newAgent : null,
       closeSpace: spaces ? _closeSpace : null,
       closeAgent: (a) => _closeAgent(a.paneId, a.displayName),
+      pinAgent: control.canPin ? _pinAgent : null,
+    );
+  }
+
+  /// The menu can outlive its row: an agent that has quit, or another one
+  /// in its pane by then, is not pinned, since the pin stays on the pane.
+  Future<void> _pinAgent(Agent agent, bool pinned) async {
+    final name = agent.displayName;
+    final what = pinned ? 'pinned' : 'unpinned';
+    if (_agentIn(agent.paneId) != _who(agent)) {
+      _say('$name is no longer running there. Nothing was $what.');
+      return;
+    }
+    await _change(
+      (c) => c.pinAgent(agent.paneId, pinned: pinned),
+      failed: '$name was not $what',
     );
   }
 
@@ -393,9 +409,12 @@ class _HerdrScreenState extends State<HerdrScreen> {
   /// [Agent] has no ==: these fields tell one apart.
   (String?, String?, String?)? _agentIn(String paneId) =>
       switch (_link.snapshot.value?.agentIn(paneId)) {
-        final a? => (a.name, a.agent, a.displayAgent),
+        final a? => _who(a),
         null => null,
       };
+
+  static (String?, String?, String?) _who(Agent a) =>
+      (a.name, a.agent, a.displayAgent);
 
   /// Runs [change] over the live link and says why it [failed], if it
   /// did. True if it worked.

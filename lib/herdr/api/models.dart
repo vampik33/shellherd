@@ -225,6 +225,7 @@ class Agent {
     this.subAgent = false,
     this.blockedKind,
     this.since,
+    this.pinned = false,
   });
 
   factory Agent.fromJson(Map<String, Object?> j) => Agent(
@@ -240,6 +241,7 @@ class Agent {
     // the agent without.
     blockedKind: BlockedKind.fromWire(j[blockedKindField]),
     since: statusTime(j[statusMsField]),
+    pinned: jsonOptional<bool>(j, 'pinned') ?? false,
   );
 
   /// The fields of [blockedKind] and [since] in herdr-core's terminal and
@@ -251,6 +253,9 @@ class Agent {
   final String workspaceId;
   final String tabId;
   final AgentStatus status;
+
+  /// Pinned on some Herdr client: it goes first. herdr has no pins.
+  final bool pinned;
 
   /// Unique live agent name, if one was given.
   final String? name;

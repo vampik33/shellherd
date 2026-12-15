@@ -87,6 +87,12 @@ void main() {
       expect(control.canChangeSpaces, isTrue);
     });
 
+    test('has no pins', () {
+      expect(control.canPin, isFalse);
+      expect(() => control.pinAgent('w1:p1', pinned: true), throwsUnsupportedError);
+      expect(herdr.changes, isEmpty);
+    });
+
     test('makes a space without moving the focus, and nothing in it', () async {
       await control.createSpace(name: 'api', folder: '/srv/api');
       expectChanges(herdr.changes, [
@@ -633,6 +639,37 @@ void main() {
       hc.errors['terminal.kill'] = ['not_found'];
       await expectLater(
         HcSessionControl(client).closeAgent('t4'),
+        throwsA(isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found')),
+      );
+    });
+
+    test('an empty label is removed, as herdr-core removes it', () async {
+      final control = HcSessionControl(client);
+      await control.pinAgent('t1', pinned: true);
+      expect((await client.terminal('t1')).pinned, isTrue);
+      await control.pinAgent('t1', pinned: false);
+      expect((await client.terminal('t1')).labels, isNot(contains('herdr.pinned')));
+    });
+
+    test('pins and unpins with the herdr.pinned label, without the window', () async {
+      final control = HcSessionControl(client);
+      expect(control.canPin, isTrue);
+      await control.pinAgent('t1', pinned: true);
+      await withApp().pinAgent('t1', pinned: false);
+      expect(commands, isEmpty);
+      expect(
+        hc.requests.where((r) => r.$1 == 'terminal.label').map((r) => r.$2),
+        [
+          {'terminal': 't1', 'labels': {'herdr.pinned': '1'}},
+          {'terminal': 't1', 'labels': {'herdr.pinned': ''}},
+        ],
+      );
+    });
+
+    test('pinning a gone terminal is the error of a gone pane', () async {
+      hc.errors['terminal.label'] = ['not_found'];
+      await expectLater(
+        HcSessionControl(client).pinAgent('t4', pinned: true),
         throwsA(isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found')),
       );
     });

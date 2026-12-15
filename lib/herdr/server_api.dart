@@ -77,6 +77,10 @@ abstract interface class PaneApi {
 /// under its shared server herdr's Codex hook gives the session to the server's
 /// pane, not the new one (herdr #4649), and in the Herdr app no pid leads to
 /// it.
+///
+/// Pins are the Herdr app's `herdr.pinned` label, which every Herdr client
+/// shares (its labels.md): written through herdr-core, as the window's
+/// `terminal.pin` does, so they need no window. herdr has none.
 abstract interface class SessionControl {
   /// False where spaces cannot be made or closed, nor agents started; an
   /// agent can still be closed.
@@ -99,6 +103,12 @@ abstract interface class SessionControl {
 
   /// Closes the pane of the agent in [paneId], which ends the agent.
   Future<void> closeAgent(String paneId);
+
+  /// False where agents cannot be pinned.
+  bool get canPin;
+
+  /// Pins the agent in [paneId] first in the lists, or unpins it.
+  Future<void> pinAgent(String paneId, {required bool pinned});
 }
 
 /// herdr's name for the [agent] started in [paneId]: herdr's kind of it
@@ -179,6 +189,13 @@ class HerdrSessionControl implements SessionControl {
 
   @override
   Future<void> closeAgent(String paneId) => _client.paneClose(paneId);
+
+  @override
+  bool get canPin => false;
+
+  @override
+  Future<void> pinAgent(String paneId, {required bool pinned}) =>
+      throw UnsupportedError('herdr has no pins');
 
   /// Starts [agent] in [pane], a new one, and returns once the agent takes
   /// input. herdr answers the start before the agent runs, so a program
@@ -357,6 +374,13 @@ class HcSessionControl implements SessionControl {
     }
     await _client.kill(paneId);
   }
+
+  @override
+  bool get canPin => true;
+
+  @override
+  Future<void> pinAgent(String paneId, {required bool pinned}) =>
+      _client.label(paneId, {HcTerminal.pinnedLabel: pinned ? '1' : ''});
 }
 
 /// Keeps a copy of the session current over one link.

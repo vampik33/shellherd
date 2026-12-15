@@ -234,6 +234,7 @@ Map<String, Object?> savedSnapshotToJson(HerdrSnapshot s) => {
         'title': ?a.title,
         Agent.blockedKindField: ?a.blockedKind?.name,
         Agent.statusMsField: ?a.since?.millisecondsSinceEpoch,
+        if (a.pinned) 'pinned': true,
       },
   ],
 };

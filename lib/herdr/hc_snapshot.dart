@@ -103,6 +103,7 @@ HerdrSnapshot hcSnapshot(
             subAgent: t.parent?.isNotEmpty ?? false,
             blockedKind: t.status!.kind,
             since: t.since,
+            pinned: t.pinned,
           ),
     ],
   );

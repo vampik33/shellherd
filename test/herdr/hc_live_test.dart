@@ -78,6 +78,45 @@ Future<void> main() async {
       );
     });
 
+    test('a pin is the herdr.pinned label, and unpinning removes it', () async {
+      final agent = await client.run(['sh', '-c', HcTestSession.agentScript]);
+      final control = HcSessionControl(client);
+      await control.pinAgent(agent, pinned: true);
+      expect((await terminal(agent)).labels[HcTerminal.pinnedLabel], '1');
+      expect((await terminal(agent)).pinned, isTrue);
+      await control.pinAgent(agent, pinned: false);
+      final t = await terminal(agent);
+      expect(t.labels, isNot(contains(HcTerminal.pinnedLabel)));
+      expect(t.pinned, isFalse);
+      await expectLater(
+        control.pinAgent('t999', pinned: true),
+        throwsA(
+          isA<HerdrApiException>().having((e) => e.code, 'code', 'pane_not_found'),
+        ),
+      );
+    });
+
+    test('a pin and an unpin reach the cache by their labels event', () async {
+      final agent = await client.run(['sh', '-c', HcTestSession.agentScript]);
+      await client.writeLayout([agent]);
+      await HcPaneApi(client).submit(
+        agent,
+        HcTestSession.report('idle'),
+        toAgent: false,
+      );
+      final snapshots = <HerdrSnapshot>[];
+      final cache = HcCache(client, onSnapshot: snapshots.add);
+      addTearDown(cache.close);
+      await cache.start();
+      bool? pinned() => snapshots.last.agents.singleOrNull?.pinned;
+      await until(() => pinned() == false, 'the agent');
+      final control = HcSessionControl(client);
+      await control.pinAgent(agent, pinned: true);
+      await until(() => pinned() == true, 'the pin');
+      await control.pinAgent(agent, pinned: false);
+      await until(() => pinned() == false, 'the unpin');
+    });
+
     test('the events, applied to the terminals the subscription came with, '
         'give what terminal.list gives', () async {
       final subscription = await client.subscribe();
