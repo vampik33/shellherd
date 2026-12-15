@@ -213,8 +213,7 @@ ${env.isEmpty ? '' : 'SetEnv ${[for (final MapEntry(:key, :value) in env.entries
 
 /// [socket] with a [close] that never fails: a failed write fails [done] as
 /// well, which dartssh2 handles. dartssh2 closes on the server's EOF without
-/// waiting, so the same error from [close] would go unhandled, as
-/// `SshConnector`'s socket knows too.
+/// waiting, so the same error from [close] would go unhandled.
 class _QuietClose implements SSHSocket {
   _QuietClose(this._socket);
 
