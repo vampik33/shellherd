@@ -122,24 +122,36 @@ void main() {
 
     test('any name and folder arrive as they were typed', () async {
       await fakeApp('${dir.path}/bin/herdr-app');
-      bool has(String program) =>
-          Process.runSync('sh', ['-c', 'command -v $program']).exitCode == 0;
+      String? find(String program) {
+        final r = Process.runSync('sh', ['-c', 'command -v $program']);
+        return r.exitCode == 0 ? (r.stdout as String).trim() : null;
+      }
+
       final shells = [
-        'sh',
-        for (final s in ['dash', 'bash', 'fish'])
-          if (has(s)) s,
-        if (has('busybox')) 'busybox sh',
+        for (final s in ['sh', 'dash', 'bash', 'fish']) ?find(s),
+        if (find('busybox') case final path?) '$path sh',
       ];
+      // The shells run by their full paths with a PATH of the fake and sh
+      // alone: no run reaches a real herdr-app, also once tearDown deletes
+      // the fake.
+      await Link('${dir.path}/bin/sh').create(shells.first);
       final random = Random(11);
-      for (var i = 0; i < 60; i++) {
+      // A timeout does not stop this body: it stops at the test's end.
+      var ended = false;
+      addTearDown(() => ended = true);
+      for (var i = 0; i < 60 && !ended; i++) {
         final args = {'name': randomText(random), 'folder': randomText(random), 'focus': false};
-        for (final shell in shells) {
-          final r = await run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin:${Platform.environment['PATH']}');
+        Future<void> check(String shell) async {
+          final r = await run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin');
           expect(r.exitCode, 0, reason: '$shell: ${r.stdout}');
           final lines = const LineSplitter().convert(r.stdout as String);
           // The JSON has no raw newline: jsonEncode escapes it.
           expect(jsonDecode(lines[2]), args, reason: '$shell: ${jsonEncode(args)}');
         }
+
+        // Each run starts about four processes: 60 cases × 5 shells one
+        // after another near the test's 30 s on a loaded machine.
+        await Future.wait([for (final shell in shells) check(shell)]);
       }
     });
   });
