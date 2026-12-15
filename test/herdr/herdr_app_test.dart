@@ -131,15 +131,35 @@ void main() {
         if (has('busybox')) 'busybox sh',
       ];
       final random = Random(11);
-      for (var i = 0; i < 60; i++) {
-        final args = {'name': randomText(random), 'folder': randomText(random), 'focus': false};
-        for (final shell in shells) {
-          final r = await run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin:${Platform.environment['PATH']}');
-          expect(r.exitCode, 0, reason: '$shell: ${r.stdout}');
-          final lines = const LineSplitter().convert(r.stdout as String);
-          // The JSON has no raw newline: jsonEncode escapes it.
-          expect(jsonDecode(lines[2]), args, reason: '$shell: ${jsonEncode(args)}');
+      // The PATH goes on past the fake to find the shells, and so to any
+      // real herdr-app: a run must not start once tearDown deletes the
+      // fake, also after a timeout, which does not stop this body.
+      var ended = false;
+      final done = Completer<void>();
+      addTearDown(() {
+        ended = true;
+        return done.future;
+      });
+      try {
+        for (var i = 0; i < 60 && !ended; i++) {
+          final args = {'name': randomText(random), 'folder': randomText(random), 'focus': false};
+          // Each case starts about four processes: the shells run side by
+          // side, or 300 cases one after another near the test's 30 s
+          // under a loaded machine.
+          final results = await Future.wait([
+            for (final shell in shells)
+              run(herdrAppCommand('space.new', args), shell: shell, path: '${dir.path}/bin:${Platform.environment['PATH']}'),
+          ]);
+          for (final (j, r) in results.indexed) {
+            final shell = shells[j];
+            expect(r.exitCode, 0, reason: '$shell: ${r.stdout}');
+            final lines = const LineSplitter().convert(r.stdout as String);
+            // The JSON has no raw newline: jsonEncode escapes it.
+            expect(jsonDecode(lines[2]), args, reason: '$shell: ${jsonEncode(args)}');
+          }
         }
+      } finally {
+        done.complete();
       }
     });
   });
