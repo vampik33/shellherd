@@ -102,6 +102,10 @@ class FakeHerdr {
   /// [launch].
   final launches = <Map<String, Object?>>[];
 
+  /// Once [launches] is empty, `agent.get` fails with `agent_not_found`,
+  /// as herdr 0.9.5 does once it has dropped the name.
+  var launchGone = false;
+
   /// What `agent.get` answers once [launches] is empty: by default an agent
   /// that takes input.
   Map<String, Object?> launch = const {
@@ -236,6 +240,14 @@ class FakeHerdr {
         c.end();
       case 'agent.get':
         agentGets.add(params['target']);
+        if (launches.isEmpty && launchGone) {
+          c.reply({
+            'id': id,
+            'error': {'code': 'agent_not_found', 'message': 'fake'},
+          });
+          c.end();
+          return;
+        }
         c.reply({
           'id': id,
           'result': {

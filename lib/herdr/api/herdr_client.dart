@@ -131,9 +131,10 @@ class HerdrClient {
 
   /// Starts agent [kind] (such as `claude`) named [name] in [paneId], which
   /// must be at its shell prompt, with [args] after its program on the
-  /// command line. herdr answers once it has typed the command, before the
-  /// agent runs: [agentLaunch] tells how it goes. A pane whose shell is not
-  /// at its prompt yet fails with `agent_pane_busy`, and nothing is typed.
+  /// command line. herdr 0.9.5 answers once it has typed the command,
+  /// before the agent runs: [agentLaunch] tells how it goes. A pane whose
+  /// shell is not at its prompt yet fails with `agent_pane_busy`, and
+  /// nothing is typed.
   /// herdr drops the name of an agent that does not take input within
   /// [ready], unless it waits on a question.
   Future<void> agentStart(

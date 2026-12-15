@@ -290,7 +290,7 @@ class HerdrSnapshot {
 }
 
 /// How far an agent that herdr's `agent.start` launched has got, from
-/// `agent.get`.
+/// `agent.get` (herdr 0.9.5).
 class AgentLaunch {
   const AgentLaunch({
     required this.pending,

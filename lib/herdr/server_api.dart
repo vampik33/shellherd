@@ -129,6 +129,9 @@ class HerdrSessionControl implements SessionControl {
   final Duration launchPoll;
   final Duration launchGrace;
 
+  /// Failed asks in a row after which [_untilStarted] stops asking.
+  static const maxFailures = 3;
+
   /// How long a start is tried again while the new pane's shell is not at
   /// its prompt yet (`agent_pane_busy`), and how often.
   final Duration busyFor;
@@ -186,7 +189,9 @@ class HerdrSessionControl implements SessionControl {
       rethrow;
     }
     final failed = await _untilStarted(name);
-    if (failed == null || await _hasAgent(pane)) return;
+    // The start went through: a snapshot that fails leaves the pane, which
+    // may hold an agent that took input late.
+    if (failed == null || await _hasAgent(pane, unknown: true)) return;
     await _closeQuietly(pane);
     throw failed;
   }
@@ -212,27 +217,39 @@ class HerdrSessionControl implements SessionControl {
     }
   }
 
-  /// Follows the agent named [name] after its start. Null once it takes
-  /// input or waits on a question, and when herdr cannot be asked or has
-  /// not decided some time after its deadline: the agent may run. Else
-  /// why it did not start: it ended first, or herdr dropped its name.
+  /// Follows the agent named [name] after its start, as herdr 0.9.5 reports
+  /// it: `launch_pending` until it takes input (`interactive_ready`) or
+  /// waits on a question (`blocked`, still pending); the name dropped when
+  /// it ends first or at the deadline. Null once it takes input or waits,
+  /// and when herdr cannot be asked [maxFailures] times in a row or has not
+  /// decided some time after its deadline: the agent may run. Else why it
+  /// did not start.
   Future<HerdrApiException?> _untilStarted(String name) async {
     final waited = Stopwatch()..start();
+    var failures = 0;
     while (true) {
       final AgentLaunch launch;
       try {
         launch = await _client.agentLaunch(name);
+        failures = 0;
       } on HerdrApiException catch (e) {
-        if (e.code != 'agent_not_found') return null;
-        return const HerdrApiException(
-          'agent.start',
-          'agent_start_failed',
-          'the agent ended, or did not take input in time',
-        );
+        if (e.code == 'agent_not_found') {
+          return const HerdrApiException(
+            'agent.start',
+            'agent_start_failed',
+            'the agent ended, or did not take input in time',
+          );
+        }
+        if (++failures >= maxFailures) return null;
+        await Future<void>.delayed(launchPoll);
+        continue;
       } on HerdrException {
-        return null;
+        if (++failures >= maxFailures) return null;
+        await Future<void>.delayed(launchPoll);
+        continue;
       }
       if (launch.ready || launch.status == 'blocked') return null;
+      // herdr 0.9.5 drops the name instead; its CLI checks for this too.
       if (!launch.pending &&
           (launch.status == 'idle' || launch.status == 'done')) {
         return const HerdrApiException(
@@ -247,12 +264,13 @@ class HerdrSessionControl implements SessionControl {
   }
 
   /// `agent_not_ready` also comes for an agent that has quit to the shell.
-  /// False when the snapshot fails: the start's error is the one to tell.
-  Future<bool> _hasAgent(String pane) async {
+  /// [unknown] when the snapshot fails: false where the start's error is
+  /// the one to tell.
+  Future<bool> _hasAgent(String pane, {bool unknown = false}) async {
     try {
       return (await _client.snapshot()).agentIn(pane) != null;
     } on HerdrException {
-      return false;
+      return unknown;
     }
   }
 
