@@ -153,27 +153,31 @@ void main() {
   testWidgets('a pane that closes is not on the screen from the start of '
       'its close', (tester) async {
     final shown = <bool>[];
+    // The route's animation when the pane left the screen, noted at once: on
+    // the real clock a busy machine can finish the close before the test
+    // looks.
+    AnimationStatus? hiddenAt;
     await open(tester);
     final navigator = Navigator.of(tester.element(find.byType(PaneScreen)));
-    unawaited(
-      navigator.push(
-        MaterialPageRoute<void>(
-          builder: (_) => PaneScreen(
-            connection: connection,
-            paneId: 'w1:p1',
-            onShown: shown.add,
-            server: 'herdr',
-          ),
-        ),
+    late final MaterialPageRoute<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (_) => PaneScreen(
+        connection: connection,
+        paneId: 'w1:p1',
+        onShown: (s) {
+          shown.add(s);
+          if (!s) hiddenAt = route.animation!.status;
+        },
+        server: 'herdr',
       ),
     );
+    unawaited(navigator.push(route));
     await tester.pumpAndSettle();
     expect(shown, [true]);
     navigator.pop();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(find.byType(PaneScreen), findsNWidgets(2), reason: 'still closing');
     expect(shown, [true, false]);
+    expect(hiddenAt, AnimationStatus.reverse, reason: 'while still closing');
     await tester.pumpAndSettle();
     expect(find.byType(PaneScreen), findsOneWidget);
     expect(shown, [true, false], reason: 'no second false');
