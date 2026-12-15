@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
+import 'package:shellherd/herdr/pane_history.dart';
+import 'package:shellherd/herdr/pane_poller.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/herdr/ui/pane_screen.dart';
 import 'package:shellherd/herdr/ui/slash_menu.dart';
@@ -1540,6 +1542,49 @@ void main() {
         if (m == 'terminal.label') p,
     ];
 
+    testWidgets('the exact screen is live, at the terminal\'s grid, with no '
+        'reads beside it', (tester) async {
+      await openHc(tester);
+      await tester.tap(find.byTooltip('Exact screen'));
+      await until(tester, () => hc.screens.isNotEmpty, 'an attach');
+      expect(
+        (hc.screens.single.params['cols'], hc.screens.single.params['rows']),
+        (80, 24),
+      );
+      // The text view's last read also shows hello: wait for the stream.
+      await untilFound(tester, find.byTooltip('Live screen'));
+      await tester.tap(find.byTooltip('Live screen'));
+      await untilFound(
+        tester,
+        find.text(
+          'Live: the Herdr app sends each change of the screen as it '
+          'happens.',
+        ),
+      );
+      final reads = hc.count('terminal.read');
+      hc.output('t1', ' there');
+      await untilFound(tester, paneText('hello there'));
+      // Longer than the poller's longest wait between reads: a poller that
+      // ran would read in it.
+      await Future<void>.delayed(
+        PanePoller.defaultSlow + const Duration(milliseconds: 500),
+      );
+      await tester.pump();
+      expect(hc.count('terminal.read'), reads, reason: 'no reads beside it');
+
+      await tester.tap(find.byTooltip('Text view'));
+      await untilFound(tester, paneText('hello'));
+      await until(tester, () => hc.screens.single.detached, 'the detach');
+      // The positive control: the text view's poller reads.
+      final textReads = hc.count('terminal.read');
+      await until(
+        tester,
+        () => hc.count('terminal.read') > textReads,
+        'a read for the text view',
+      );
+      await closeHc(tester);
+    });
+
     testWidgets('a Claude Code agent shows its chat; a turn it finishes '
         'while the chat shows is marked seen', (tester) async {
       await openHc(tester, chat: true);
@@ -1559,7 +1604,7 @@ void main() {
       expect(labels().last['labels'], {'herdr.seen': '2'});
       final reads = hc.count('terminal.read');
       hc.update('t1', turn: 3);
-      hc.note('event');
+      hc.publish();
       await until(
         tester,
         () => labels().any((l) => (l['labels']! as Map)['herdr.seen'] == '3'),
@@ -1584,6 +1629,97 @@ void main() {
       await closeHc(tester);
     });
 
+    const busy = {'complete': false, 'how': 'screen', 'why': 'working'};
+    const later = 'Older lines load once the agent is idle. Tap to try again.';
+
+    testWidgets('the older lines of a busy program load once it is idle', (
+      tester,
+    ) async {
+      await openHc(tester);
+      int deeper() => [
+        for (final (m, p) in hc.requests)
+          if (m == 'terminal.read' && p['lines'] == historySteps.first) p,
+      ].length;
+      hc.historyRead = busy;
+      await untilFound(tester, find.text(later));
+      expect(deeper(), 0, reason: 'nothing asks while it is busy');
+      // A try while it is still busy says the same.
+      hc
+        ..holdReads = Completer()
+        ..holdReadsOver = PanePoller.historyLines;
+      await tester.tap(find.text(later));
+      await untilFound(tester, find.text('Loading older lines…'));
+      hc.holdReads!.complete();
+      hc.holdReads = null;
+      await untilGone(tester, find.text('Loading older lines…'));
+      expect(find.text(later), findsOneWidget);
+      expect(deeper(), 1);
+      // Idle again: the poll's read brings the history, which is short.
+      hc
+        ..historyRead = const {'complete': true, 'how': 'stitched'}
+        ..text = 'older line\nhello';
+      await untilFound(tester, paneText('older line'));
+      expect(find.text(later), findsNothing);
+      await closeHc(tester);
+    });
+
+    testWidgets('a busy screen redrawn as the program goes idle gives way to '
+        'the history read above it', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await openHc(tester);
+      final paneList = find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      hc
+        ..historyRead = busy
+        ..text = [for (var i = 0; i < 60; i++) 'busy $i'].join('\n');
+      await untilFound(tester, paneText('busy 59'));
+      await tester.scrollUntilVisible(
+        find.text(later),
+        300,
+        scrollable: paneList,
+      );
+      await untilStill(tester);
+      // The program goes idle and redraws its screen; the reader stays.
+      hc
+        ..historyRead = const {'complete': true, 'how': 'stitched'}
+        ..text = [
+          for (var i = 0; i < 100; i++) 'old $i',
+          for (var i = 0; i < 60; i++) 'idle $i',
+        ].join('\n');
+      final reads = hc.count('terminal.read');
+      await until(tester, () => hc.count('terminal.read') > reads, 'a poll');
+      expect(paneText('busy 0'), findsOneWidget);
+      await tester.tap(find.text(later));
+      await tester.scrollUntilVisible(
+        paneText('old 0'),
+        300,
+        scrollable: paneList,
+      );
+      expect(find.text('Older lines are not loaded.'), findsNothing);
+      expect(paneText('busy 0'), findsNothing);
+      await closeHc(tester);
+    });
+
+    testWidgets('input to a terminal that herdr-core calls unavailable may '
+        'have arrived', (tester) async {
+      await openHc(tester);
+      hc.errors['terminal.send'] = ['unavailable'];
+      await type(tester, 'precious');
+      await tester.tap(find.byTooltip('Send'));
+      await untilFound(
+        tester,
+        find.textContaining('may have taken your input anyway'),
+      );
+      expect(typed(tester), 'precious');
+      await closeHc(tester);
+    });
+
     testWidgets('a done agent on the screen is marked seen once', (
       tester,
     ) async {
@@ -1592,7 +1728,7 @@ void main() {
       expect(labels().single['labels'], {'herdr.seen': '2'});
       // The next turn finishes while it stays on the screen.
       hc.update('t1', turn: 3);
-      hc.note('event');
+      hc.publish();
       await until(tester, () => labels().length == 2, 'the next turn');
       expect(labels().last['labels'], {'herdr.seen': '3'});
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -1621,7 +1757,7 @@ void main() {
       await openHc(tester);
       await until(tester, () => labels().isNotEmpty, 'the seen label');
       hc.update('t1', labels: {'herdr.seen': '1'});
-      hc.note('event');
+      hc.publish();
       await until(
         tester,
         () => hcConnection.snapshot.value?.pane('t1')?.status == AgentStatus.done,
@@ -1631,7 +1767,7 @@ void main() {
       expect(labels(), hasLength(1));
       // Nor does it ask the core again on every change.
       final gets = hc.count('terminal.get');
-      hc.note('event');
+      hc.event('size', terminal: 't1', data: {'cols': 80, 'rows': 24});
       await settle(tester);
       expect(hc.count('terminal.get'), gets);
 
@@ -1679,7 +1815,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       hc.update('t1', turn: 3);
-      hc.note('event');
+      hc.publish();
       // A hidden app draws no frames: a pump would wait for one.
       await poll.until(
         () => hcConnection.snapshot.value?.pane('t1')?.status == AgentStatus.done,

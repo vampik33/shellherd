@@ -236,9 +236,11 @@ ScreenOpener sshScreenOpener(
   String socketPath, {
   Duration timeout = const Duration(seconds: 15),
 }) =>
-    (paneId, size) async => SshExecChannel(
-      await openExec(ssh, observeCommand(socketPath, paneId, size), timeout),
-      'terminal session observe',
+    (paneId, size) async => ObserveChannel(
+      SshExecChannel(
+        await openExec(ssh, observeCommand(socketPath, paneId, size), timeout),
+        'terminal session observe',
+      ),
     );
 
 /// Characters herdr uses in pane ids. Only these reach the command: a

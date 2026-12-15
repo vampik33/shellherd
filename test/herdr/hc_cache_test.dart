@@ -44,43 +44,134 @@ void main() {
     await client.close();
   });
 
-  test('subscribes first, then publishes the first snapshot', () async {
+  test('subscribes first, then reads the layout and publishes the '
+      'terminals the subscription came with', () async {
     await start();
-    expect(hc.methods.take(2), ['hello', 'events.subscribe']);
-    expect(hc.methods.skip(2).toSet(), {'terminal.list', 'doc.get'});
+    expect(hc.methods, ['hello', 'events.subscribe', 'doc.get']);
     expect(published.single.panes.single.id, 't1');
   });
 
-  test('a burst of events gives one new snapshot', () async {
+  test('a burst of events gives one new snapshot, and asks nothing', () async {
     await start();
-    hc.terminals = [...hc.terminals, hcTerminal('t2')];
-    hc.note('event');
-    hc.note('event');
-    hc.note('event');
+    hc.terminals = [
+      ...hc.terminals,
+      hcTerminal('t2', labels: {'herdr.space': 's1', 'herdr.tab': 'b1'}),
+    ];
+    hc.publish();
+    hc.event('title', terminal: 't1', data: {'title': 'vim'});
+    hc.event('foreground', terminal: 't1', data: null);
     await until(() => published.length == 2, 'a second snapshot');
-    await Future<void>.delayed(_settle);
-    expect(published, hasLength(2));
-    expect(hc.count('terminal.list'), 2);
+    expect(published.last.panes.map((p) => (p.id, p.title)), [
+      ('t1', 'vim'),
+      ('t2', null),
+    ]);
+    // An event after the burst: its snapshot is the next one.
+    hc.event('title', terminal: 't2', data: {'title': 'top'});
+    await until(() => published.last.pane('t2')?.title == 'top', 'the title');
+    expect(published, hasLength(3));
+    expect(hc.methods.skip(3), isEmpty, reason: 'no read');
   });
 
-  test('a fell-behind notice reads again; a heartbeat does not', () async {
+  test('an event changes the pane it names', () async {
     await start();
+    hc.event(
+      'status',
+      terminal: 't1',
+      data: {
+        'status': {'state': 'blocked', 'app': 'claude-code'},
+        'records': const <String, Object?>{},
+        'reported': true,
+        'status_ms': 5,
+      },
+    );
+    await until(
+      () => published.last.pane('t1')?.status == AgentStatus.blocked,
+      'the blocked agent',
+    );
+    expect(published.last.agents.single.paneId, 't1');
+    hc.event('status', terminal: 't1', data: {'status': null});
+    hc.event(
+      'finished',
+      terminal: 't1',
+      data: {
+        'reason': 'exited',
+        'exit_code': 0,
+        'signal': null,
+        'finished_ms': 9,
+      },
+    );
+    await until(() => published.last.panes.isEmpty, 'the pane gone');
+    expect(published.last.agents, isEmpty);
+  });
+
+  test('a change of the layout reads it again; another document, or one of '
+      'another machine, does not', () async {
+    await start();
+    hc.docChanged(name: 'notes');
+    hc.docChanged(machine: 'rohan');
+    // An event after them: its snapshot comes once they are applied.
+    hc.event('title', terminal: 't1', data: {'title': 'vim'});
+    await until(() => published.length == 2, 'the title');
+    expect(hc.count('doc.get'), 1);
+    hc.layout = {
+      'spaces': [
+        hcSpace('s1', [
+          hcTab('b1', ['t1'], name: 'build'),
+        ]),
+      ],
+    };
+    hc.docChanged();
+    await until(() => published.length == 3, 'a third snapshot');
+    expect(published.last.tabs.single.label, 'build');
+    expect(hc.count('doc.get'), 2);
+  });
+
+  test('a fell-behind notice brings the terminals and reads the layout '
+      'again; a heartbeat does neither', () async {
+    await start();
+    hc.terminals = [];
     hc.note('heartbeat');
-    await Future<void>.delayed(_settle);
-    expect(published, hasLength(1));
+    hc.event('title', terminal: 't1', data: {'title': 'vim'});
+    await until(() => published.length == 2, 'the title');
+    expect(published.last.panes.single.title, 'vim', reason: 't1 stays');
+    expect(hc.count('doc.get'), 1);
     hc.note('missed');
-    await until(() => published.length == 2, 'a second snapshot');
+    await until(() => published.length == 3, 'a third snapshot');
+    expect(published.last.panes, isEmpty);
+    expect(hc.count('doc.get'), 2);
+    expect(hc.count('terminal.list'), 0);
   });
 
   test('an event during a read brings another read', () async {
     await start();
-    final hold = hc.holdLists = Completer<void>();
-    hc.note('event');
-    await until(() => hc.count('terminal.list') == 2, 'the second read');
-    hc.note('event');
-    hc.holdLists = null;
+    final hold = hc.holdDocs = Completer<void>();
+    hc.docChanged();
+    await until(() => hc.count('doc.get') == 2, 'the second read');
+    hc.docChanged();
+    hc.holdDocs = null;
     hold.complete();
     await until(() => published.length == 3, 'a third snapshot');
+    expect(hc.count('doc.get'), 3);
+  });
+
+  test('an event during a read is in the snapshot after it', () async {
+    await start();
+    final hold = hc.holdDocs = Completer<void>();
+    hc.docChanged();
+    await until(() => hc.count('doc.get') == 2, 'the second read');
+    hc.event('title', terminal: 't1', data: {'title': 'vim'});
+    hc.holdDocs = null;
+    hold.complete();
+    await until(
+      () => published.last.pane('t1')?.title == 'vim',
+      'the new title',
+    );
+  });
+
+  test('an event that cannot be read loses the link', () async {
+    await start();
+    hc.event('title', terminal: 't1', data: 'vim');
+    expect(await cache.lost, isA<HerdrProtocolException>());
   });
 
   test('silence past stallAfter loses the link', () async {
@@ -129,12 +220,14 @@ void main() {
     () async {
       await client.close();
       client = await hc.connect(timeout: const Duration(milliseconds: 100));
-      hc.silent.add('terminal.list');
+      // The first sync reads the layout; the terminals come with the
+      // subscription.
+      hc.silent.add('doc.get');
       await expectLater(
         start(paused: ValueNotifier(true)),
         throwsA(isA<HerdrTimeoutException>()),
       );
-      expect(hc.count('terminal.list'), 1);
+      expect(hc.count('doc.get'), 1);
       expect(published, isEmpty);
     },
   );
@@ -143,8 +236,8 @@ void main() {
     await client.close();
     client = await hc.connect(timeout: const Duration(milliseconds: 100));
     await start();
-    hc.holdLists = Completer<void>();
-    hc.note('event');
+    hc.holdDocs = Completer<void>();
+    hc.docChanged();
     expect(await cache.lost, isA<HerdrTimeoutException>());
   });
 
@@ -156,19 +249,19 @@ void main() {
     await start(paused: paused);
     var lost = false;
     unawaited(cache.lost.then((_) => lost = true));
-    final hold = hc.holdLists = Completer<void>();
-    hc.note('event');
-    await until(() => hc.count('terminal.list') == 2, 'the read');
+    final hold = hc.holdDocs = Completer<void>();
+    hc.docChanged();
+    await until(() => hc.count('doc.get') == 2, 'the read');
     paused.value = true;
     // Past the read's deadline, as on a thaw.
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(lost, isFalse);
-    expect(hc.count('terminal.list'), 2, reason: 'no read while paused');
-    hc.holdLists = null;
+    expect(hc.count('doc.get'), 2, reason: 'no read while paused');
+    hc.holdDocs = null;
     hold.complete();
     paused.value = false;
     await until(() => published.length == 2, 'the read again');
-    expect(hc.count('terminal.list'), 3);
+    expect(hc.count('doc.get'), 3);
     expect(lost, isFalse);
   });
 
@@ -178,13 +271,13 @@ void main() {
     client = await hc.connect(timeout: const Duration(seconds: 1));
     final paused = ValueNotifier(false);
     await start(paused: paused);
-    final hold = hc.holdLists = Completer<void>();
-    hc.note('event');
+    final hold = hc.holdDocs = Completer<void>();
+    hc.docChanged();
     var lost = false;
     unawaited(cache.lost.then((_) => lost = true));
-    await until(() => hc.count('terminal.list') == 2, 'the read');
+    await until(() => hc.count('doc.get') == 2, 'the read');
     // Only that read is held.
-    hc.holdLists = null;
+    hc.holdDocs = null;
     paused
       ..value = true
       ..value = false;
@@ -219,19 +312,19 @@ void main() {
   test('a failed read loses the link', () async {
     await start();
     hc.errors['doc.get'] = ['unavailable'];
-    hc.note('event');
+    hc.docChanged();
     expect(await cache.lost, isA<HerdrApiException>());
   });
 
   test('a failed first read fails start', () async {
-    hc.errors['terminal.list'] = ['unavailable'];
+    hc.errors['doc.get'] = ['unavailable'];
     await expectLater(start(), throwsA(isA<HerdrApiException>()));
   });
 
   test('after close nothing is published', () async {
     await start();
     await cache.close();
-    hc.note('event');
+    hc.event('title', terminal: 't1', data: {'title': 'vim'});
     await Future<void>.delayed(_settle);
     expect(published, hasLength(1));
   });
@@ -296,6 +389,38 @@ void main() {
         await until(() => sessionOf('t1') == id2, 'the new session');
       },
     );
+
+    test('an agent that comes to the front gets its session', () async {
+      files[9] = id2;
+      cache = HcCache(
+        client,
+        onSnapshot: published.add,
+        debounce: const Duration(milliseconds: 5),
+        claudeSessions: lookup,
+        sessionRefresh: const Duration(minutes: 1),
+      );
+      await cache.start();
+      await until(() => sessionOf('t1') == id1, 'the first session');
+      hc.event(
+        'status',
+        terminal: 't2',
+        data: {
+          'status': {'state': 'idle', 'app': 'claude-code'},
+        },
+      );
+      hc.event(
+        'foreground',
+        terminal: 't2',
+        data: {
+          'pid': 9,
+          'name': 'claude',
+          'argv': ['claude'],
+          'cwd': '/home/u/work',
+        },
+      );
+      await until(() => sessionOf('t2') == id2, "the new agent's session");
+      expect(hc.count('terminal.list'), 0);
+    });
 
     test('a Claude Code pane without a usable pid does not stop the lookup '
         'of the others', () async {

@@ -24,6 +24,18 @@ enum AgentStatus {
   }
 }
 
+/// What a blocked agent waits for, when it says: herdr-core's
+/// `status.kind` (OSC 7501). herdr has none.
+enum BlockedKind {
+  permission,
+  question,
+  auth;
+
+  /// Maps a wire value; one this build does not know, or none, is null.
+  static BlockedKind? fromWire(Object? value) =>
+      value is String ? values.asNameMap()[value] : null;
+}
+
 enum ReadSource {
   visible('visible'),
   recent('recent'),
@@ -210,6 +222,9 @@ class Agent {
     this.agent,
     this.displayAgent,
     this.title,
+    this.subAgent = false,
+    this.blockedKind,
+    this.since,
   });
 
   factory Agent.fromJson(Map<String, Object?> j) => Agent(
@@ -221,7 +236,16 @@ class Agent {
     agent: jsonOptional<String>(j, 'agent'),
     displayAgent: jsonOptional<String>(j, 'display_agent'),
     title: jsonOptional<String>(j, 'title'),
+    // Only herdr-core has them, and the saved lists: a bad value leaves
+    // the agent without.
+    blockedKind: BlockedKind.fromWire(j[blockedKindField]),
+    since: statusTime(j[statusMsField]),
   );
+
+  /// The fields of [blockedKind] and [since] in herdr-core's terminal and
+  /// in the saved lists.
+  static const blockedKindField = 'blocked_kind';
+  static const statusMsField = 'status_ms';
 
   final String paneId;
   final String workspaceId;
@@ -233,6 +257,17 @@ class Agent {
   final String? agent;
   final String? displayAgent;
   final String? title;
+
+  /// Started by another agent, which it reports to: herdr-core's `parent`.
+  /// It does not notify, as in the Herdr app. herdr has none.
+  final bool subAgent;
+
+  /// What it waits for while [status] is blocked, when it says.
+  final BlockedKind? blockedKind;
+
+  /// When its program's status last changed: herdr-core's `status_ms`, by
+  /// the computer's clock. Null for herdr, and where the core does not say.
+  final DateTime? since;
 
   /// The best name there is for this agent.
   String get displayName => name ?? displayAgent ?? agent ?? 'agent';
@@ -289,6 +324,32 @@ class HerdrSnapshot {
       agents.where((a) => a.paneId == paneId).firstOrNull;
 }
 
+/// How far an agent that herdr's `agent.start` launched has got, from
+/// `agent.get` (herdr 0.9.5).
+class AgentLaunch {
+  const AgentLaunch({
+    required this.pending,
+    required this.status,
+    required this.ready,
+  });
+
+  factory AgentLaunch.fromJson(Map<String, Object?> j) => AgentLaunch(
+    pending: jsonOptional<bool>(j, 'launch_pending') ?? false,
+    status: jsonOptional<String>(j, 'agent_status'),
+    ready: jsonOptional<bool>(j, 'interactive_ready') ?? false,
+  );
+
+  /// herdr has not yet seen the agent take input, nor give up on it.
+  final bool pending;
+
+  /// `idle`, `working`, `blocked`, `done` or `unknown`; null when
+  /// herdr gives none.
+  final String? status;
+
+  /// The agent takes input.
+  final bool ready;
+}
+
 /// A size in terminal cells.
 class PaneSize {
   const PaneSize(this.cols, this.rows);
@@ -341,3 +402,13 @@ class HerdrEvent {
   final String kind;
   final Map<String, Object?> data;
 }
+
+/// [value], ms since the epoch, as a time; null unless a positive integer
+/// that a [DateTime] can hold.
+DateTime? statusTime(Object? value) =>
+    value is int && value > 0 && value <= _maxEpochMs
+    ? DateTime.fromMillisecondsSinceEpoch(value)
+    : null;
+
+/// The latest time a [DateTime] holds: 100,000,000 days after the epoch.
+const _maxEpochMs = 8640000000000000;

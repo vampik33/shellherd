@@ -11,6 +11,10 @@ enum EarlierLoad {
   /// As much as loads is loaded: no more is.
   capped,
 
+  /// Nothing loads them while the pane's program is busy: a try once it is
+  /// idle can.
+  later,
+
   /// Nothing can load them now, for example before the read found where
   /// its first line starts.
   none,

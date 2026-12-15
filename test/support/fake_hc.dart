@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:shellherd/herdr/api/hc_client.dart';
+import 'package:shellherd/herdr/api/hc_frames.dart';
 
 import 'fake_channel.dart';
 
@@ -38,6 +41,80 @@ Map<String, Object?> hcTerminal(
     'cwd': cwd,
   },
 };
+
+/// What the app reads of [t], to compare.
+Map<String, Object?> hcTerminalView(HcTerminal t) => {
+  'address': t.address,
+  'live': t.live,
+  'cwd': t.cwd,
+  'title': t.title,
+  'labels': t.labels,
+  'turn': t.turn,
+  'name': t.name,
+  'status': t.status == null
+      ? null
+      : [t.status!.state, t.status!.app, t.status!.msg, t.status!.kind?.name],
+  // The core's own: one seen here differs from a full read by its delay.
+  'status_ms': t.statusMs?.millisecondsSinceEpoch,
+  'parent': t.parent,
+  'pid': t.foregroundPid,
+};
+
+/// One screen a client attached to, on stream channel 1 of its
+/// connection.
+class FakeHcScreen {
+  FakeHcScreen._(this._c, this.terminal, this.params);
+
+  final FakeChannel _c;
+  final String terminal;
+
+  /// The params of its `terminal.attach`.
+  final Map<String, Object?> params;
+
+  /// The bytes sent, and the bytes the client gave credit for.
+  var sent = 0;
+  var credited = 0;
+
+  /// How many CREDIT frames came.
+  var credits = 0;
+
+  /// Whether the client sent CLOSE, or its connection closed.
+  bool get detached => _detached || _c.closed;
+  var _detached = false;
+
+  void got(HcFrame f) {
+    switch (f.kind) {
+      case HcFrameKind.credit:
+        credits++;
+        credited += ByteData.sublistView(f.payload).getUint32(0, Endian.little);
+      case HcFrameKind.close:
+        _detached = true;
+    }
+  }
+
+  void data(List<int> bytes) {
+    sent += bytes.length;
+    _c.replyRaw(encodeHcFrame(1, HcFrameKind.data, bytes));
+  }
+
+  void resize(int cols, int rows) {
+    final grid = ByteData(4)
+      ..setUint16(0, cols, Endian.little)
+      ..setUint16(2, rows, Endian.little);
+    _c.replyRaw(
+      encodeHcFrame(1, HcFrameKind.resize, grid.buffer.asUint8List()),
+    );
+  }
+
+  /// The core ends the stream, as when the program exits.
+  void close({String reason = 'exited'}) => _c.replyRaw(
+    encodeHcFrame(
+      1,
+      HcFrameKind.close,
+      utf8.encode(jsonEncode({'reason': reason, 'exit_code': 0})),
+    ),
+  );
+}
 
 /// One tab of the app's layout: a row of terminal panes.
 Map<String, Object?> hcTab(
@@ -106,11 +183,24 @@ class FakeHc {
   /// Error kinds to answer the next requests of a method with.
   final errors = <String, List<String>>{};
 
-  /// While set, `terminal.list` replies wait for it.
-  Completer<void>? holdLists;
+  /// The `hint` of each error kind, where it has one.
+  final hints = <String, String>{};
+
+  /// What `terminal.read` says besides its text when history is asked
+  /// for, as for a busy full-screen program:
+  /// `{'complete': false, 'how': 'screen', 'why': 'working'}`.
+  Map<String, Object?> historyRead = const {'complete': true, 'how': 'history'};
+
+  /// While set, `doc.get` replies wait for it.
+  Completer<void>? holdDocs;
 
   /// While set, `terminal.get` replies wait for it.
   Completer<void>? holdGets;
+
+  /// While set, replies to `terminal.read`s that ask for more than
+  /// [holdReadsOver] lines wait for it.
+  Completer<void>? holdReads;
+  var holdReadsOver = 0;
 
   /// While set, `terminal.send` replies wait for it, as for a person's
   /// draft on the PC.
@@ -118,6 +208,19 @@ class FakeHc {
 
   /// Methods that get no reply at all.
   final silent = <String>{};
+
+  /// Whether `hello` switches a connection to framed mode when asked.
+  var framed = true;
+
+  /// Whether an attach that asks for resize notices gets them.
+  var resizeNotices = true;
+
+  /// Whether the attach reply, the grid and the first paint come in one
+  /// read, as they can over SSH.
+  var oneRead = false;
+
+  /// The live screens attached, oldest first.
+  final screens = <FakeHcScreen>[];
 
   /// Changes terminal [address]: its [turn], and [labels] set over its
   /// own.
@@ -140,12 +243,133 @@ class FakeHc {
   Future<HcClient> connect({Duration timeout = const Duration(seconds: 2)}) =>
       HcClient.connect(dialer.call, timeout: timeout);
 
-  /// Sends a notification on the newest subscription.
-  void note(String method) => subscriptions.last.reply({
-    'jsonrpc': '2.0',
-    'method': method,
-    'params': {'seq': 1},
-  });
+  /// The `seq` of the last event.
+  var seq = 0;
+
+  /// Each terminal as the subscribers last heard of it, by address.
+  var _told = <String, String>{};
+
+  void _tell() => _told = {
+    for (final t in terminals) t['address']! as String: jsonEncode(t),
+  };
+
+  /// Sends a notification on the newest subscription: `heartbeat`, or
+  /// `missed` with the terminals now.
+  void note(String method) {
+    if (method == 'missed') _tell();
+    _notify(method, {
+      'seq': seq,
+      if (method == 'missed') 'terminals': [...terminals],
+    });
+  }
+
+  void _notify(String method, Map<String, Object?> params) => subscriptions.last
+      .reply({'jsonrpc': '2.0', 'method': method, 'params': params});
+
+  /// Sends the event [type] about [terminal] with [data], as the next in
+  /// sequence. The terminals stay as they are.
+  void event(String type, {String? terminal, Object? data, String? machine}) =>
+      _notify('event', {
+        'seq': ++seq,
+        'type': type,
+        'terminal': ?terminal,
+        'data': data,
+        'machine': ?machine,
+      });
+
+  /// Tells the subscribers how [terminals] changed since they last heard:
+  /// `created` with the whole record for a new or changed terminal, as
+  /// herdr-core sends it for one of a machine that comes back, and
+  /// `removed` for one that went.
+  void publish() {
+    final told = _told;
+    _tell();
+    for (final t in terminals) {
+      final address = t['address']! as String;
+      if (told[address] != _told[address]) {
+        event('created', terminal: address, data: t);
+      }
+    }
+    for (final address in told.keys) {
+      if (!_told.containsKey(address)) {
+        event('removed', terminal: address, data: const <String, Object?>{});
+      }
+    }
+  }
+
+  /// Tells the subscribers that the document [name] changed: by default
+  /// the layout.
+  void docChanged({String name = 'herdr-app', String? machine}) =>
+      event('doc', data: {'name': name, 'version': 2}, machine: machine);
+
+  /// Sends [ansi] as output of [terminal] to its screens.
+  void output(String terminal, String ansi) {
+    for (final s in screens.where((s) => s.terminal == terminal)) {
+      s.data(utf8.encode(ansi));
+    }
+  }
+
+  void _serveFrames(FakeChannel c) {
+    final decoder = HcFrameDecoder();
+    FakeHcScreen? screen;
+    c.rawWrites.listen((bytes) {
+      for (final f in decoder.add(bytes)) {
+        if (f.channel != 0) {
+          screen?.got(f);
+          continue;
+        }
+        final request = jsonDecode(utf8.decode(f.payload)) as Map;
+        final method = request['method']! as String;
+        final params = (request['params']! as Map).cast<String, Object?>();
+        methods.add(method);
+        requests.add((method, params));
+        void reply(Map<String, Object?> body) => c.replyRaw(
+          encodeHcFrame(
+            0,
+            HcFrameKind.data,
+            utf8.encode(
+              jsonEncode({'jsonrpc': '2.0', 'id': request['id'], ...body}),
+            ),
+          ),
+        );
+        final record = terminals
+            .where((t) => t['address'] == params['terminal'])
+            .firstOrNull;
+        if (record == null || record['state'] != 'live') {
+          final kind = record == null ? 'not_found' : 'finished';
+          reply({
+            'error': {
+              'code': -32000,
+              'message': kind,
+              'data': {'kind': kind},
+            },
+          });
+          continue;
+        }
+        final s = screen = FakeHcScreen._(
+          c,
+          record['address']! as String,
+          params,
+        );
+        screens.add(s);
+        final notices = resizeNotices && params['resize_notifications'] == true;
+        if (oneRead) c.hold();
+        reply({
+          'result': {
+            'channel': 1,
+            'terminal': record,
+            'resize_notifications': notices,
+            'automatic_input': false,
+            'size_control': false,
+          },
+        });
+        if (notices) s.resize(record['cols']! as int, record['rows']! as int);
+        // The first paint: the screen as it is.
+        s.data(utf8.encode('\x1b[H\x1b[2J${text.replaceAll('\n', '\r\n')}'));
+        c.release();
+      }
+    });
+  }
 
   void _serve(FakeChannel c) {
     var turn = Future<void>.value();
@@ -161,33 +385,50 @@ class FakeHc {
     methods.add(method);
     requests.add((method, params));
     if (silent.contains(method)) return;
+    void fail(String kind) => c.reply({
+      'jsonrpc': '2.0',
+      'id': id,
+      'error': {
+        'code': -32000,
+        'message': 'fake',
+        'data': {'kind': kind, 'hint': ?hints[kind]},
+      },
+    });
     final queued = errors[method];
     if (queued != null && queued.isNotEmpty) {
-      c.reply({
-        'jsonrpc': '2.0',
-        'id': id,
-        'error': {
-          'code': -32000,
-          'message': 'fake',
-          'data': {'kind': queued.removeAt(0)},
-        },
-      });
+      fail(queued.removeAt(0));
+      return;
+    }
+    // As herdr-core refuses a caller of another generation.
+    if (params['generation'] case final int g
+        when method == 'hello' && g != generation) {
+      hints['unsupported_generation'] ??=
+          'this core speaks generation $generation';
+      fail('unsupported_generation');
       return;
     }
     final Map<String, Object?> result;
     switch (method) {
       case 'hello':
+        final switching = framed && params['framed'] == true;
         result = {
           'generation': generation,
           'version': '0.1.20',
           'core': {'id': 'c', 'name': 'box'},
-          'framed': false,
+          'framed': switching,
           'methods': const <String>[],
-          'features': const <String>[],
+          'features': ['resize_notifications'],
         };
+        if (switching) {
+          // As herdr-core: frames after the reply.
+          c
+            ..reply({'jsonrpc': '2.0', 'id': id, 'result': result})
+            ..framed = true;
+          _serveFrames(c);
+          return;
+        }
       case 'terminal.list':
         final now = [...terminals];
-        await holdLists?.future;
         result = {'terminals': now, 'hidden_finished': 0};
       case 'terminal.get':
         await holdGets?.future;
@@ -195,9 +436,16 @@ class FakeHc {
           (t) => t['address'] == params['terminal'],
         );
       case 'doc.get':
+        await holdDocs?.future;
         result = {'value': layout, 'version': layout == null ? 0 : 1};
       case 'terminal.read':
-        result = {'text': text, 'complete': true, 'how': 'screen'};
+        final lines = params['lines'] as int? ?? 0;
+        if (lines > holdReadsOver) await holdReads?.future;
+        final history = lines > 0;
+        result = {
+          'text': text,
+          ...history ? historyRead : const {'complete': true, 'how': 'screen'},
+        };
       case 'terminal.keys':
         result = {'turn': 0};
       case 'terminal.label':
@@ -207,12 +455,25 @@ class FakeHc {
           labels: (params['labels']! as Map).cast<String, String>(),
         );
         result = terminals.singleWhere((t) => t['address'] == address);
+        // As herdr-core tells its subscribers.
+        if (subscriptions.isNotEmpty) {
+          _told[address] = jsonEncode(result);
+          event(
+            'labels',
+            terminal: address,
+            data: {'labels': result['labels']},
+          );
+        }
       case 'terminal.send':
         await holdSends?.future;
         result = {'turn': 0};
       case 'events.subscribe':
         subscriptions.add(c);
-        result = {'seq': 0, 'terminals': terminals};
+        _tell();
+        result = {
+          'seq': seq,
+          'terminals': [...terminals],
+        };
       default:
         result = {};
     }

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
+import 'package:shellherd/ssh/ssh_exec.dart';
 
 /// A [ScreenOpener] whose observers the test drives: it hands out a
 /// [FakeScreenChannel] per open and keeps them in [opened].
@@ -31,6 +32,19 @@ class FakeScreens {
   }
 }
 
+/// Its output, as an observer's exec.
+class _Exec implements ExecChannel {
+  _Exec(this._channel);
+
+  final FakeScreenChannel _channel;
+
+  @override
+  Stream<List<int>> get output => _channel.output;
+
+  @override
+  void close() => _channel.close();
+}
+
 /// One observer: the test writes its records, [PaneStream] reads them.
 class FakeScreenChannel implements ScreenChannel {
   FakeScreenChannel(this.paneId, this.size);
@@ -41,6 +55,8 @@ class FakeScreenChannel implements ScreenChannel {
   var closed = false;
 
   @override
+  Stream<ScreenRecord> get records => ObserveChannel(_Exec(this)).records;
+
   Stream<List<int>> get output => _output.stream;
 
   @override

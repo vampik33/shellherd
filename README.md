@@ -15,10 +15,11 @@ shellherd is an independent project and is not affiliated with herdr.
   the OpenSSH format), a password, or Tailscale SSH.
 - A terminal over SSH or mosh, with a bar of extra keys.
 - The agents of herdr or of the Herdr desktop app (herdr-core) and their
-  panes; a herdr pane's screen updates live as it changes.
+  panes; a pane's screen updates live as it changes.
 - A Claude Code or Codex agent in herdr or the Herdr app shows as a
   chat: its prompts, replies and tool calls, read from its transcript. Other panes show their text; scroll to its top to load older lines (herdr gives at
-  most 1000, the Herdr app up to 10,000). Thinking and tool calls are
+  most 1000, the Herdr app up to 10,000 of a shell's, and 1000 of a
+  full-screen program's, which it reads only while that program is idle). Thinking and tool calls are
   hidden until you show them with the switch in the chat's top bar; the
   app remembers your choice. A long conversation opens at its end; scroll
   up to load older messages.
@@ -35,15 +36,20 @@ shellherd is an independent project and is not affiliated with herdr.
 - Spaces and agents from the phone: make or close a space, start Claude Code
   or Codex in a new tab of a space, and close an agent. In the Herdr app, making or
   closing a space and starting an agent need its window open on the
-  computer, and the host on the default herdr-core session.
+  computer, and the host on the default herdr-core session. Closing an
+  agent works without it; with it, the agent's hidden sub-agents end too,
+  as when you close it on the computer.
 - A background service that notifies you when an agent is blocked or done.
+  In the Herdr app, the notification says what a blocked agent waits for
+  (permission, an answer or a sign-in), when the agent says, and the
+  agents list shows how long each agent has been in its state.
 
 ## Requirements
 
 - A phone with Android 7.0 or newer.
 - On each computer: an SSH server, and herdr or the Herdr desktop app.
-  The live pane screen needs herdr 0.9.5 or newer; older versions fall back
-  to re-reading the pane. In herdr the chat needs herdr's integration
+  The app needs herdr 0.7.2 or newer. Where herdr's live pane screen fails,
+  the app re-reads the pane instead. In herdr the chat needs herdr's integration
   for the agent (`herdr integration install claude`, or `codex`). In the
   Herdr app, Claude Code needs nothing more.
 - For Codex's chat, Codex must run without its background server, which
