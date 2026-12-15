@@ -60,10 +60,12 @@ void main() {
           // Only a blocked agent waits for something.
           {...hcTerminal('t6', status: blocked('permission', state: 'error')), 'status_ms': -1},
           hcTerminal('t7', status: blocked('question', state: 'working')),
+          // Past what a DateTime holds.
+          {...hcTerminal('t8', status: blocked('auth')), 'status_ms': 1 << 62},
         ],
         [
           hcSpace('s1', [
-            hcTab('b1', ['t1', 't2', 't3', 't4', 't5', 't6', 't7']),
+            hcTab('b1', ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8']),
           ]),
         ],
       );
@@ -75,10 +77,23 @@ void main() {
         ('t5', null),
         ('t6', null),
         ('t7', null),
+        ('t8', BlockedKind.auth),
       ]);
       expect(s.agents.first.since, DateTime.fromMillisecondsSinceEpoch(5000));
       expect(s.agents.skip(1).map((a) => a.since), everyElement(isNull));
       expect(s.agents[5].status, AgentStatus.blocked, reason: 'an error');
+    });
+
+    test('a saved agent whose time is past what a DateTime holds has none', () {
+      final a = Agent.fromJson({
+        'pane_id': 'w1:p1',
+        'workspace_id': 'w1',
+        'tab_id': 't1',
+        'agent_status': 'blocked',
+        Agent.statusMsField: 1 << 62,
+        Agent.blockedKindField: 'auth',
+      });
+      expect((a.since, a.blockedKind), (null, BlockedKind.auth));
     });
 
     test('spaces, tabs and panes follow the layout', () {

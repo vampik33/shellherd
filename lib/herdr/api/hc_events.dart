@@ -101,13 +101,17 @@ class HcTerminalEvents {
     };
     if (whole != null) {
       final record = {...whole};
-      // A label change brings the whole record, with the core's time of
-      // the status: the time seen here holds while the word does.
+      // A label change brings the whole record, whose time of the status
+      // can be older than the one known: that holds while the word does
+      // (herdr-app 0.1.21 `EventLines::apply`).
       final was = _records[address];
       if (type == 'labels' &&
-          was?[observedSinceField] != null &&
-          _word(was?['status']) == _word(record['status'])) {
-        record[observedSinceField] = was![observedSinceField];
+          was != null &&
+          _word(was['status']) == _word(record['status'])) {
+        if (statusTime(was[observedSinceField]) ?? statusTime(was['status_ms'])
+            case final since?) {
+          record[observedSinceField] = since.millisecondsSinceEpoch;
+        }
       }
       _records[address] = record;
       return (terminals: true, layout: false);

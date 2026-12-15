@@ -377,7 +377,12 @@ class HerdrEvent {
   final Map<String, Object?> data;
 }
 
-/// [value], ms since the epoch, as a time; null unless a positive integer.
-DateTime? statusTime(Object? value) => value is int && value > 0
+/// [value], ms since the epoch, as a time; null unless a positive integer
+/// that a [DateTime] can hold.
+DateTime? statusTime(Object? value) =>
+    value is int && value > 0 && value <= _maxEpochMs
     ? DateTime.fromMillisecondsSinceEpoch(value)
     : null;
+
+/// The latest time a [DateTime] holds: 100,000,000 days after the epoch.
+const _maxEpochMs = 8640000000000000;

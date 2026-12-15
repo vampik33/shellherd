@@ -20,6 +20,7 @@ class AgentAlert {
     required this.where,
     this.kind,
     this.message,
+    this.update = false,
   });
 
   final String paneId;
@@ -40,14 +41,32 @@ class AgentAlert {
   /// What the agent says it is doing, or its title (herdr): "Apply these
   /// changes?".
   final String? message;
+
+  /// Its notification is up already, and this changes only its words.
+  final bool update;
+
+  /// What the notification of this alert says, besides the host.
+  Object get words => (status, agent, where, kind, message);
+
+  AgentAlert asUpdate() => AgentAlert(
+    paneId: paneId,
+    status: status,
+    agent: agent,
+    where: where,
+    kind: kind,
+    message: message,
+    update: true,
+  );
 }
 
 /// The notifications to show and to take back, from the statuses [before]
 /// (pane id to status) to [now].
 ///
 /// An agent alerts when its status changes into one of [alertStatuses]. Its
-/// notification goes when it leaves them, or the agent goes away. A
-/// sub-agent ([Agent.subAgent]) never alerts: it counts as gone.
+/// notification goes when it leaves them, or the agent goes away. One that
+/// stays in the same of them is in `stay`, with what it says now: a
+/// blocked agent can come to ask something else. A sub-agent
+/// ([Agent.subAgent]) never alerts: it counts as gone.
 ///
 /// An agent that goes from working to idle alerts as done too: a finish
 /// nobody watched can come as idle. herdr 0.9.5 reports one in the active
@@ -57,13 +76,19 @@ class AgentAlert {
 /// the agent leaves idle or goes away, and turning done does not alert
 /// again (the Herdr app's idle can come before its turn goes up). The
 /// result holds the new set.
-({List<AgentAlert> show, List<String> cancel, Set<String> idleAlerts})
+({
+  List<AgentAlert> show,
+  List<AgentAlert> stay,
+  List<String> cancel,
+  Set<String> idleAlerts,
+})
 agentChanges(
   Map<String, AgentStatus> before,
   HerdrSnapshot now, {
   Set<String> idleAlerts = const {},
 }) {
   final show = <AgentAlert>[];
+  final stay = <AgentAlert>[];
   final current = <String>{};
   final idle = <String>{};
   for (final agent in now.agents) {
@@ -78,9 +103,11 @@ agentChanges(
     }
     if (!alertStatuses.contains(agent.status)) continue;
     current.add(agent.paneId);
-    if (was == agent.status || (stays && agent.status == AgentStatus.done)) {
+    if (was == agent.status) {
+      stay.add(_alert(now, agent, agent.status));
       continue;
     }
+    if (stays && agent.status == AgentStatus.done) continue;
     show.add(_alert(now, agent, agent.status));
   }
   final cancel = [
@@ -90,7 +117,7 @@ agentChanges(
           !idle.contains(paneId))
         paneId,
   ];
-  return (show: show, cancel: cancel, idleAlerts: idle);
+  return (show: show, stay: stay, cancel: cancel, idleAlerts: idle);
 }
 
 AgentAlert _alert(HerdrSnapshot s, Agent agent, AgentStatus status) =>
@@ -153,6 +180,10 @@ class AgentWatcher {
   /// The agents idle in the first snapshot and since: an earlier watcher
   /// may have left their done alert up.
   final _idleAtStart = <String>{};
+
+  /// The words of each alert this watcher showed, while it may be up: an
+  /// agent that stays blocked can say something else, which updates it.
+  final _words = <String, Object>{};
   String? _shown;
   Timer? _retry;
 
@@ -173,8 +204,15 @@ class AgentWatcher {
     if (paneId != null) _cancel(paneId);
   }
 
-  void _cancel(String paneId) =>
-      unawaited(_logged('cancel', notifier.cancel(host.id, paneId)));
+  void _cancel(String paneId) {
+    _words.remove(paneId);
+    unawaited(_logged('cancel', notifier.cancel(host.id, paneId)));
+  }
+
+  void _show(AgentAlert alert) {
+    _words[alert.paneId] = alert.words;
+    unawaited(_logged('show', notifier.show(host, alert)));
+  }
 
   /// Waits for [call]; a failure, as on a desktop with no notification
   /// server, is only logged.
@@ -227,9 +265,11 @@ class AgentWatcher {
       return true;
     });
     for (final alert in changes.show) {
-      if (alert.paneId != _shown) {
-        unawaited(_logged('show', notifier.show(host, alert)));
-      }
+      if (alert.paneId != _shown) _show(alert);
+    }
+    for (final alert in changes.stay) {
+      final words = _words[alert.paneId];
+      if (words != null && words != alert.words) _show(alert.asUpdate());
     }
   }
 

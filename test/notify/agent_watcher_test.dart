@@ -172,12 +172,11 @@ void main() {
         (blocked.kind, blocked.message),
         (BlockedKind.permission, 'Apply?'),
       );
-      expect(
-        agentChanges({
-          'w1:p1': AgentStatus.blocked,
-        }, snap('blocked', 'question')).show,
-        isEmpty,
-      );
+      final still = agentChanges({
+        'w1:p1': AgentStatus.blocked,
+      }, snap('blocked', 'question'));
+      expect(still.show, isEmpty);
+      expect(still.stay.single.kind, BlockedKind.question);
       final done = agentChanges({
         'w1:p1': AgentStatus.working,
       }, snap('done', 'permission')).show.single;
@@ -250,7 +249,12 @@ void main() {
     });
 
     group('a finish reported as idle', () {
-      ({List<AgentAlert> show, List<String> cancel, Set<String> idleAlerts})
+      ({
+        List<AgentAlert> show,
+        List<AgentAlert> stay,
+        List<String> cancel,
+        Set<String> idleAlerts,
+      })
       change(
         Map<String, AgentStatus> before,
         Map<String, String> now, {
@@ -396,6 +400,39 @@ void main() {
       // Another event with the same status.
       await nextSnapshot(pushEvent);
       expect(_shown(notifier), [('h', 'w1:p1', AgentStatus.blocked)]);
+    });
+
+    test('a blocked agent that comes to ask something else updates its '
+        'notification, without a new alert; the same words do nothing', () async {
+      await live();
+      links.change({'w1:p1': 'blocked'});
+      await until(() => notifier.shown.isNotEmpty, 'a notification');
+      void says(String kind, String title) {
+        links.opened.last.herdr
+          ..snapshotJson = fakeSnapshot(
+            workspaces: [fakeWorkspace('w1', 1, 'api', 'idle')],
+            tabs: [fakeTab('w1', 'main', 'idle')],
+            agents: [
+              fakeAgent('w1:p1', 'w1', 'blocked', {
+                'agent': 'claude',
+                'title': title,
+                'blocked_kind': kind,
+              }),
+            ],
+          )
+          ..push('pane_agent_status_changed');
+      }
+
+      await nextSnapshot(() => says('question', 'Which one?'));
+      expect(notifier.shown, hasLength(2));
+      final (_, update) = notifier.shown.last;
+      expect(
+        (update.update, update.kind, update.message),
+        (true, BlockedKind.question, 'Which one?'),
+      );
+      expect(notifier.shown.first.$2.update, isFalse);
+      await nextSnapshot(() => says('question', 'Which one?'));
+      expect(notifier.shown, hasLength(2));
     });
 
     test('takes the notification back when the agent works again', () async {
@@ -1020,6 +1057,10 @@ void main() {
         body: 'workbox · api › main · Apply these changes?',
       ));
       expect(alertText(host, alert(null, message: '  ')).body, 'workbox · api › main');
+      expect(
+        alertText(host, alert(null, message: 'x' * 500)).body,
+        'workbox · api › main · ${'x' * (maxAlertMessage - 1)}…',
+      );
       expect(
         alertText(host, alert(BlockedKind.question, status: AgentStatus.done)).title,
         'claude is done',

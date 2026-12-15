@@ -175,14 +175,44 @@ void main() {
     );
     expect(since(e), DateTime.fromMillisecondsSinceEpoch(9));
 
+    // A time past what a DateTime holds is none: the word stays the same,
+    // so the time known holds.
+    e.apply(
+      _event(20, 'labels', terminal: 't1', data: {
+        'labels': {'a': 'd'},
+        'record': {...hcTerminal('t1', status: {'state': 'idle'}), 'status_ms': 1 << 62},
+      }),
+    );
+    expect(since(e), DateTime.fromMillisecondsSinceEpoch(9));
+
     // An event that says: its time.
     e.apply(
-      _event(20, 'status', terminal: 't1', data: {
+      _event(21, 'status', terminal: 't1', data: {
         'status': {'state': 'blocked'},
         'status_ms': 12,
       }),
     );
     expect(since(e), DateTime.fromMillisecondsSinceEpoch(12));
+
+    // herdr-app 0.1.21's stale record: a label change's older time for the
+    // same word does not move it back.
+    e.apply(
+      _event(22, 'labels', terminal: 't1', data: {
+        'labels': {'a': 'e'},
+        'record': {...hcTerminal('t1', status: {'state': 'blocked'}), 'status_ms': 11},
+      }),
+    );
+    expect(since(e), DateTime.fromMillisecondsSinceEpoch(12));
+
+    // A status event whose time is past what a DateTime holds has none.
+    final at = DateTime.now().millisecondsSinceEpoch;
+    e.apply(
+      _event(23, 'status', terminal: 't1', data: {
+        'status': {'state': 'idle'},
+        'status_ms': 1 << 62,
+      }),
+    );
+    expect(since(e).millisecondsSinceEpoch, greaterThanOrEqualTo(at));
   });
 
   test(
