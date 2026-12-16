@@ -90,11 +90,18 @@ class FakeHcScreen {
     }
   }
 
+  /// The output sent so far, from the first paint on.
+  final _shown = <int>[];
+
   void data(List<int> bytes) {
     sent += bytes.length;
+    _shown.addAll(bytes);
     _c.replyRaw(encodeHcFrame(1, HcFrameKind.data, bytes));
   }
 
+  /// The grid notice; after the first paint, followed by a paint of the
+  /// screen at the new grid (CAN, then the output again), as herdr-core
+  /// does for an observer with resize notices.
   void resize(int cols, int rows) {
     final grid = ByteData(4)
       ..setUint16(0, cols, Endian.little)
@@ -102,6 +109,10 @@ class FakeHcScreen {
     _c.replyRaw(
       encodeHcFrame(1, HcFrameKind.resize, grid.buffer.asUint8List()),
     );
+    if (_shown.isEmpty) return;
+    final paint = [0x18, ..._shown];
+    _shown.clear();
+    data(paint);
   }
 
   /// The core ends the stream, as when the program exits.
