@@ -325,6 +325,7 @@ class PaneStream {
               throw HerdrProtocolException('a grid of $cols by $rows');
             }
             _terminal.resize(cols, rows);
+            if (frames > 0) _publish ??= Timer(Duration.zero, _draw);
           case final ScreenClosed c:
             closed = c;
         }

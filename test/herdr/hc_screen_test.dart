@@ -127,6 +127,27 @@ void main() {
     channel.close();
   });
 
+  test('a resize alone redraws an already visible pane', () async {
+    final changes = ValueNotifier(0);
+    final opener = hcScreenOpener(hc.dialer.call);
+    final pane = PaneStream(
+      () => opener,
+      't1',
+      () => const PaneSize(80, 24),
+      changes: changes,
+    )..running = true;
+    addTearDown(() {
+      pane.dispose();
+      changes.dispose();
+    });
+    String? firstRow() => pane.view.value.text?.split('\n').first;
+    await until(() => firstRow()?.startsWith('hello') ?? false, 'first paint');
+
+    hc.screens.single.resize(4, 24);
+    await until(() => firstRow() == 'hell', 'the resized first row');
+    expect(hc.screens, hasLength(1));
+  });
+
   test(
     'gives back credit in steps as it reads, never more than it got',
     () async {
