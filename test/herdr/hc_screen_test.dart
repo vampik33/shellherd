@@ -123,7 +123,11 @@ void main() {
     await until(() => text(got).endsWith('!'), 'the output');
     expect(text(got), endsWith('hello world!'));
     final after = got.sublist(got.lastIndexWhere((r) => r is ScreenResize));
-    expect(((after.first as ScreenResize).cols, text(after)), (120, '!'));
+    // The core paints the screen again at the new grid.
+    expect(((after.first as ScreenResize).cols, text(after)), (
+      120,
+      '\x18\x1b[H\x1b[2Jhello world!',
+    ));
     channel.close();
   });
 
@@ -232,6 +236,14 @@ void main() {
       hc.output('t1', '\r\n${'y' * 90}');
       await until(() => shown().contains('y' * 90), 'the wide line');
       expect(stream.unavailable.value, isFalse);
+    });
+
+    test('a narrower grid with no output after it shows at once, from the '
+        "core's paint", () async {
+      await until(() => shown().startsWith('hello'), 'the screen');
+      hc.screens.single.resize(4, 24);
+      await until(() => shown().split('\n').first == 'hell', 'the narrow row');
+      expect(hc.screens, hasLength(1));
     });
 
     test('attaches again after the core ends the stream; a terminal that '
