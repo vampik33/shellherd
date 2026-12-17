@@ -118,17 +118,36 @@ void main() {
     final (got, _) = collect(channel);
     await until(() => hc.screens.isNotEmpty, 'the attach');
     hc.output('t1', ' world');
-    hc.screens.single.resize(120, 40);
+    hc.screens.single.resize(120, 40, paint: 'hello world');
     hc.output('t1', '!');
     await until(() => text(got).endsWith('!'), 'the output');
-    expect(text(got), endsWith('hello world!'));
-    final after = got.sublist(got.lastIndexWhere((r) => r is ScreenResize));
-    // The core paints the screen again at the new grid.
-    expect(((after.first as ScreenResize).cols, text(after)), (
+    expect(got.map((r) => r is ScreenResize ? r.cols : text([r])), [
+      80,
+      '\x1b[H\x1b[2Jhello',
+      ' world',
       120,
-      '\x18\x1b[H\x1b[2Jhello world!',
-    ));
+      '\x18\x1b[H\x1b[2Jhello world',
+      '!',
+    ]);
     channel.close();
+  });
+
+  test('each resize sends a fresh paint, not the previous repaint', () async {
+    final channel = await open();
+    addTearDown(channel.close);
+    final (got, _) = collect(channel);
+    await until(() => text(got).endsWith('hello'), 'the first paint');
+    got.clear();
+    hc.screens.single
+      ..resize(40, 24, paint: 'narrow')
+      ..resize(60, 24, paint: 'wide');
+    await until(() => got.length >= 4, 'both resize paints');
+    expect(got.map((r) => r is ScreenResize ? r.cols : text([r])), [
+      40,
+      '\x18\x1b[H\x1b[2Jnarrow',
+      60,
+      '\x18\x1b[H\x1b[2Jwide',
+    ]);
   });
 
   test(
@@ -232,7 +251,7 @@ void main() {
         ..data(euro.sublist(0, 1))
         ..data(euro.sublist(1));
       await until(() => shown().startsWith('hello€'), 'the euro');
-      hc.screens.single.resize(100, 24);
+      hc.screens.single.resize(100, 24, paint: 'hello€');
       hc.output('t1', '\r\n${'y' * 90}');
       await until(() => shown().contains('y' * 90), 'the wide line');
       expect(stream.unavailable.value, isFalse);
@@ -241,8 +260,8 @@ void main() {
     test('a narrower grid with no output after it shows at once, from the '
         "core's paint", () async {
       await until(() => shown().startsWith('hello'), 'the screen');
-      hc.screens.single.resize(4, 24);
-      await until(() => shown().split('\n').first == 'hell', 'the narrow row');
+      hc.screens.single.resize(4, 24, paint: 'hell\no');
+      await until(() => shown().startsWith('hell\no   \n'), 'the narrow rows');
       expect(hc.screens, hasLength(1));
     });
 
@@ -261,7 +280,7 @@ void main() {
       'a grid too large to draw ends the stream, and is never drawn',
       () async {
         await until(() => shown().startsWith('hello'), 'the screen');
-        hc.screens.single.resize(PaneStream.maxCols + 1, 24);
+        hc.screens.single.resize(PaneStream.maxCols + 1, 24, paint: 'hello');
         hc.output('t1', ' more');
         await until(() => hc.screens.length == 2, 'the next attach');
         expect(shown(), isNot(contains('more')));
