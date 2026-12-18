@@ -45,6 +45,7 @@ Future<void> main() async {
       hc.terminals = [
         hcTerminal('t9', foreground: ['/bin/sh', '-i']),
       ];
+      hc.runForeground = ['/bin/sh', '-i'];
       final control = HcSessionControl(
         client,
         herdrApp: (command, args) async {
@@ -59,7 +60,7 @@ Future<void> main() async {
       );
       await control.closeSpace('sp1');
       await expectLater(
-        control.startAgent('sp1', AgentKind.claude),
+        control.startAgent('s1', AgentKind.claude),
         throwsA(isA<HerdrAppException>()),
       );
       await control.closeAgent('t1');

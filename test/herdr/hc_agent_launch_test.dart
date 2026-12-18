@@ -11,6 +11,19 @@ import 'package:shellherd/herdr/server_api.dart';
 void main() {
   late Directory home;
 
+  setUpAll(() {
+    // The missing-agent cases must not find a real one.
+    for (final agent in ['claude', 'codex']) {
+      final found = Process.runSync('sh', [
+        '-c',
+        'command -v $agent',
+      ], environment: {'PATH': '/usr/bin:/bin'}, includeParentEnvironment: false);
+      if (found.exitCode == 0) {
+        fail('$agent is on /usr/bin:/bin: a test would start the real one');
+      }
+    }
+  });
+
   setUp(() async {
     home = await Directory.systemTemp.createTemp("hc agent's home");
     final bin = Directory('${home.path}/agent bin')..createSync();
@@ -25,7 +38,9 @@ void main() {
       Process.runSync('chmod', ['+x', agent.path]);
     }
     const login = 'export HC_TEST_LOGIN=loaded\n';
-    const path = r'export PATH="$HOME/agent bin:$PATH"' '\n';
+    // Set, not prepended: a system profile can add directories (macOS's
+    // path_helper), where a real agent could be.
+    const path = r'export PATH="$HOME/agent bin:/usr/bin:/bin"' '\n';
     File('${home.path}/.profile').writeAsStringSync('$login$path');
     File('${home.path}/.bash_profile').writeAsStringSync('$login$path');
     File('${home.path}/.zprofile').writeAsStringSync('$login$path');
@@ -33,7 +48,7 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsStringSync(
         'set -gx HC_TEST_LOGIN loaded\n'
-        r'set -gx PATH "$HOME/agent bin" $PATH'
+        r'set -gx PATH "$HOME/agent bin" /usr/bin /bin'
         '\n',
       );
   });

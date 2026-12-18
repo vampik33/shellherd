@@ -543,9 +543,8 @@ void main() {
         if (method == 'terminal.run') params,
     ];
 
-    /// t9 running [argv], as the agent it started.
-    void agentRuns(List<String> argv) =>
-        hc.terminals = [...hc.terminals, hcTerminal('t9', foreground: argv)];
+    /// Starts run [argv] in front, as an agent that started.
+    void agentRuns(List<String> argv) => hc.runForeground = argv;
 
     test('starts Claude Code through herdr-core, in a terminal of the space '
         'that the window adopts, in its folder', () async {
@@ -570,24 +569,58 @@ void main() {
       expect(runs(), hasLength(1));
     });
 
-    test('a space the layout lacks, or one without a folder, starts in the '
-        "core's folder", () async {
+    test("a space without a folder starts in the core's folder; one that "
+        'only a live terminal brings yet, in that terminal\'s', () async {
       agentRuns(['claude']);
       hc.layout = {
         'spaces': [
           hcSpace('s2', [hcTab('b2', [])], folder: ''),
         ],
       };
+      hc.terminals = [
+        hcTerminal('t3', labels: {'herdr.space': 'new'}, cwd: '/srv/new'),
+      ];
       await withApp().startAgent('s2', AgentKind.claude);
-      await withApp().startAgent('adopted', AgentKind.claude);
-      hc.layout = null;
-      await withApp().startAgent('s1', AgentKind.claude);
-      expect([for (final r in runs()) (r['labels']! as Map)['herdr.space']], [
-        's2',
-        'adopted',
-        's1',
+      await withApp().startAgent('new', AgentKind.claude);
+      expect([for (final r in runs()) [r['labels'], r['cwd']]], [
+        [{'herdr.space': 's2', 'herdr.seen': '0'}, null],
+        [{'herdr.space': 'new', 'herdr.seen': '0'}, '/srv/new'],
       ]);
-      expect(runs().where((r) => r.containsKey('cwd')), isEmpty);
+    });
+
+    test('a space that is gone, or whose only terminal ended, starts '
+        'nothing: its label would bring it back', () async {
+      hc.terminals = [
+        hcTerminal('t3', labels: {'herdr.space': 'old'}, state: 'finished'),
+      ];
+      for (final space in ['gone', 'old']) {
+        await expectLater(
+          withApp().startAgent(space, AgentKind.claude),
+          throwsA(
+            isA<HerdrAppException>()
+                .having((e) => e.nothingRan, 'nothingRan', isTrue)
+                .having((e) => e.message, 'message', 'The space is no longer there.'),
+          ),
+          reason: space,
+        );
+      }
+      expect(runs(), isEmpty);
+    });
+
+    test('each start follows its own new terminal', () async {
+      agentRuns(['claude']);
+      await withApp().startAgent('s1', AgentKind.claude);
+      await withApp().startAgent('s1', AgentKind.claude);
+      final started = [
+        for (final t in hc.terminals)
+          if (t['address'] != 't1') t['address'],
+      ];
+      expect(started, ['t9', 't10']);
+      final followed = [
+        for (final (method, params) in hc.requests)
+          if (method == 'terminal.get') params['terminal'],
+      ];
+      expect(followed, ['t9', 't10']);
     });
 
     test('a layout that cannot be read starts nothing', () async {
@@ -794,7 +827,7 @@ void main() {
         hc.gets.addAll([t9(), t9(foreground: shellAgain)]);
         hc.text = 'bash: claude: command not found\n\n\$ ';
         await expectLater(
-          started().startAgent('sp1', AgentKind.claude),
+          started().startAgent('s1', AgentKind.claude),
           endedAtOnce(
             'Claude Code ended at once:\nbash: claude: command not found',
           ),
@@ -835,7 +868,7 @@ void main() {
           '~>',
         ].join('\n');
         await expectLater(
-          started().startAgent('sp1', AgentKind.claude),
+          started().startAgent('s1', AgentKind.claude),
           endedAtOnce('Claude Code ended at once:\nclaude: command not found'),
         );
       });
@@ -844,7 +877,7 @@ void main() {
         hc.gets.add(t9(foreground: shellAgain));
         hc.text = [for (var i = 1; i <= 8; i++) 'line $i', ''].join('\n');
         await expectLater(
-          started().startAgent('sp1', AgentKind.claude),
+          started().startAgent('s1', AgentKind.claude),
           endedAtOnce(
             'Claude Code ended at once:\nline 4\nline 5\nline 6\nline 7\nline 8',
           ),
@@ -857,7 +890,7 @@ void main() {
           hc.gets.add(t9(foreground: shellAgain));
           hc.errors['terminal.read'] = ['not_found'];
           await expectLater(
-            started().startAgent('sp1', AgentKind.claude),
+            started().startAgent('s1', AgentKind.claude),
             endedAtOnce('Claude Code ended at once.'),
           );
         },
@@ -867,17 +900,18 @@ void main() {
         hc.gets.add(t9(state: 'finished', foreground: null));
         hc.text = 'Exit code 1';
         await expectLater(
-          started().startAgent('sp1', AgentKind.claude),
+          started().startAgent('s1', AgentKind.claude),
           endedAtOnce('Claude Code ended at once:\nExit code 1'),
         );
-        // No t9 in the core: terminal.get is not_found.
+        // t10 gone at once: terminal.get is not_found.
+        hc.errors['terminal.get'] = ['not_found'];
         hc.errors['terminal.read'] = ['not_found'];
         await expectLater(
-          started().startAgent('sp1', AgentKind.claude),
+          started().startAgent('s1', AgentKind.claude),
           endedAtOnce('Claude Code ended at once.'),
         );
         expect(commands, isEmpty);
-        expect(kills(), ['t9', 't9']);
+        expect(kills(), ['t9', 't10']);
       });
 
       test('the agent in front is a start', () async {
@@ -888,7 +922,7 @@ void main() {
           t9(foreground: ['claude']),
           t9(foreground: shellAgain),
         ]);
-        await started().startAgent('sp1', AgentKind.claude);
+        await started().startAgent('s1', AgentKind.claude);
         expect(gets(), 4);
         expect(commands, isEmpty);
       });
@@ -899,14 +933,13 @@ void main() {
           t9(),
           t9(status: {'state': 'idle', 'app': 'claude-code'}),
         ]);
-        await started().startAgent('sp1', AgentKind.claude);
+        await started().startAgent('s1', AgentKind.claude);
         expect(gets(), 2);
       });
 
       test('no verdict by the deadline is a start', () async {
-        hc.terminals = [...hc.terminals, t9()];
         await started(startDeadline: Duration.zero)
-            .startAgent('sp1', AgentKind.claude);
+            .startAgent('s1', AgentKind.claude);
         expect(gets(), 1);
         expect(commands, isEmpty);
       });
@@ -914,14 +947,14 @@ void main() {
       test('reads that fail three times in a row end the wait as a start, '
           'fewer do not', () async {
         hc.errors['terminal.get'] = ['unavailable', 'timeout', 'unavailable'];
-        hc.terminals = [...hc.terminals, t9(foreground: shellAgain)];
-        await started().startAgent('sp1', AgentKind.claude);
+        hc.runForeground = shellAgain;
+        await started().startAgent('s1', AgentKind.claude);
         expect(gets(), HcSessionControl.maxFailures);
         expect(commands, isEmpty);
 
         hc.errors['terminal.get'] = ['unavailable', 'unavailable'];
         await expectLater(
-          started().startAgent('sp1', AgentKind.claude),
+          started().startAgent('s1', AgentKind.claude),
           throwsA(isA<HerdrAppException>()),
         );
       });
@@ -1019,7 +1052,7 @@ void main() {
         hc.text = 'claude: not found';
         hc.errors['terminal.kill'] = ['unavailable'];
         await expectLater(
-          started().startAgent('sp1', AgentKind.claude),
+          started().startAgent('s1', AgentKind.claude),
           endedAtOnce('Claude Code ended at once:\nclaude: not found'),
         );
         expect(kills(), ['t9']);

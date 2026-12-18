@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'api/hc_client.dart';
 import 'agent_kind.dart';
 import 'api/herdr_client.dart';
+import 'hc_snapshot.dart';
 import 'herdr_app.dart';
 
 /// What a read of a pane gave.
@@ -352,7 +353,9 @@ class HerdrSessionControl implements SessionControl {
 /// [herdrApp]; without that runner (a host on another hc session than the
 /// window's) they are not offered. An agent starts without the window:
 /// herdr-core runs it in a terminal labeled `herdr.space=<space>` (and
-/// `herdr.seen=0`, as the window's own starts), in the space's folder. A
+/// `herdr.seen=0`, as the window's own starts), in the space's folder (a
+/// space that only live terminals bring yet: its first one's), and only
+/// in a space the layout or those terminals still have. A
 /// Herdr window that shows the space adopts such a terminal as a new tab
 /// (its SKILL.md; window.rs `reconcile`, `adopt_layout`), also a window on
 /// another computer that has this one as a machine, where `herdr-app do`
@@ -431,9 +434,23 @@ class HcSessionControl implements SessionControl {
 
   @override
   Future<void> startAgent(String spaceId, AgentKind agent) async {
-    final layout = await _client.layout();
-    final folder =
-        layout.spaces.where((s) => s.id == spaceId).firstOrNull?.folder ?? '';
+    // As the lists show it now, with the spaces that live terminals bring
+    // before a window adopts them: one closed since the user picked it
+    // gets nothing, since its label would bring it back.
+    // Both on the way at once; Future.wait rethrows the first error as it is.
+    final terminals = _client.terminals();
+    final layout = (await Future.wait([_client.layout(), terminals])).first;
+    final space = withAdopted(layout as HcLayout, [
+      for (final t in await terminals)
+        if (t.live) t,
+    ]).spaces.where((s) => s.id == spaceId).firstOrNull;
+    if (space == null) {
+      throw const HerdrAppException(
+        'The space is no longer there.',
+        nothingRan: true,
+      );
+    }
+    final folder = space.folder;
     final terminal = await _client.start(
       hcAgentArgv(agent),
       cwd: folder.isEmpty ? null : folder,

@@ -825,7 +825,9 @@ Future<void> main() async {
         ..writeAsStringSync('#!/bin/sh\nexec sleep 30\n');
       Process.runSync('chmod', ['+x', claude.path]);
       File('${home.path}/.bash_profile').writeAsStringSync(
-        r'export PATH="$HOME/agent bin:$PATH"' '\n',
+        // Set, not prepended: a system profile can add directories, where a
+        // real agent could be.
+        r'export PATH="$HOME/agent bin:/usr/bin:/bin"' '\n',
       );
       const path = '/usr/bin:/bin';
       for (final agent in ['claude', 'codex']) {

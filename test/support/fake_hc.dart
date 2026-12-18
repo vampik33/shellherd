@@ -202,8 +202,9 @@ class FakeHc {
   /// `{'complete': false, 'how': 'screen', 'why': 'working'}`.
   Map<String, Object?> historyRead = const {'complete': true, 'how': 'history'};
 
-  /// The address `terminal.run` answers with.
-  var runAddress = 't9';
+  /// What runs in front in a terminal `terminal.run` starts; null: its
+  /// argv, as a launch that is still starting.
+  List<String>? runForeground;
 
   /// While set, `doc.get` replies wait for it.
   Completer<void>? holdDocs;
@@ -475,7 +476,20 @@ class FakeHc {
           ...history ? historyRead : const {'complete': true, 'how': 'screen'},
         };
       case 'terminal.run':
-        result = {'address': runAddress};
+        // As herdr-core: a new live terminal at the next free address, from
+        // t9, with the labels and folder asked for.
+        var n = 9;
+        while (terminals.any((t) => t['address'] == 't$n')) {
+          n++;
+        }
+        result = hcTerminal(
+          't$n',
+          labels: (params['labels'] as Map? ?? const {}).cast<String, String>(),
+          cwd: params['cwd'] as String? ?? '/home/u',
+          foreground:
+              runForeground ?? (params['argv']! as List).cast<String>(),
+        );
+        terminals = [...terminals, result];
       case 'terminal.keys':
         result = {'turn': 0};
       case 'terminal.label':
