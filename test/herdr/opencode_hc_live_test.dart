@@ -35,8 +35,7 @@ void main() {
   late Directory profile;
   late OpenCodeStub stub;
   late Map<String, String> env;
-  HcTestSession? core;
-  HcClient? client;
+  late HcClient client;
 
   /// Runs `opencode` with [args] in the profile.
   Future<ProcessResult> run(List<String> args) => Process.run(
@@ -82,8 +81,23 @@ void main() {
     if (leaked.isNotEmpty) {
       fail('${leaked.toList()} would reach the throwaway OpenCode');
     }
+    // Each resource's cleanup is registered once it exists, so a failed
+    // step of setUp, the test or another cleanup skips none of them; they
+    // run in reverse order.
     profile = await Directory.systemTemp.createTemp('opencode hc profile');
+    addTearDown(() => profile.delete(recursive: true));
+    addTearDown(
+      () => eventually(
+        () async => !_running(profile.path),
+        'no process of the profile left',
+        within: const Duration(seconds: 10),
+      ),
+    );
     stub = await OpenCodeStub.start();
+    addTearDown(() {
+      if (stub.hold case final hold? when !hold.isCompleted) hold.complete();
+      return stub.close();
+    });
     // OpenCode's data, config, cache, state and temporary files, and its
     // service's registration, go under the XDG roots and TMPDIR (opencode
     // v2.5.1 cli-rs local/src/paths.rs): all of them throwaway. Its TUI
@@ -110,32 +124,19 @@ void main() {
         'exec \'$opencode\' "\$@"\n',
       );
     Process.runSync('chmod', ['+x', '${profile.path}/logged/opencode']);
+    addTearDown(() => run(['service', 'stop']));
     final started = await run(['service', 'start']);
     expect(started.exitCode, 0, reason: '${started.stdout}${started.stderr}');
     expect(await serviceStatus(), startsWith('http'));
-    core = await HcTestSession.start(program: hc!, environment: env);
-    client = await core!.connect();
-  });
-
-  tearDown(() async {
-    if (skip != false) return;
-    if (stub.hold case final hold? when !hold.isCompleted) hold.complete();
-    final c = client;
-    if (c != null) {
-      for (final t in await c.terminals()) {
-        await c.request('terminal.kill', {'terminal': t.address});
+    final core = await HcTestSession.start(program: hc!, environment: env);
+    addTearDown(core.stop);
+    client = await core.connect();
+    addTearDown(client.close);
+    addTearDown(() async {
+      for (final t in await client.terminals()) {
+        await client.request('terminal.kill', {'terminal': t.address});
       }
-      await c.close();
-    }
-    await core?.stop();
-    await run(['service', 'stop']);
-    await stub.close();
-    await eventually(
-      () async => !_running(profile.path),
-      'no process of the profile left',
-      within: const Duration(seconds: 10),
-    );
-    await profile.delete(recursive: true);
+    });
   });
 
   test(
@@ -145,7 +146,7 @@ void main() {
     'no service',
     skip: skip,
     () async {
-      final c = client!;
+      final c = client;
       await c.writeLayout([]);
       await HcSessionControl(c).startAgent('s1', AgentProgram.opencode);
       final t = (await c.terminals()).single;
