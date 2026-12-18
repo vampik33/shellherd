@@ -600,6 +600,74 @@ void main() {
       await close(tester);
     });
 
+    final openCodeIn = _session(
+      names: const {'agent': 'opencode', 'cwd': '/work/api'},
+    );
+
+    testWidgets('in OpenCode, a slash offers its commands on the host, then '
+        'the TUI\'s own that run from the chat', (tester) async {
+      final asked = <(AgentKind, String?)>[];
+      await open(
+        tester,
+        session: openCodeIn,
+        slashCommands: (agent, cwd) async {
+          asked.add((agent, cwd));
+          return const [
+            SlashCommand('review', description: 'review changes'),
+            SlashCommand('mcp:prompt', description: 'An MCP prompt'),
+          ];
+        },
+      );
+      expect(find.byTooltip('Commands'), findsOneWidget);
+      await type(tester, '/');
+      await untilFound(tester, row('/review'));
+      expect(asked, [(AgentKind.opencode, '/work/api')]);
+      for (final shown in ['/mcp:prompt', '/new', '/compact']) {
+        expect(row(shown), findsOneWidget, reason: shown);
+      }
+      for (final hidden in ['/undo', '/redo', '/btw', '/exit', '/clear']) {
+        await type(tester, hidden);
+        expect(row(hidden), findsNothing, reason: hidden);
+      }
+      await type(tester, '/ren');
+      expect(row('/rename'), findsOneWidget);
+      expect(row('<title>'), findsOneWidget);
+      await type(tester, '/');
+      await tester.tap(row('/review'));
+      await tester.pump();
+      expect(typed(tester), '/review ');
+      await close(tester);
+    });
+
+    testWidgets('in OpenCode, one of its commands sent alone gets a space, '
+        'so that OpenCode runs it; anything else goes as typed', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        session: openCodeIn,
+        slashCommands: (_, _) async => const [SlashCommand('review')],
+      );
+      await type(tester, '/');
+      await untilFound(tester, row('/review'));
+      Future<String> send(String text) async {
+        final before = herdr().inputs.length;
+        await type(tester, text);
+        await tester.tap(find.widgetWithIcon(IconButton, Icons.arrow_upward));
+        await until(tester, () => herdr().inputs.length > before, 'the prompt');
+        final (method, params) = herdr().inputs.last;
+        expect(method, 'agent.prompt');
+        return params['text']! as String;
+      }
+
+      expect(await send('/review'), '/review ');
+      expect(await send('/review main'), '/review main');
+      expect(await send('/new'), '/new', reason: "the TUI's own runs as it is");
+      expect(await send('/nothing'), '/nothing');
+      expect(await send('review'), 'review');
+      await close(tester);
+    });
+
     testWidgets('a pane without Claude Code offers no commands', (
       tester,
     ) async {
@@ -1478,6 +1546,7 @@ void main() {
       bool failReads = false,
       bool chat = false,
       FakeOpenCode? openCode,
+      SlashCommandLookup? slashCommands,
     }) async {
       transcripts = FakeTranscripts();
       hc = FakeHc()
@@ -1516,6 +1585,7 @@ void main() {
                 ? (pids) async => {for (final p in pids) p: hcSession}
                 : null,
             openCode: openCode?.read,
+            slashCommands: slashCommands,
           );
         },
         backoff: (_) => const Duration(milliseconds: 50),
@@ -1624,6 +1694,39 @@ void main() {
       // Once it stops, the chat reads its last parts.
       await untilFound(tester, paneText('Fixed it.'));
       expect(server.calls.last.session, openCodeSession);
+      await closeHc(tester);
+    });
+
+    testWidgets('an OpenCode agent offers its commands; one sent alone gets '
+        'a space', (tester) async {
+      final server = FakeOpenCode()
+        ..add('fix the login bug')
+        ..add('Found it.', type: 'assistant');
+      final asked = <AgentKind>[];
+      await openHc(
+        tester,
+        openCode: server,
+        slashCommands: (agent, _) async {
+          asked.add(agent);
+          return const [SlashCommand('review', description: 'review changes')];
+        },
+      );
+      await untilFound(tester, paneText('Found it.'));
+      await tester.enterText(find.byType(TextField), '/');
+      await tester.pump();
+      await untilFound(tester, find.textContaining('/review'));
+      expect(asked, [AgentKind.opencode]);
+      expect(find.textContaining('/rename'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '/review');
+      await tester.pump();
+      await tester.tap(find.widgetWithIcon(IconButton, Icons.arrow_upward));
+      await until(
+        tester,
+        () => hc.requests.any((r) => r.$1 == 'terminal.send'),
+        'the prompt',
+      );
+      final (_, params) = hc.requests.lastWhere((r) => r.$1 == 'terminal.send');
+      expect(params['text'], '/review ');
       await closeHc(tester);
     });
 

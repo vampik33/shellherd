@@ -37,6 +37,19 @@
 /// plugins. Codex 0.171 has no custom prompts (`/prompts:` is gone); `/new` in
 /// a git repository and a bare `/review` open a picker, and a command Codex
 /// does not know stays in its composer, in front of the next message.
+///
+/// OpenCode's menu is its own list (`openCodeCommandsCommand`): its
+/// built-ins, its plugins', MCP prompts and the commands of its config
+/// files and `command` folders, then the TUI's own that run from the chat
+/// (`openCodeBuiltInSlashCommands`). It is read once per folder and link,
+/// as each read starts an OpenCode server (about 5 s, with the user's MCP
+/// servers, on a database of its own); a list that may lack commands still
+/// loading is read again a minute later.
+/// OpenCode 2.5.1 runs one of its own commands only with a space after the
+/// name: alone, its prompt's list of commands takes the Enter and only
+/// completes it. The menu puts the name with a space in the composer, and
+/// the pane screen adds the space to one typed alone. Skills are left out:
+/// typed as `@name`, OpenCode takes them as text and attaches none.
 library;
 
 import 'dart:async';
@@ -58,6 +71,7 @@ import 'package:yaml/yaml.dart';
 import '../../ssh/ssh_exec.dart';
 import '../agent_kind.dart';
 import 'chat_items.dart';
+import 'opencode_session.dart';
 import 'transcript_command.dart';
 
 /// A slash command that Claude Code or Codex takes, or a Codex skill, for
@@ -146,17 +160,31 @@ const codexBuiltInSlashCommands = [
   ),
 ];
 
+/// OpenCode's own commands (its TUI's, OpenCode 2.5.1) that run from the
+/// chat, as text pasted into its prompt. Left out: those that open a
+/// picker or a dialog, `/btw`, whose answer stays in an overlay until Esc
+/// on the computer, `/undo` and `/redo`, which put the prompt undone back
+/// in OpenCode's prompt, before the next message, and `/exit`.
+const openCodeBuiltInSlashCommands = [
+  SlashCommand('compact', description: 'Compact the session'),
+  SlashCommand('new', description: 'Start a new session'),
+  SlashCommand(
+    'rename',
+    description: 'Rename the session',
+    argumentHint: '<title>',
+  ),
+];
+
 /// The built-in commands of [agent] for the menu.
 List<SlashCommand> builtInSlashCommandsOf(AgentKind agent) => switch (agent) {
   AgentKind.claude => builtInSlashCommands,
   AgentKind.codex => codexBuiltInSlashCommands,
-  // No menu yet: see [menuQuery].
-  AgentKind.opencode => const [],
+  AgentKind.opencode => openCodeBuiltInSlashCommands,
 };
 
 /// Finds what [agent] offers in the directory cwd on the remote host, in
 /// the menu's order: Claude Code's custom commands, skills and plugin
-/// commands, or Codex's skills.
+/// commands, Codex's skills, or OpenCode's commands.
 typedef SlashCommandLookup = Future<List<SlashCommand>> Function(
   AgentKind agent,
   String? cwd,
@@ -994,6 +1022,162 @@ int _compareIdentifiers(String a, String b) {
   return xs.length.compareTo(ys.length);
 }
 
+/// Marks the line in front of OpenCode's reply in
+/// [openCodeCommandsCommand]'s output: the exit code of the read follows,
+/// then ` partial` where the list may lack commands still loading.
+const openCodeCommandsMarker = 'shellherd-opencode-commands ';
+
+/// Names OpenCode gives its commands: those of files in a subfolder have
+/// its name and a slash in front, MCP prompts the server's and a colon.
+final openCodeCommandName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,99}$');
+
+/// [openCodeCommandsMarker]'s line, at the start of the output or of a line.
+final _openCodeHead = RegExp(
+  '(?:^|\\n)${RegExp.escape(openCodeCommandsMarker)}([0-9]{1,9})( partial)?(?:\\n|\$)',
+);
+
+/// Prints [openCodeCommandsMarker]'s line, then OpenCode's own list of its
+/// commands in [cwd] (`GET /api/command`), as OpenCode 2.5.1 gives it to
+/// its TUI: its built-ins, its plugins', MCP prompts, and the commands of
+/// its config files and `command` folders.
+///
+/// A server of OpenCode's own answers that before its plugins are loaded,
+/// without theirs, so this starts one that stays (`opencode serve --stdio`,
+/// on 127.0.0.1 with a password of its own) and asks it
+/// (`opencode api --server`) once it lists plugins and no MCP server is
+/// still connecting, about 10 s at most, until two lists in a row are the
+/// same, as MCP prompts come in after their server connects. A list read
+/// before then is `partial`. The server gets a database of its own, in
+/// memory: one with the user's would run their automations that are due,
+/// and holds their sessions. So an MCP server that needs a sign-in
+/// OpenCode saved there adds no prompts. It starts the user's other MCP
+/// servers, as OpenCode does.
+///
+/// The server ends once its stdin closes, when this ends, and is killed
+/// [serverSeconds] after it starts all the same: a request to it that
+/// hangs keeps this running. Lines before the marker, one each wait, keep
+/// the read from going silent. Without `opencode` the exit code is 127,
+/// without a server 124.
+String openCodeCommandsCommand(
+  String? cwd, {
+  @visibleForTesting int serverSeconds = 45,
+}) {
+  final dir = usableSlashCwd(cwd);
+  final query = dir == null
+      ? ''
+      : '?${Uri.encodeQueryComponent('location[directory]')}='
+            '${Uri.encodeQueryComponent(dir)}';
+  final inner = [
+    ...findOpenCode('${openCodeCommandsMarker}127'),
+    r'd=$(mktemp -d) || exit 70',
+    r'''trap 'exec 3>&-; rm -rf "$d"' EXIT''',
+    r'mkfifo "$d/in" || exit 70',
+    r'OPENCODE_PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -dc 0-9a-f)',
+    'export OPENCODE_PASSWORD OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DB=:memory:',
+    r'cd "${1:-${TMPDIR:-/tmp}}" 2>/dev/null || cd "${TMPDIR:-/tmp}" || exit 70',
+    // The server and its deadline, which ends with it: by short sleeps,
+    // so that none stays long once the server ends.
+    '(',
+    r'  "$o" serve --stdio --port 0 <"$d/in" >"$d/out" 2>/dev/null &',
+    r'  s=$!',
+    '  (',
+    '    i=0',
+    '    while [ "\$i" -lt ${serverSeconds * 5} ]; do sleep 0.2; i=\$((i + 1)); done',
+    r'    kill "$s"',
+    '  ) &',
+    r'  k=$!',
+    r'  wait "$s"',
+    r'  kill "$k"',
+    ') >/dev/null 2>&1 &',
+    r'pid=$!',
+    // The server reads its stdin from here until this closes.
+    r'exec 3>"$d/in"',
+    'i=0',
+    'while :; do',
+    r'''  url=$(sed -n '/"url"/{s|^.*"url" *: *"||;s|".*$||;p;}' "$d/out" | head -n 1)''',
+    // Only a server on this computer's loopback.
+    r'  case $url in http://127.0.0.1:[0-9]*) ;; *) url= ;; esac',
+    r'  case $url in *[!0-9a-z:/.]*) url= ;; esac',
+    r'  [ -n "$url" ] && break',
+    r'  i=$((i + 1))',
+    r'  if [ "$i" -gt 100 ] || ! kill -0 "$pid" 2>/dev/null; then',
+    '    echo "${openCodeCommandsMarker}124"',
+    '    echo "opencode serve did not start"',
+    '    exit 0',
+    '  fi',
+    '  echo',
+    '  sleep 0.1',
+    'done',
+    'partial=',
+    'i=0',
+    'while :; do',
+    r'  p=$("$o" api --server "$url" GET "/api/plugin$2" 2>/dev/null)',
+    r'  m=$("$o" api --server "$url" GET "/api/mcp$2" 2>/dev/null)',
+    r'''  case $p in *'"data":[{'*) case $m in *'"status":"pending"'*) ;; *'"data":'*) break ;; esac ;; esac''',
+    r'  i=$((i + 1))',
+    r'''  if [ "$i" -ge 30 ]; then partial=' partial'; break; fi''',
+    '  echo',
+    '  sleep 0.2',
+    'done',
+    r'"$o" api --server "$url" GET "/api/command$2" >"$d/cmd" 2>&1',
+    r'c=$?',
+    'i=0',
+    r'while [ "$c" -eq 0 ]; do',
+    r'''  if [ "$i" -ge 10 ]; then partial=' partial'; break; fi''',
+    '  echo',
+    '  sleep 0.3',
+    r'  "$o" api --server "$url" GET "/api/command$2" >"$d/again" 2>&1',
+    r'  c=$?',
+    r'  cmp -s "$d/cmd" "$d/again" && break',
+    r'  mv "$d/again" "$d/cmd"',
+    r'  i=$((i + 1))',
+    'done',
+    'echo "$openCodeCommandsMarker\$c\$partial"',
+    'head -c $maxSlashOutput "\$d/cmd"',
+  ].join('\n');
+  return 'sh -c ${shQuote(inner)} sh ${shQuote(dir ?? '')} ${shQuote(query)}';
+}
+
+/// OpenCode's commands in [output], [openCodeCommandsCommand]'s, in its
+/// order. Throws [ExecFailed] with what OpenCode said when the read
+/// failed, [SlashCommandsIncomplete] with them for a `partial` list, and a
+/// [FormatException] for a reply that is no list. An entry that is no
+/// command with a name OpenCode takes is left out.
+List<SlashCommand> parseOpenCodeCommands(String output) {
+  final head = _openCodeHead.firstMatch(output);
+  if (head == null) throw const FormatException('no reply from the read');
+  final code = int.parse(head[1]!);
+  final partial = head[2] != null;
+  final body = output.substring(head.end);
+  if (code != 0) {
+    final said = body
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+    throw ExecFailed('opencode command read', code, _oneLine(said, 200));
+  }
+  if (_json(body) case {'data': final List<Object?> data}) {
+    final seen = <String>{};
+    final found = [
+      for (final c in data)
+        if (c case {'name': final String name}
+            when openCodeCommandName.hasMatch(name) && seen.add(name))
+          SlashCommand(
+            name,
+            description: switch (c['description']) {
+              final String d => _oneLine(d, 200),
+              _ => '',
+            },
+          ),
+    ];
+    if (partial) {
+      throw SlashCommandsIncomplete(found, 'OpenCode was still loading');
+    }
+    return found;
+  }
+  throw const FormatException('OpenCode did not reply with commands');
+}
+
 /// [script] run by `sh`, because the login shell can be fish, with [cwd]
 /// as its one argument when [usableSlashCwd] takes it.
 String _shWithCwd(String script, String? cwd) {
@@ -1682,15 +1866,19 @@ SlashCommandLookup sshSlashCommandLookup(
 SlashCommandLookup slashCommandLookupBy(
   Future<String> Function(String command) run,
 ) => (agent, cwd) async {
-  // No menu yet: see [menuQuery].
-  if (agent == AgentKind.opencode) return const [];
+  if (agent == AgentKind.opencode) {
+    // One read: one cut at the cap fails ([SlashReadCut]), as its JSON
+    // would not parse.
+    final out = await run(openCodeCommandsCommand(cwd));
+    return Isolate.run(_parse(agent, out, null));
+  }
   Object? incomplete;
   String out;
   try {
     out = await run(switch (agent) {
       AgentKind.claude => slashCommandsCommand(cwd),
       AgentKind.codex => codexSkillsCommand(cwd),
-      AgentKind.opencode => throw StateError('OpenCode has no lookup'),
+      AgentKind.opencode => throw StateError('read above'),
     });
   } on SlashReadCut catch (e) {
     out = _wholeRecords(e.output);
@@ -1757,14 +1945,13 @@ List<SlashCommand> Function() _parse(
 ) => switch (agent) {
   AgentKind.claude => () => parseSlashCommands(out, cwd: cwd),
   AgentKind.codex => () => parseCodexSkills(out),
-  AgentKind.opencode => () => const [],
+  AgentKind.opencode => () => parseOpenCodeCommands(out),
 };
 
 /// The query of the menu while [text] is a sign and a name being typed:
-/// a slash, or for Codex the `$` of a skill. Null for anything else, and
-/// for OpenCode, which has no menu yet.
+/// a slash, or for Codex the `$` of a skill. Null for anything else.
 ({String sign, String query})? menuQuery(String text, AgentKind agent) {
-  if (text.isEmpty || agent == AgentKind.opencode) return null;
+  if (text.isEmpty) return null;
   final sign = text[0];
   if (sign != '/' && (sign != r'$' || agent != AgentKind.codex)) return null;
   final query = text.substring(1);
@@ -1847,7 +2034,8 @@ typedef _Want = ({AgentKind agent, String? cwd});
 
 /// The commands that a lookup found, for one screen. Reads again when the
 /// menu wants them for another agent or directory, with another lookup (a
-/// new link), or after [maxAge]; one read at a time. One wanted for
+/// new link), or after [maxAge], but not OpenCode's after a read that did
+/// not fail: each read starts an OpenCode server; one read at a time. One wanted for
 /// another agent or directory while a read runs is read after it. A failed
 /// read keeps what was found before for the same agent and directory, and
 /// is tried again after [maxAge]. So does a [SlashCommandsIncomplete] one
@@ -1892,7 +2080,8 @@ class SlashCommands extends ChangeNotifier {
   bool get failed => _failed;
 
   /// Starts a read with [lookup] of [agent]'s commands unless the last one,
-  /// with [lookup], for [agent] and [cwd] is younger than [maxAge]. While a read runs, it
+  /// with [lookup], for [agent] and [cwd] is younger than [maxAge], or for
+  /// OpenCode did not fail. While a read runs, it
   /// keeps only the last [agent] and [cwd] wanted, to read after. Without
   /// [lookup], as with no link, it does nothing.
   void want(SlashCommandLookup? lookup, AgentKind agent, String? cwd) {
@@ -1906,7 +2095,8 @@ class SlashCommands extends ChangeNotifier {
     if (at != null &&
         _key == key &&
         identical(_lookup, lookup) &&
-        _now().difference(at) < maxAge) {
+        ((agent == AgentKind.opencode && !_failed) ||
+            _now().difference(at) < maxAge)) {
       return;
     }
     _loading = true;

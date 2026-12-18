@@ -13,9 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/opencode_session.dart';
+import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/herdr/transcript/transcript.dart';
 
 import '../support/opencode_stub.dart';
+import '../support/poll.dart';
 
 void main() {
   final available =
@@ -117,6 +119,78 @@ void main() {
   );
 
   test(
+    'the menu lists its commands as its TUI does: its own, its plugins\', '
+    'the user\'s and the project\'s; its server and MCP servers end after',
+    skip: available ? false : 'opencode is not on PATH',
+    () async {
+      final config = '${profile.path}/config/opencode';
+      final work = '${profile.path}/work';
+      final mcpLog = '${profile.path}/mcp.log';
+      File('$config/command/files.md')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('---\ndescription: user cmd\n---\nList files\n');
+      File('$work/.opencode/command/greet.md')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('---\ndescription: project cmd\n---\nSay hi\n');
+      // A stand-in MCP server with one prompt: it ends when its stdin
+      // closes, as one does.
+      final withMcp = (jsonDecode(stub.config) as Map<String, Object?>)
+        ..['mcp'] = {
+          'probe': {
+            'type': 'local',
+            'command': ['python3', '-I', '-c', _mcpServer, mcpLog],
+          },
+        };
+      File('$config/opencode.jsonc').writeAsStringSync(jsonEncode(withMcp));
+      final r = await Process.run(
+        'sh',
+        ['-c', openCodeCommandsCommand(work)],
+        environment: env,
+        includeParentEnvironment: false,
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final found = parseOpenCodeCommands(r.stdout as String);
+      final names = [for (final c in found) c.name];
+      expect(
+        names,
+        containsAll(['init', 'review', 'files', 'greet', 'probe:hello']),
+      );
+      expect(
+        found.firstWhere((c) => c.name == 'greet').description,
+        'project cmd',
+      );
+      expect(
+        [
+          for (final f in profile.listSync(recursive: true))
+            if (f.path.contains('.db')) f.path,
+        ],
+        isEmpty,
+        reason: "its server has no database of the profile's: it runs none "
+            'of its automations',
+      );
+      List<String> mcp() =>
+          File(mcpLog).existsSync() ? File(mcpLog).readAsLinesSync() : [];
+      await eventually(
+        () async => mcp().contains('started'),
+        'OpenCode to start the MCP server',
+      );
+      await eventually(
+        () async =>
+            mcp().where((l) => l == 'ended').length ==
+            mcp().where((l) => l == 'started').length,
+        'the MCP servers to end',
+        within: const Duration(seconds: 10),
+      );
+      await eventually(
+        () async => !_running(profile.path),
+        'no process of the profile left',
+        within: const Duration(seconds: 10),
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
     'a session it does not have fails with what OpenCode said',
     skip: available ? false : 'opencode is not on PATH',
     () async {
@@ -127,4 +201,52 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 1)),
   );
+}
+
+/// A stdio MCP server with the prompt `hello`, which logs `started` and
+/// `ended` to the file its first argument names.
+const _mcpServer = '''
+import json, sys
+log = open(sys.argv[1], "a", buffering=1)
+log.write("started\\n")
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if "id" not in m:
+        continue
+    method = m.get("method")
+    if method == "initialize":
+        r = {"protocolVersion": m["params"]["protocolVersion"],
+             "capabilities": {"prompts": {}, "tools": {}},
+             "serverInfo": {"name": "probe", "version": "1"}}
+    elif method == "prompts/list":
+        r = {"prompts": [{"name": "hello", "description": "Say hello"}]}
+    elif method == "tools/list":
+        r = {"tools": []}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"],
+                          "error": {"code": -32601, "message": method}}), flush=True)
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+log.write("ended\\n")
+''';
+
+/// Whether a process of this user runs with [marker] in its environment,
+/// as one started with the throwaway profile does.
+bool _running(String marker) {
+  for (final dir in Directory('/proc').listSync()) {
+    if (int.tryParse(dir.uri.pathSegments.where((s) => s.isNotEmpty).last) ==
+        null) {
+      continue;
+    }
+    try {
+      final environ = File('${dir.path}/environ').readAsStringSync();
+      if (environ.contains(marker)) return true;
+    } on FileSystemException {
+      // Another user's, or gone.
+    }
+  }
+  return false;
 }

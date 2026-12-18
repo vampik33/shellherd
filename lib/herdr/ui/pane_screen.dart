@@ -335,18 +335,11 @@ class _PaneScreenState extends State<PaneScreen> {
   /// any other agent, or none.
   AgentKind? get _chatAgent => _session?.kind ?? AgentKind.of(_pane?.agent);
 
-  /// [_chatAgent] when the composer offers its slash commands: OpenCode's
-  /// are not read yet.
-  AgentKind? get _menuAgent => switch (_chatAgent) {
-    AgentKind.opencode => null,
-    final agent => agent,
-  };
-
   /// Reads the host's slash commands while the menu shows, when they are
   /// not current. A terminal of another machine the Herdr app connects to
   /// (`machine/t7`) has its commands there: it gets only the built-ins.
   void _wantSlashCommands() {
-    final agent = _menuAgent;
+    final agent = _chatAgent;
     if (agent == null || menuQuery(_composer.text, agent) == null) return;
     if (widget.paneId.contains('/')) return;
     _slash.want(widget.connection.slashCommands, agent, _pane?.cwd);
@@ -545,7 +538,7 @@ class _PaneScreenState extends State<PaneScreen> {
       final toAgent = pane?.agent != null;
       final sent = await _guarded(
         () => _sender.prompt(
-          text,
+          _sendable(text),
           toAgent: toAgent,
           // Input before this one can take a while: the pane may have
           // closed, or an agent started or quit in it, since.
@@ -565,6 +558,20 @@ class _PaneScreenState extends State<PaneScreen> {
       if (!_composer.disposed) _composer.sending = false;
     }
   }
+
+  /// [text] as it goes to the agent. OpenCode runs one of its own commands
+  /// typed alone, such as `/review`, only with a space after it: without,
+  /// its prompt's list of commands takes the Enter and only completes it.
+  String _sendable(String text) {
+    if (_chatAgent != AgentKind.opencode) return text;
+    final name = _bareCommand.firstMatch(text)?[1];
+    if (name == null) return text;
+    final found = _slash.foundFor(AgentKind.opencode, _pane?.cwd);
+    return found.any((c) => c.name == name) ? '$text ' : text;
+  }
+
+  /// A command's name typed alone after its slash.
+  static final _bareCommand = RegExp(r'^/(\S+)$');
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -630,7 +637,7 @@ class _PaneScreenState extends State<PaneScreen> {
                 if (pane?.status == AgentStatus.blocked)
                   _Answers(onKey: _sendKey),
                 HerdrKeys(_paneKeys, onKey: _sendKey),
-                if (_menuAgent case final agent?) _slashMenu(agent),
+                if (_chatAgent case final agent?) _slashMenu(agent),
                 _composerRow(pane),
               ],
             ],
@@ -838,7 +845,7 @@ class _PaneScreenState extends State<PaneScreen> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (_menuAgent != null)
+        if (_chatAgent != null)
           ListenableBuilder(
             listenable: _composer,
             builder: (context, _) => IconButton(

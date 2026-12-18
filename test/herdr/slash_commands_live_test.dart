@@ -1,7 +1,8 @@
-/// Reads Claude Code's slash commands and Codex's skills over a real SSH
-/// connection to a throwaway sshd on 127.0.0.1, from a throwaway
-/// CLAUDE_CONFIG_DIR and CODEX_HOME, never the user's ~/.claude or
-/// ~/.codex. Skipped when `sshd` is missing.
+/// Reads Claude Code's slash commands, Codex's skills and OpenCode's
+/// commands over a real SSH connection to a throwaway sshd on 127.0.0.1,
+/// from a throwaway CLAUDE_CONFIG_DIR, CODEX_HOME and OpenCode profile,
+/// never the user's ~/.claude, ~/.codex or OpenCode's. Skipped when
+/// `sshd` is missing; the OpenCode test also when `opencode` is.
 /// Run alone with: flutter test test/herdr/slash_commands_live_test.dart
 @Tags(['sshd'])
 @Timeout(Duration(seconds: 60))
@@ -78,8 +79,23 @@ void main() {
           '[projects."$project/project"]\ntrust_level = "trusted"\n\n'
           '[[skills.config]]\nname = "off"\nenabled = false\n',
     );
+    put(
+      '${root.path}/opencode/config/opencode/command/files.md',
+      '---\ndescription: List files\n---\nList them\n',
+    );
+    put(
+      '${root.path}/project/.opencode/command/greet.md',
+      '---\ndescription: Greet\n---\nSay hi\n',
+    );
     sshd = startedSshd = await TestSshd.start(
-      env: {'CLAUDE_CONFIG_DIR': config, 'CODEX_HOME': codex},
+      env: {
+        'CLAUDE_CONFIG_DIR': config,
+        'CODEX_HOME': codex,
+        // OpenCode's data, config, cache and state: all throwaway.
+        for (final r in ['DATA', 'CONFIG', 'CACHE', 'STATE'])
+          'XDG_${r}_HOME': '${root.path}/opencode/${r.toLowerCase()}',
+        'OPENCODE_DISABLE_AUTOUPDATE': '1',
+      },
     );
     ssh = openSsh = await sshd.connect();
   });
@@ -118,6 +134,57 @@ void main() {
         SlashCommand('imagegen', description: 'Images', sign: r'$'),
         SlashCommand('tool:hello', description: 'Hello', sign: r'$'),
       ]);
+    },
+  );
+
+  final openCode = Process.runSync('sh', [
+    '-c',
+    r'command -v opencode || command -v "$HOME/.opencode/bin/opencode"',
+  ]);
+  test(
+    "finds OpenCode's own commands, the user's and the project's",
+    skip: skip ??
+        (openCode.exitCode == 0 ? false : 'opencode is not installed'),
+    () async {
+      final lookup = sshSlashCommandLookup(ssh);
+      final found = await lookup(AgentKind.opencode, '${root.path}/project');
+      final names = [for (final c in found) c.name];
+      expect(names, containsAll(['init', 'review', 'files', 'greet']));
+      expect(found.firstWhere((c) => c.name == 'greet').description, 'Greet');
+      expect(names, isNot(contains('new')), reason: "the TUI's are the app's");
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'the read ends with the script, not with the server it leaves to be '
+    'killed at its deadline',
+    skip: skip,
+    () async {
+      final bin = Directory('${root.path}/stand-in')..createSync();
+      final log = '${root.path}/stand-in.log';
+      // An OpenCode whose server ignores its stdin closing.
+      File('${bin.path}/opencode').writeAsStringSync('''
+#!/bin/sh
+case "\$1" in
+serve) echo "\$\$" >"$log"; echo '{"url":"http://127.0.0.1:4242"}'; exec sleep 60 </dev/null ;;
+api) case "\$5" in /api/plugin*) echo '{"data":[{"id":"p"}]}' ;; /api/mcp*) echo '{"data":[]}' ;; *) echo '{"data":[{"name":"review"}]}' ;; esac ;;
+esac
+''');
+      Process.runSync('chmod', ['+x', '${bin.path}/opencode']);
+      final own = await TestSshd.start(env: {'PATH': '${bin.path}:/usr/bin:/bin'});
+      addTearDown(own.stop);
+      final client = await own.connect();
+      addTearDown(client.close);
+      final watch = Stopwatch()..start();
+      expect(await sshSlashCommandLookup(client)(AgentKind.opencode, null), const [
+        SlashCommand('review'),
+      ]);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 4)));
+      final pid = File(log).readAsStringSync().trim();
+      addTearDown(() => Process.runSync('kill', [pid]));
+      // Killed 45 s after it started (the command's test covers that).
+      expect(Process.runSync('kill', ['-0', pid]).exitCode, 0);
     },
   );
 }

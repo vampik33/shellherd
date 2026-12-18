@@ -85,15 +85,7 @@ String openCodeMessagesCommand(
       '/api/session/$session/message?limit=$limit'
       '${cursor == null ? '' : '&cursor=$cursor'}';
   final inner = [
-    'o=',
-    r'for c in opencode "$HOME/.opencode/bin/opencode"; do',
-    r'  if command -v "$c" >/dev/null 2>&1; then o=$c; break; fi',
-    'done',
-    r'if [ -z "$o" ]; then',
-    '  echo "${openCodeMarker}127 0 plain"',
-    '  echo "opencode is not on the PATH or in ~/.opencode/bin"',
-    '  exit 0',
-    'fi',
+    ...findOpenCode('${openCodeMarker}127 0 plain'),
     r'cd "${TMPDIR:-/tmp}" || exit 70',
     r'f=$(mktemp) || exit 70',
     r'g=$(mktemp) || { rm -f "$f"; exit 70; }',
@@ -116,6 +108,21 @@ String openCodeMessagesCommand(
   ].join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
+
+/// Shell lines that set `o` to `opencode` on the PATH, else in
+/// `~/.opencode/bin`, where its installer puts it. Without one, they print
+/// [header], then why, and exit 0.
+List<String> findOpenCode(String header) => [
+  'o=',
+  r'for c in opencode "$HOME/.opencode/bin/opencode"; do',
+  r'  if command -v "$c" >/dev/null 2>&1; then o=$c; break; fi',
+  'done',
+  r'if [ -z "$o" ]; then',
+  '  echo "$header"',
+  '  echo "opencode is not on the PATH or in ~/.opencode/bin"',
+  '  exit 0',
+  'fi',
+];
 
 /// A read of OpenCode's messages failed: [message] says why, for the
 /// user. With [tooLarge], the page was over [maxOpenCodePage].

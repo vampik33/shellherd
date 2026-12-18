@@ -24,8 +24,8 @@ paths:
   Claude Code and Codex): the library doc comment of
   lib/herdr/transcript/agent_sessions.dart. Keep it current with a change
   there.
-- The composer's slash commands (Claude Code's and Codex's, plugins,
-  skills, which config counts): the library doc comment of
+- The composer's slash commands (Claude Code's, Codex's and OpenCode's,
+  plugins, skills, which config counts): the library doc comment of
   lib/herdr/transcript/slash_commands.dart. Keep it current with a change
   there.
 - Spaces and agents change through `SessionControl`
