@@ -74,7 +74,8 @@ void main() {
     /// gzip with [withGzip], and a stand-in `opencode` with [opencode]
     /// that logs its args, its folder and its update switch, prints
     /// [fixture] and exits [exit]; the stand-in goes in
-    /// `~/.opencode/bin` instead with [inHome].
+    /// `~/.opencode/bin` instead with [inHome]. Its `service status`
+    /// logs its update switch, prints [service] and exits [serviceExit].
     String bin(
       String shell, {
       bool withGzip = true,
@@ -83,6 +84,8 @@ void main() {
       int exit = 0,
       String? say,
       int? big,
+      String service = 'stopped',
+      int serviceExit = 0,
     }) {
       final bin = Directory('${dir.path}/bin')..createSync();
       for (final tool in ['head', 'wc', 'tr', 'mktemp', 'rm', 'cat', if (withGzip) 'gzip']) {
@@ -95,6 +98,10 @@ void main() {
             : bin.path;
         File('$at/opencode').writeAsStringSync(
             '#!/bin/sh\n'
+            'if [ "\$*" = "service status" ]; then\n'
+            '  echo "\$OPENCODE_DISABLE_AUTOUPDATE" > "${dir.path}/status"\n'
+            '  echo "$service"; exit $serviceExit\n'
+            'fi\n'
             'printf "%s\\n" "\$@" "\$(pwd)" "\$OPENCODE_DISABLE_AUTOUPDATE" > "${dir.path}/args"\n'
             '${big != null ? '${find('head')} -c $big /dev/zero' : say != null ? 'echo "$say"; exit $exit' : '/bin/cat "${dir.path}/page"; exit $exit'}\n',
           );
@@ -153,6 +160,42 @@ void main() {
         expect(Directory('${dir.path}/tmp').listSync(), isEmpty,
             reason: 'its temporary file is gone');
       });
+
+      test('under $name it reads through the background service when one '
+          'runs, without the update check', () async {
+        final out = await run(
+          bin(shell, service: 'http://127.0.0.1:4096'),
+          openCodeMessagesCommand(_session, limit: 5),
+        );
+        expect(openCodePageOf(out).messages, hasLength(4));
+        expect(File('${dir.path}/args').readAsLinesSync(), [
+          'api',
+          'GET',
+          '/api/session/$_session/message?limit=5',
+          File('${dir.path}/tmp').resolveSymbolicLinksSync(),
+          '1',
+        ]);
+        expect(File('${dir.path}/status').readAsLinesSync(), ['1']);
+      });
+
+      for (final (said, code) in [
+        ('stopped', 0),
+        ('', 0),
+        ('error: unknown command service', 1),
+      ]) {
+        test('under $name a status "$said" (exit $code) reads on a '
+            'private server, which starts no service', () async {
+          final out = await run(
+            bin(shell, service: said, serviceExit: code),
+            openCodeMessagesCommand(_session, limit: 5),
+          );
+          expect(openCodePageOf(out).messages, hasLength(4));
+          expect(
+            File('${dir.path}/args').readAsLinesSync().take(2),
+            ['api', '--standalone'],
+          );
+        });
+      }
 
       test('under $name without gzip it reads the page plain', () async {
         final out = await run(

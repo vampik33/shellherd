@@ -81,9 +81,10 @@ abstract interface class PaneApi {
 /// Herdr app runs an argv. Both come from `agentArgs`: Codex starts as
 /// `codex --no-daemon`, since under its shared server herdr's Codex hook
 /// gives the session to the server's pane, not the new one (herdr #4649),
-/// and in the Herdr app no pid leads to it. OpenCode starts as
-/// `opencode --standalone`, with a server of its own instead of its shared
-/// background service, for the same reason. The Herdr app runs an agent in
+/// and in the Herdr app no pid leads to it; the Herdr app starts it so too.
+/// OpenCode starts as plain `opencode`, on its shared background service,
+/// as herdr and the Herdr app start it: its TUI names the session it shows,
+/// to herdr's integration and in its status reports. The Herdr app runs an agent in
 /// the user's shell, which stays when the agent ends: a start there waits until herdr-core shows the agent,
 /// and one that ended at once fails ([HcSessionControl]).
 ///
@@ -134,13 +135,13 @@ String herdrAgentName(String paneId, AgentProgram agent) {
 /// program of its kind with them. Codex runs without its shared background
 /// server: under it, herdr's hook would give the session to the server's
 /// pane, not the new one, and in the Herdr app no terminal's pid would lead
-/// to the session's files (`codex_sessions.dart`). OpenCode runs with a
-/// server of its own, not its shared background service, for the same
-/// reason.
+/// to the session's files (`codex_sessions.dart`). OpenCode runs on its
+/// shared background service, as herdr and the Herdr app start it: its TUI
+/// names the session it shows (herdr's integration, its OSC 7501 records).
 List<String> agentArgs(AgentProgram agent) => switch (agent) {
   AgentProgram.claude => const [],
   AgentProgram.codex => const ['--no-daemon'],
-  AgentProgram.opencode => const ['--standalone'],
+  AgentProgram.opencode => const [],
 };
 
 /// The command the Herdr app runs for [agent]: its program, named as

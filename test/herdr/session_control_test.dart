@@ -147,7 +147,7 @@ void main() {
       ]);
     });
 
-    test('starts OpenCode as herdr kind opencode, with a server of its own', () async {
+    test('starts OpenCode as herdr kind opencode, on its background service', () async {
       await control.createSpace(name: 'api', agent: AgentProgram.opencode);
       herdr.newPane = 'w1:p7';
       await control.startAgent('w1', AgentProgram.opencode);
@@ -158,7 +158,6 @@ void main() {
             'pane_id': 'w9:p1',
             'name': 'opencode-w9-p1',
             'kind': 'opencode',
-            'args': ['--standalone'],
             'timeout_ms': 30000,
           },
         ),
@@ -168,7 +167,6 @@ void main() {
             'pane_id': 'w1:p7',
             'name': 'opencode-w1-p7',
             'kind': 'opencode',
-            'args': ['--standalone'],
             'timeout_ms': 30000,
           },
         ),
@@ -701,8 +699,8 @@ void main() {
       expect((runs().single['argv']! as List).skip(4), ['codex', '--no-daemon']);
     });
 
-    test('starts OpenCode with a server of its own', () async {
-      agentRuns(['opencode', '--standalone']);
+    test('starts OpenCode on its background service', () async {
+      agentRuns(['opencode']);
       await withApp().createSpace(name: 'api', agent: AgentProgram.opencode);
       await withApp().startAgent('s1', AgentProgram.opencode);
       expectChanges(commands, [
@@ -710,12 +708,12 @@ void main() {
           'space.new',
           {
             'name': 'api',
-            'argv': ['opencode', '--standalone'],
+            'argv': ['opencode'],
             'focus': false,
           },
         ),
       ]);
-      expect((runs().single['argv']! as List).skip(4), ['opencode', '--standalone']);
+      expect((runs().single['argv']! as List).skip(4), ['opencode']);
     });
 
     test("the window's refusal reaches the caller", () async {
