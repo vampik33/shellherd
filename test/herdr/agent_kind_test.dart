@@ -24,6 +24,21 @@ void main() {
     }
   });
 
+  test('the agents the app starts, by their names for people', () {
+    expect({for (final p in AgentProgram.values) p.name: p.label}, {
+      'claude': 'Claude Code',
+      'codex': 'Codex',
+      'opencode': 'OpenCode',
+    });
+  });
+
+  test('each kind with a chat is started by the program of its name', () {
+    for (final kind in AgentKind.values) {
+      expect(kind.program.name, kind.name);
+      expect(kind.label, kind.program.label);
+    }
+  });
+
   test('sessions are the same when kind and id are', () {
     const TranscriptSession a = (kind: AgentKind.claude, id: 's1');
     const TranscriptSession b = (kind: AgentKind.claude, id: 's1');

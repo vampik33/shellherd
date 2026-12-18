@@ -61,8 +61,8 @@ abstract interface class PaneApi {
   });
 }
 
-/// What the lists ask of the server: spaces and Claude Code or Codex agents, made
-/// and ended. Nothing moves the focus on the PC.
+/// What the lists ask of the server: spaces and Claude Code, Codex or
+/// OpenCode agents, made and ended. Nothing moves the focus on the PC.
 ///
 /// Errors are [HerdrException]s, and [HerdrAppException]s from the Herdr
 /// app's window.
@@ -77,12 +77,14 @@ abstract interface class PaneApi {
 /// answers before the agent runs, so a start follows the agent with
 /// `agent.get` until it takes input or waits on a question (a folder-trust
 /// one), and fails when it ends first. herdr starts an agent by its
-/// kind (`claude`, `codex`) with args after its program; the Herdr app runs an
-/// argv. Both come from `agentArgs`: Codex starts as `codex --no-daemon`, since
-/// under its shared server herdr's Codex hook gives the session to the server's
-/// pane, not the new one (herdr #4649), and in the Herdr app no pid leads to
-/// it. The Herdr app runs an agent in the user's shell, which stays when
-/// the agent ends: a start there waits until herdr-core shows the agent,
+/// kind (`claude`, `codex`, `opencode`) with args after its program; the
+/// Herdr app runs an argv. Both come from `agentArgs`: Codex starts as
+/// `codex --no-daemon`, since under its shared server herdr's Codex hook
+/// gives the session to the server's pane, not the new one (herdr #4649),
+/// and in the Herdr app no pid leads to it. OpenCode starts as
+/// `opencode --standalone`, with a server of its own instead of its shared
+/// background service, for the same reason. The Herdr app runs an agent in
+/// the user's shell, which stays when the agent ends: a start there waits until herdr-core shows the agent,
 /// and one that ended at once fails ([HcSessionControl]).
 ///
 /// Pins are the Herdr app's `herdr.pinned` label, which every Herdr client
@@ -99,14 +101,14 @@ abstract interface class SessionControl {
   Future<void> createSpace({
     required String name,
     String? folder,
-    AgentKind? agent,
+    AgentProgram? agent,
   });
 
   /// Closes [spaceId] and ends everything that runs in it.
   Future<void> closeSpace(String spaceId);
 
   /// Starts [agent] in a new tab of [spaceId].
-  Future<void> startAgent(String spaceId, AgentKind agent);
+  Future<void> startAgent(String spaceId, AgentProgram agent);
 
   /// Closes the pane of the agent in [paneId], which ends the agent.
   Future<void> closeAgent(String paneId);
@@ -119,10 +121,10 @@ abstract interface class SessionControl {
 }
 
 /// herdr's name for the [agent] started in [paneId]: herdr's kind of it
-/// (`claude-`, `codex-`) and the pane id in the letters herdr takes
+/// (`claude-`, `codex-`, `opencode-`) and the pane id in the letters herdr takes
 /// (a-z, 0-9, - and _, up to 32). Pane ids are unique among live panes, so
 /// the name is free.
-String herdrAgentName(String paneId, AgentKind agent) {
+String herdrAgentName(String paneId, AgentProgram agent) {
   final name =
       '${agent.name}-${paneId.toLowerCase().replaceAll(RegExp('[^a-z0-9_-]'), '-')}';
   return name.length > 32 ? name.substring(0, 32) : name;
@@ -132,15 +134,18 @@ String herdrAgentName(String paneId, AgentKind agent) {
 /// program of its kind with them. Codex runs without its shared background
 /// server: under it, herdr's hook would give the session to the server's
 /// pane, not the new one, and in the Herdr app no terminal's pid would lead
-/// to the session's files (`codex_sessions.dart`).
-List<String> agentArgs(AgentKind agent) => switch (agent) {
-  AgentKind.claude => const [],
-  AgentKind.codex => const ['--no-daemon'],
+/// to the session's files (`codex_sessions.dart`). OpenCode runs with a
+/// server of its own, not its shared background service, for the same
+/// reason.
+List<String> agentArgs(AgentProgram agent) => switch (agent) {
+  AgentProgram.claude => const [],
+  AgentProgram.codex => const ['--no-daemon'],
+  AgentProgram.opencode => const ['--standalone'],
 };
 
 /// The command the Herdr app runs for [agent]: its program, named as
 /// herdr's kind, and [agentArgs].
-List<String> agentArgv(AgentKind agent) => [agent.name, ...agentArgs(agent)];
+List<String> agentArgv(AgentProgram agent) => [agent.name, ...agentArgs(agent)];
 
 /// The argv herdr-core runs for [agent] ([agentArgv]) in a Herdr app space:
 /// the user's shell (`$SHELL`), with its login and interactive profiles,
@@ -148,7 +153,7 @@ List<String> agentArgv(AgentKind agent) => [agent.name, ...agentArgs(agent)];
 /// another machine (herdr-app remote_shell.rs `launch`, checked at
 /// herdr-app 11ca88f). A shell other than these runs it under `sh`, then
 /// takes over.
-List<String> hcAgentArgv(AgentKind agent) => [
+List<String> hcAgentArgv(AgentProgram agent) => [
   'sh',
   '-c',
   _hcLaunch,
@@ -199,7 +204,7 @@ class HerdrSessionControl implements SessionControl {
   Future<void> createSpace({
     required String name,
     String? folder,
-    AgentKind? agent,
+    AgentProgram? agent,
   }) async {
     final pane = await _client.workspaceCreate(
       label: name.isEmpty ? null : name,
@@ -212,7 +217,7 @@ class HerdrSessionControl implements SessionControl {
   Future<void> closeSpace(String spaceId) => _client.workspaceClose(spaceId);
 
   @override
-  Future<void> startAgent(String spaceId, AgentKind agent) async =>
+  Future<void> startAgent(String spaceId, AgentProgram agent) async =>
       _startIn(await _client.tabCreate(spaceId), agent);
 
   @override
@@ -236,7 +241,7 @@ class HerdrSessionControl implements SessionControl {
   /// it. On a failure the pane goes, so no shell is left where the agent
   /// should be; with it goes a tab or a workspace that has no other pane.
   /// The error thrown is the start's.
-  Future<void> _startIn(String pane, AgentKind agent) async {
+  Future<void> _startIn(String pane, AgentProgram agent) async {
     final name = herdrAgentName(pane, agent);
     try {
       await _startAtPrompt(pane, name, agent);
@@ -262,7 +267,11 @@ class HerdrSessionControl implements SessionControl {
   /// Starts the agent, again while the shell of the new pane is not at its
   /// prompt yet: herdr then refuses with `agent_pane_busy` and types
   /// nothing, so a second try cannot start a second agent.
-  Future<void> _startAtPrompt(String pane, String name, AgentKind agent) async {
+  Future<void> _startAtPrompt(
+    String pane,
+    String name,
+    AgentProgram agent,
+  ) async {
     final waited = Stopwatch()..start();
     while (true) {
       try {
@@ -408,7 +417,7 @@ class HcSessionControl implements SessionControl {
   Future<void> createSpace({
     required String name,
     String? folder,
-    AgentKind? agent,
+    AgentProgram? agent,
   }) async {
     final reply = await _app('space.new', {
       if (name.isNotEmpty) 'name': name,
@@ -424,7 +433,7 @@ class HcSessionControl implements SessionControl {
       _app('space.close', {'id': spaceId, 'confirmed': true});
 
   @override
-  Future<void> startAgent(String spaceId, AgentKind agent) async {
+  Future<void> startAgent(String spaceId, AgentProgram agent) async {
     // As the lists show it now, with the spaces that live terminals bring
     // before a window adopts them: one closed since the user picked it
     // gets nothing, since its label would bring it back.
@@ -476,7 +485,7 @@ class HcSessionControl implements SessionControl {
 
   /// Waits for [agent] in the terminal that [reply] names. If it ended,
   /// kills that terminal, the shell left in it, and throws.
-  Future<void> _follow(Map<String, Object?> reply, AgentKind agent) async {
+  Future<void> _follow(Map<String, Object?> reply, AgentProgram agent) async {
     if (reply['terminal'] case final String terminal) {
       final ended = await _ended(terminal, agentArgv(agent).first);
       if (ended == null) return;

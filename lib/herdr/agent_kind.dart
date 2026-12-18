@@ -4,6 +4,21 @@ import 'api/models.dart';
 /// herdr-core passes on as the terminal's `status.app`.
 const claudeCodeApp = 'claude-code';
 
+/// The agents the app starts in a space. Only those that are also an
+/// [AgentKind] get a chat.
+enum AgentProgram {
+  claude,
+  codex,
+  opencode;
+
+  /// The agent's name for people.
+  String get label => switch (this) {
+    claude => 'Claude Code',
+    codex => 'Codex',
+    opencode => 'OpenCode',
+  };
+}
+
 /// The agents whose own files the app reads, for the chat and the slash
 /// commands.
 enum AgentKind {
@@ -19,11 +34,14 @@ enum AgentKind {
     _ => null,
   };
 
-  /// The agent's name for people.
-  String get label => switch (this) {
-    claude => 'Claude Code',
-    codex => 'Codex',
+  /// The program that starts this agent.
+  AgentProgram get program => switch (this) {
+    claude => AgentProgram.claude,
+    codex => AgentProgram.codex,
   };
+
+  /// The agent's name for people.
+  String get label => program.label;
 }
 
 /// A session whose transcript the chat reads: the agent's kind and the

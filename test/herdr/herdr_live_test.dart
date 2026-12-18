@@ -15,6 +15,7 @@ import 'package:shellherd/herdr/pane_poller.dart';
 import 'package:shellherd/herdr/server_api.dart';
 
 import '../support/herdr_test_session.dart';
+import '../support/poll.dart';
 
 Future<void> main() async {
   final available = await HerdrTestSession.herdrAvailable();
@@ -74,16 +75,64 @@ Future<void> main() async {
         var snap = await herdr.client.snapshot();
         final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
 
-        await control.startAgent(ws, AgentKind.claude);
+        await control.startAgent(ws, AgentProgram.claude);
         snap = await herdr.client.snapshot();
         final agent = snap.agents.singleWhere((a) => a.workspaceId == ws);
-        expect(agent.name, herdrAgentName(agent.paneId, AgentKind.claude));
+        expect(agent.name, herdrAgentName(agent.paneId, AgentProgram.claude));
         expect(agent.paneId, isNot(first), reason: 'a tab of its own');
         expect(snap.tabs.where((t) => t.workspaceId == ws), hasLength(2));
 
         await control.closeAgent(agent.paneId);
         snap = await herdr.client.snapshot();
         expect(snap.agents.where((a) => a.workspaceId == ws), isEmpty);
+        await control.closeSpace(ws);
+      },
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    test(
+      'OpenCode starts in a new tab with a server of its own',
+      skip: Process.runSync('sh', ['-c', 'command -v opencode']).exitCode == 0
+          ? false
+          : 'opencode is not on PATH',
+      () async {
+        // OpenCode keeps its data, config, cache and state under the XDG
+        // roots (opencode v2.2.0 util/src/global-roots.ts): the panes' sh
+        // reads $ENV, which points them at a throwaway profile, so the
+        // user's own is never opened. The herdr server keeps its paths.
+        final profile = await Directory.systemTemp.createTemp('opencode profile');
+        addTearDown(() => profile.delete(recursive: true));
+        final env = File('${profile.path}/env.sh')
+          ..writeAsStringSync(
+            'unset OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT '
+            'OPENCODE_DB OPENCODE_TEST_HOME\n'
+            'export OPENCODE_DISABLE_AUTOUPDATE=1\n'
+            "export XDG_DATA_HOME='${profile.path}/data'\n"
+            "export XDG_CONFIG_HOME='${profile.path}/config'\n"
+            "export XDG_CACHE_HOME='${profile.path}/cache'\n"
+            "export XDG_STATE_HOME='${profile.path}/state'\n",
+          );
+        // Its own session: the shared one's panes have the user's profile.
+        final own = await HerdrTestSession.start(environment: {'ENV': env.path});
+        addTearDown(own.stop);
+        final control = HerdrSessionControl(own.client);
+        final first = await own.createWorkspace('opencode');
+        var snap = await own.client.snapshot();
+        final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
+
+        await control.startAgent(ws, AgentProgram.opencode);
+        await eventually(
+          () => File('${profile.path}/data/opencode/opencode.db').exists(),
+          "OpenCode's database in the throwaway profile",
+          within: const Duration(seconds: 30),
+        );
+        snap = await own.client.snapshot();
+        final agent = snap.agents.singleWhere((a) => a.workspaceId == ws);
+        expect(agent.name, herdrAgentName(agent.paneId, AgentProgram.opencode));
+        expect(agent.agent, 'opencode');
+        expect(agent.paneId, isNot(first), reason: 'a tab of its own');
+
+        await control.closeAgent(agent.paneId);
         await control.closeSpace(ws);
       },
       timeout: const Timeout(Duration(seconds: 90)),
@@ -103,7 +152,7 @@ Future<void> main() async {
           startDeadline: const Duration(seconds: 5),
         );
         await expectLater(
-          control.createSpace(name: 'missing', agent: AgentKind.claude),
+          control.createSpace(name: 'missing', agent: AgentProgram.claude),
           throwsA(
             isA<HerdrApiException>().having(
               (e) => e.code,

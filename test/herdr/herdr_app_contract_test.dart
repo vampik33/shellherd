@@ -55,12 +55,12 @@ Future<void> main() async {
         startPoll: Duration.zero,
       );
       await expectLater(
-        control.createSpace(name: 'a', folder: '/tmp', agent: AgentKind.claude),
+        control.createSpace(name: 'a', folder: '/tmp', agent: AgentProgram.claude),
         throwsA(isA<HerdrAppException>()),
       );
       await control.closeSpace('sp1');
       await expectLater(
-        control.startAgent('s1', AgentKind.claude),
+        control.startAgent('s1', AgentProgram.claude),
         throwsA(isA<HerdrAppException>()),
       );
       await control.closeAgent('t1');

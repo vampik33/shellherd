@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../agent_kind.dart';
 
 /// What the user asked for in [newSpaceDialog].
-typedef NewSpace = ({String name, String? folder, AgentKind? agent});
+typedef NewSpace = ({String name, String? folder, AgentProgram? agent});
 
 /// Asks for a new space: its name and folder, both optional, and the agent
 /// that starts in it, if any. Null when the user cancels.
@@ -22,7 +22,7 @@ class _NewSpaceDialog extends StatefulWidget {
 class _NewSpaceDialogState extends State<_NewSpaceDialog> {
   final _name = TextEditingController();
   final _folder = TextEditingController();
-  AgentKind? _agent = AgentKind.claude;
+  AgentProgram? _agent = AgentProgram.claude;
 
   @override
   void dispose() {
@@ -65,12 +65,12 @@ class _NewSpaceDialogState extends State<_NewSpaceDialog> {
           onSubmitted: (_) => _create(),
         ),
         const SizedBox(height: 8),
-        DropdownButtonFormField<AgentKind?>(
+        DropdownButtonFormField<AgentProgram?>(
           initialValue: _agent,
           decoration: const InputDecoration(labelText: 'Agent'),
           items: [
             const DropdownMenuItem(child: Text('None')),
-            for (final kind in AgentKind.values)
+            for (final kind in AgentProgram.values)
               DropdownMenuItem(value: kind, child: Text(kind.label)),
           ],
           onChanged: (v) => setState(() => _agent = v),

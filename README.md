@@ -33,9 +33,9 @@ shellherd is an independent project and is not affiliated with herdr.
   Codex's `config.toml` and a trusted project's `.codex/config.toml`:
   skills they turn off are left out, and plugins count where they turn
   them on.
-- Spaces and agents from the phone: make or close a space, start Claude Code
-  or Codex in a new tab of a space (from the space's menu, or the + button
-  of the agents list), and close an agent. In the Herdr app, making or
+- Spaces and agents from the phone: make or close a space, start Claude Code,
+  Codex or OpenCode in a new tab of a space (from the space's menu, or the +
+  button of the agents list), and close an agent. In the Herdr app, making or
   closing a space needs its window open on the computer, and the host on
   the default herdr-core session. Starting an agent needs no window: a
   Herdr window that shows the space, also one on another computer that
@@ -68,6 +68,9 @@ shellherd is an independent project and is not affiliated with herdr.
   yourself needs that flag too, or
   `daemon_auto_start = false` under `[features]` in Codex's
   `config.toml` (it takes effect once no Codex server runs).
+- The app starts OpenCode as `opencode --standalone`, with a server of
+  its own instead of its background service, which needs OpenCode 2.2.0
+  or newer. OpenCode's pane shows its text; it has no chat yet.
 - Optional: `mosh-server` for mosh terminals, Tailscale for Tailscale SSH.
 
 ## Install

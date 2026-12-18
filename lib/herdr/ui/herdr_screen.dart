@@ -378,7 +378,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
     await _newAgent(space, agent);
   }
 
-  Future<void> _newAgent(Workspace space, AgentKind agent) => _change(
+  Future<void> _newAgent(Workspace space, AgentProgram agent) => _change(
     (c) => c.startAgent(space.id, agent),
     failed: '${agent.label} did not start in ${space.label}',
   );

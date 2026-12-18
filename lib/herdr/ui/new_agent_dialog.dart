@@ -4,16 +4,16 @@ import '../agent_kind.dart';
 import '../api/models.dart';
 
 /// Asks which agent to start; null when the user cancels.
-Future<AgentKind?> pickAgentDialog(BuildContext context) => _pick(
+Future<AgentProgram?> pickAgentDialog(BuildContext context) => _pick(
   context,
   title: 'New agent',
-  options: [for (final kind in AgentKind.values) (kind.label, kind)],
+  options: [for (final kind in AgentProgram.values) (kind.label, kind)],
 );
 
 /// Asks which of [spaces] to start [agent] in; null when the user cancels.
 Future<Workspace?> pickSpaceDialog(
   BuildContext context,
-  AgentKind agent,
+  AgentProgram agent,
   List<Workspace> spaces,
 ) => _pick(
   context,
