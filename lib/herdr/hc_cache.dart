@@ -33,10 +33,6 @@ import 'transcript/opencode_session.dart';
 /// and Codex agents get their sessions, which herdr-core does not know:
 /// see [AgentSessions]. A session found or changed later marks the copy as
 /// old.
-/// The OpenCode session of each terminal of a herdr-core, by its address,
-/// with the pid of the agent it is of (see [HcCache]).
-typedef OpenCodeSessions = Map<String, ({int pid, String id})>;
-
 class HcCache extends DebouncedCache {
   HcCache(
     this._client, {

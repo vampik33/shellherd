@@ -7,6 +7,7 @@ import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_cache.dart';
 import 'package:shellherd/herdr/transcript/claude_sessions.dart';
+import 'package:shellherd/herdr/transcript/opencode_session.dart';
 
 import '../support/fake_hc.dart';
 import '../support/poll.dart';

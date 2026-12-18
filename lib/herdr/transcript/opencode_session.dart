@@ -59,10 +59,6 @@ const openCodeMarker = 'shellherd-opencode ';
 /// the stream asks for fewer messages.
 const maxOpenCodePage = 8 * 1024 * 1024;
 
-/// How much a remote shell's startup files may print, and room for
-/// gzip's own bytes.
-const _maxNoise = 64 * 1024;
-
 /// Prints [openCodeMarker]'s line, then the reply of OpenCode to a read of
 /// [limit] messages of [session], the newest first, or those before
 /// [cursor]: at most [maxOpenCodePage] bytes, gzipped where the host has
@@ -168,7 +164,7 @@ OpenCodeReader sshOpenCodeReader(
     openCodeMessagesCommand(session, limit: limit, cursor: cursor),
     timeout,
     readTimeout: readTimeout,
-    maxBytes: maxOpenCodePage + _maxNoise,
+    maxBytes: maxOpenCodePage + maxShellNoise,
   );
   if (code != 0) {
     throw OpenCodeReadFailed('the read exited ${code ?? 'without a code'}');
@@ -263,6 +259,10 @@ OpenCodeMessage? _messageOf(Map<String, Object?> m) {
   }
   return null;
 }
+
+/// The OpenCode session of each terminal of a herdr-core, by its address,
+/// with the pid of the agent it is of: what [openCodeSessionIn] gave.
+typedef OpenCodeSessions = Map<String, ({int pid, String id})>;
 
 /// The session of an OpenCode agent in the Herdr app's terminal whose
 /// status records have the keys [recordKeys], given [last], the one known
