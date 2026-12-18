@@ -1627,6 +1627,41 @@ void main() {
       await closeHc(tester);
     });
 
+    testWidgets('an OpenCode turn that ends while its chat shows is marked '
+        'seen only once the read after it is in', (tester) async {
+      final server = FakeOpenCode()
+        ..add('fix the login bug')
+        ..add('Found it.', type: 'assistant');
+      await openHc(tester, openCode: server);
+      await untilFound(tester, paneText('Found it.'));
+      final hold = server.hold = Completer();
+      server.add('Fixed it.', type: 'assistant');
+      hc.terminals = [
+        for (final t in hc.terminals)
+          {
+            ...t,
+            'status': {'state': 'idle', 'app': 'opencode'},
+            'turn': 3,
+            'records': <String, Object?>{},
+          },
+      ];
+      hc.publish();
+      await until(
+        tester,
+        () => hcConnection.snapshot.value?.pane('t1')?.status == AgentStatus.done,
+        'done',
+      );
+      await settle(tester);
+      bool marked() =>
+          labels().any((l) => (l['labels']! as Map)['herdr.seen'] == '3');
+      expect(marked(), isFalse, reason: 'its last reply is not read yet');
+      server.hold = null;
+      hold.complete();
+      await untilFound(tester, paneText('Fixed it.'));
+      await until(tester, marked, 'the turn marked');
+      await closeHc(tester);
+    });
+
     testWidgets('a Claude Code agent shows its chat; a turn it finishes '
         'while the chat shows is marked seen', (tester) async {
       await openHc(tester, chat: true);

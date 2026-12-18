@@ -10,7 +10,8 @@
 /// reports it (`herdr integration install opencode`); in the Herdr app,
 /// OpenCode's status reports to herdr-core name each working or blocked
 /// session by its id (`status.records`), and the app keeps the last one
-/// of each terminal ([openCodeSessionIn]). Both learn of a session only
+/// of each terminal ([openCodeSessionIn]), also across a reconnect, while
+/// the same agent runs there. Both learn of a session only
 /// once it runs: after `/new`, or after switching to an older session that
 /// is idle, the chat shows the session before until the next prompt.
 ///
@@ -20,7 +21,9 @@
 /// a message read again replaces the one before. Scrolling up loads the
 /// pages before. A page that shares no message with those read, or lacks
 /// one that should be in its range (OpenCode's undo removes them), starts
-/// the chat over from the newest page.
+/// the chat over from the newest page. A read on its way when the agent
+/// stops, or when the chat leaves the screen (Android may freeze the app
+/// then), is dropped: one started after it counts.
 library;
 
 import 'dart:async';
@@ -97,10 +100,15 @@ String openCodeMessagesCommand(
     'fi',
     r'cd "${TMPDIR:-/tmp}" || exit 70',
     r'f=$(mktemp) || exit 70',
-    r'''trap 'rm -f "$f"' EXIT''',
-    'OPENCODE_DISABLE_AUTOUPDATE=1 "\$o" api --standalone GET '
-        '${shQuote(path)} >"\$f" 2>&1',
-    r'c=$?',
+    r'g=$(mktemp) || { rm -f "$f"; exit 70; }',
+    r'''trap 'rm -f "$f" "$g"' EXIT''',
+    // One byte over the cap says the page is too large: no more lands in
+    // the file.
+    '{ OPENCODE_DISABLE_AUTOUPDATE=1 "\$o" api --standalone GET '
+        '${shQuote(path)} 2>&1; echo \$? >"\$g"; } '
+        '| head -c ${maxOpenCodePage + 1} >"\$f"',
+    r'c=$(cat "$g")',
+    r'[ -n "$c" ] || c=70',
     r's=$(wc -c <"$f" | tr -d " ")',
     'if command -v gzip >/dev/null 2>&1; then',
     '  echo "$openCodeMarker\$c \$s gzip"',
@@ -130,8 +138,13 @@ class OpenCodeReadFailed implements Exception {
 typedef OpenCodeMessage = ({String id, String json, ParsedLine parsed});
 
 /// A page of messages, the newest first, and the cursor of the page before
-/// them: null where OpenCode gave none.
-typedef OpenCodePage = ({List<OpenCodeMessage> messages, String? older});
+/// them: null where OpenCode gave none. [sent] counts the messages OpenCode
+/// sent, also those left out, to tell a full page.
+typedef OpenCodePage = ({
+  List<OpenCodeMessage> messages,
+  String? older,
+  int sent,
+});
 
 /// Reads [limit] messages of [session], the newest first, or those before
 /// [cursor].
@@ -171,7 +184,7 @@ Future<OpenCodePage> _pageOffIsolate(List<int> out) =>
 /// The page in [output], the output of [openCodeMessagesCommand]. Throws
 /// [OpenCodeReadFailed] when OpenCode failed, with the first line it
 /// printed; when the page was too large; or when the reply is no page. A
-/// message that is no object with an id is left out.
+/// message that is no object with an id, or does not parse, is left out.
 OpenCodePage openCodePageOf(List<int> output) {
   var at = 0;
   String? header;
@@ -199,6 +212,10 @@ OpenCodePage openCodePageOf(List<int> output) {
   } on TranscriptRangeFailed catch (e) {
     throw OpenCodeReadFailed('the reply does not read: ${e.why}');
   }
+  // Cut short, OpenCode's exit says nothing: the cut ended it.
+  if (size > maxOpenCodePage) {
+    throw const OpenCodeReadFailed('the page is too large', tooLarge: true);
+  }
   final text = utf8.decode(body, allowMalformed: true);
   if (code != 0) {
     final said = text
@@ -210,9 +227,6 @@ OpenCodePage openCodePageOf(List<int> output) {
           ? 'opencode exited $code'
           : said.substring(0, min(said.length, 200)),
     );
-  }
-  if (size > maxOpenCodePage) {
-    throw const OpenCodeReadFailed('the page is too large', tooLarge: true);
   }
   final Object? json;
   try {
@@ -228,14 +242,26 @@ OpenCodePage openCodePageOf(List<int> output) {
     return (
       messages: [
         for (final m in data)
-          if (m is Map<String, Object?>)
-            if (parseOpenCodeMessage(m) case final parsed?)
-              (id: parsed.uuid!, json: jsonEncode(m), parsed: parsed),
+          if (m is Map<String, Object?>) ?_messageOf(m),
       ],
       older: older,
+      sent: data.length,
     );
   }
   throw const OpenCodeReadFailed('OpenCode did not reply with messages');
+}
+
+/// The message [m] is, or null where it is none: one that does not parse
+/// or encode is left out, not the page.
+OpenCodeMessage? _messageOf(Map<String, Object?> m) {
+  try {
+    if (parseOpenCodeMessage(m) case final parsed?) {
+      return (id: parsed.uuid!, json: jsonEncode(m), parsed: parsed);
+    }
+  } on Object catch (e) {
+    debugPrint('shellherd: an OpenCode message left out: ${e.runtimeType}');
+  }
+  return null;
 }
 
 /// The session of an OpenCode agent in the Herdr app's terminal whose
@@ -358,9 +384,12 @@ class OpenCodeStream implements ChatFeed {
       // It may have changed while the chat was not on the screen.
       _dirty = true;
     } else {
-      _next?.cancel();
-      _next = null;
+      // Android may freeze the app now: a deadline of a read on its way
+      // would run out while frozen and count as a failure.
+      _fence();
+      _dirty = true;
       live.value = false;
+      _show();
     }
     _tick();
   }
@@ -402,24 +431,35 @@ class OpenCodeStream implements ChatFeed {
     } else if (!identical(reader, _lastReader)) {
       _restart();
       _dirty = true;
+      _show();
     }
     _lastReader = reader;
     // Once the agent stops, its last parts are stored: read them. Until
     // that read is in, the chat is not current.
+    // A read on its way may have started before it stopped: drop it.
     if (_busy(_lastStatus) && !_busy(status)) {
+      _fence();
       _dirty = true;
       live.value = false;
+      _show();
     }
     _lastStatus = status;
     _tick();
   }
 
-  /// Drops the reads on their way and the failures counted.
-  void _restart() {
+  /// Drops the reads on their way, of the newest page and of an earlier
+  /// one, and the next read planned.
+  void _fence() {
     _gen++;
     _reading = false;
     _next?.cancel();
     _next = null;
+    if (_earlier == EarlierLoad.loading) _earlier = EarlierLoad.idle;
+  }
+
+  /// Drops the reads on their way and the failures counted.
+  void _restart() {
+    _fence();
     _heal?.cancel();
     _heal = null;
     _failures = 0;
@@ -507,7 +547,7 @@ class OpenCodeStream implements ChatFeed {
   void _take(OpenCodePage page, int limit) {
     final messages = page.messages;
     final transcript = _transcript;
-    if (transcript == null || !_fits(messages, limit)) {
+    if (transcript == null || !_fits(page, limit)) {
       _startOver(page, limit);
       return;
     }
@@ -520,15 +560,16 @@ class OpenCodeStream implements ChatFeed {
     }
   }
 
-  /// Whether the newest page [messages] goes on from what was read: it
+  /// Whether the newest [page] goes on from what was read: it
   /// shares a message with it, or brings all that is new; and it has each
   /// message read that falls in its range.
-  bool _fits(List<OpenCodeMessage> messages, int limit) {
+  bool _fits(OpenCodePage page, int limit) {
+    final messages = page.messages;
     final newest = _newest;
     if (newest == null || messages.isEmpty) return messages.isEmpty;
     final ids = {for (final m in messages) m.id};
     final shares = ids.any(_json.containsKey);
-    if (!shares && messages.length >= limit) return false;
+    if (!shares && page.sent >= limit) return false;
     final from = messages.last.id;
     return _json.keys.every((id) => id.compareTo(from) < 0 || ids.contains(id));
   }
@@ -543,7 +584,7 @@ class OpenCodeStream implements ChatFeed {
     _transcript = transcript;
     _newest = page.messages.firstOrNull?.id;
     _oldest = page.messages.lastOrNull?.id;
-    _older = page.messages.length >= limit ? page.older : null;
+    _older = page.sent >= limit ? page.older : null;
     _earlier = EarlierLoad.idle;
   }
 
@@ -579,7 +620,7 @@ class OpenCodeStream implements ChatFeed {
       }
       transcript.prependParsed([for (final m in earlier) m.parsed]);
       if (earlier.isNotEmpty) _oldest = earlier.first.id;
-      _older = page.messages.length >= limit ? page.older : null;
+      _older = page.sent >= limit ? page.older : null;
       _earlier = EarlierLoad.idle;
     } catch (e) {
       if (!current()) return;

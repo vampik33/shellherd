@@ -1159,7 +1159,7 @@ void main() {
       );
       await openOpenCode(tester, 'idle');
       await untilFound(tester, find.text("Cannot read the conversation. This is the pane's text."));
-      expect(paneText('pane text line'), findsOneWidget);
+      await untilFound(tester, paneText('pane text line'));
       expect(find.textContaining('not on the PATH'), findsOneWidget);
       await close(tester);
     });

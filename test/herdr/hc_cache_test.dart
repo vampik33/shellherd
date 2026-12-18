@@ -22,6 +22,7 @@ void main() {
   Future<HcCache> start({
     Duration stallAfter = const Duration(minutes: 1),
     ValueListenable<bool>? paused,
+    OpenCodeSessions? openCodeSessions,
   }) async {
     cache = HcCache(
       client,
@@ -29,6 +30,7 @@ void main() {
       debounce: const Duration(milliseconds: 5),
       stallAfter: stallAfter,
       paused: paused,
+      openCodeSessions: openCodeSessions,
     );
     await cache.start();
     return cache;
@@ -550,7 +552,10 @@ void main() {
       await until(() => sessionOf('t1')?.id == a, 'the session');
       expect(sessionOf('t1')?.kind, AgentKind.opencode);
       status('idle', {});
-      await Future<void>.delayed(_settle);
+      await until(
+        () => published.last.pane('t1')?.status == AgentStatus.idle,
+        'the idle status',
+      );
       expect(sessionOf('t1')?.id, a, reason: 'kept while idle');
       status('blocked', {b: record('blocked')});
       await until(() => sessionOf('t1')?.id == b, 'the next session');
@@ -573,6 +578,29 @@ void main() {
       await until(() => sessionOf('t1') == null, 'no session');
       status('working', {b: record('working')});
       await until(() => sessionOf('t1')?.id == b, 'its session');
+    });
+
+    test('a cache after a reconnect knows the session of an agent that is '
+        'idle, but not of another one in its terminal', () async {
+      final sessions = <String, ({int pid, String id})>{};
+      await start(openCodeSessions: sessions);
+      await until(() => sessionOf('t1')?.id == a, 'the session');
+      await cache.close();
+      await client.close();
+      hc.terminals = [opencode('t1')];
+      client = await hc.connect();
+      published.clear();
+      await start(openCodeSessions: sessions);
+      await until(() => published.isNotEmpty, 'a snapshot');
+      expect(sessionOf('t1')?.id, a);
+      await cache.close();
+      await client.close();
+      hc.terminals = [opencode('t1', pid: 8)];
+      client = await hc.connect();
+      published.clear();
+      await start(openCodeSessions: sessions);
+      await until(() => published.isNotEmpty, 'a snapshot');
+      expect(sessionOf('t1'), isNull, reason: 'another process');
     });
 
     test('one that never ran has none; nor does a terminal of another '

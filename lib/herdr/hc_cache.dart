@@ -33,6 +33,10 @@ import 'transcript/opencode_session.dart';
 /// and Codex agents get their sessions, which herdr-core does not know:
 /// see [AgentSessions]. A session found or changed later marks the copy as
 /// old.
+/// The OpenCode session of each terminal of a herdr-core, by its address,
+/// with the pid of the agent it is of (see [HcCache]).
+typedef OpenCodeSessions = Map<String, ({int pid, String id})>;
+
 class HcCache extends DebouncedCache {
   HcCache(
     this._client, {
@@ -43,7 +47,8 @@ class HcCache extends DebouncedCache {
     AgentSessionLookup? claudeSessions,
     AgentSessionLookup? codexSessions,
     Duration sessionRefresh = const Duration(seconds: 15),
-  }) {
+    OpenCodeSessions? openCodeSessions,
+  }) : _openCode = openCodeSessions ?? {} {
     for (final (kind, lookup, name) in [
       (AgentKind.claude, claudeSessions, 'Claude Code'),
       (AgentKind.codex, codexSessions, 'Codex'),
@@ -93,8 +98,9 @@ class HcCache extends DebouncedCache {
   /// The session of each OpenCode agent of this machine, by its
   /// terminal's address: the last one its status records named (see
   /// [openCodeSessionIn]), with the agent's pid. It goes with the agent:
-  /// when the terminal ends, or runs another process.
-  final _openCode = <String, ({int pid, String id})>{};
+  /// when the terminal ends, or runs another process. Kept by the link's
+  /// opener, so that a cache after a reconnect knows an idle agent's.
+  final OpenCodeSessions _openCode;
 
   @override
   Future<void> start() async {

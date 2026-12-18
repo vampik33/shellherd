@@ -82,9 +82,10 @@ void main() {
       bool inHome = false,
       int exit = 0,
       String? say,
+      int? big,
     }) {
       final bin = Directory('${dir.path}/bin')..createSync();
-      for (final tool in ['head', 'wc', 'tr', 'mktemp', 'rm', if (withGzip) 'gzip']) {
+      for (final tool in ['head', 'wc', 'tr', 'mktemp', 'rm', 'cat', if (withGzip) 'gzip']) {
         Link('${bin.path}/$tool').createSync(find(tool)!);
       }
       Link('${bin.path}/sh').createSync(shell);
@@ -95,7 +96,7 @@ void main() {
         File('$at/opencode').writeAsStringSync(
             '#!/bin/sh\n'
             'printf "%s\\n" "\$@" "\$(pwd)" "\$OPENCODE_DISABLE_AUTOUPDATE" > "${dir.path}/args"\n'
-            '${say != null ? 'echo "$say"; exit $exit' : '/bin/cat "${dir.path}/page"; exit $exit'}\n',
+            '${big != null ? '${find('head')} -c $big /dev/zero' : say != null ? 'echo "$say"; exit $exit' : '/bin/cat "${dir.path}/page"; exit $exit'}\n',
           );
         Process.runSync('chmod', ['+x', '$at/opencode']);
       }
@@ -188,6 +189,21 @@ void main() {
         );
       });
 
+      test('under $name a reply over the cap stops one byte over it, and '
+          'reads as too large', () async {
+        final out = await run(
+          bin(shell, big: maxOpenCodePage + 4096),
+          openCodeMessagesCommand(_session, limit: 5),
+        );
+        expect(header(out).split(' ')[2], '${maxOpenCodePage + 1}');
+        expect(
+          () => openCodePageOf(out),
+          throwsA(isA<OpenCodeReadFailed>().having((e) => e.tooLarge, 'tooLarge', isTrue)),
+        );
+        expect(Directory('${dir.path}/tmp').listSync(), isEmpty,
+            reason: 'its temporary files are gone');
+      });
+
       test('under $name a failure of opencode says what it said', () async {
         final out = await run(
           bin(shell, exit: 1, say: 'Session not found'),
@@ -244,6 +260,26 @@ void main() {
         startsWith('the reply does not read'),
       );
       fails(reply('', code: 2), 'opencode exited 2');
+      // The cut ends OpenCode with a broken pipe.
+      fails(
+        reply('x', code: 141, size: maxOpenCodePage + 1),
+        'the page is too large',
+        tooLarge: true,
+      );
+    });
+
+    test('drops a message that does not encode, keeps the others, and '
+        'counts all it was sent', () {
+      final page = openCodePageOf(
+        reply(
+          '{"data": [{"id": "msg_2", "type": "user", "text": "kept"}, '
+          '{"id": "msg_1", "type": "user", "text": "x", "n": 1e999}, '
+          '{"type": "user", "text": "no id"}], "cursor": {"next": "c0"}}',
+        ),
+      );
+      expect(page.messages.map((m) => m.id), ['msg_2']);
+      expect(page.sent, 3);
+      expect(page.older, 'c0');
     });
 
     test('drops a message without an id, and a cursor it cannot use', () {
@@ -518,6 +554,78 @@ void main() {
       reader = other.read;
       changed();
       await until(() => texts().last == 'm5', 'the read over the new link');
+    });
+
+    test('a full page with a message left out keeps the cursor', () async {
+      server.messages.insert(3, {'type': 'user', 'text': 'no id'});
+      stream.running = true;
+      await until(() => texts().isNotEmpty, 'the first page');
+      expect(texts(), ['m3', 'm4']);
+      expect(stream.view.value.startsCut, isTrue);
+      await stream.loadEarlier();
+      expect(texts(), ['m0', 'm1', 'm2', 'm3', 'm4']);
+    });
+
+    test('a new link while an earlier page loads: it is dropped, and the '
+        'next one loads', () async {
+      stream.running = true;
+      await until(() => texts().isNotEmpty, 'the first page');
+      server.hold = Completer();
+      final loading = stream.loadEarlier();
+      expect(stream.view.value.earlier, EarlierLoad.loading);
+      final other = FakeOpenCode()..messages.addAll(server.messages);
+      reader = other.read;
+      changed();
+      await until(() => other.calls.isNotEmpty, 'a read over the new link');
+      await until(() => stream.live.value, 'current');
+      expect(stream.view.value.earlier, EarlierLoad.idle);
+      server.hold!.complete();
+      await loading;
+      expect(texts(), ['m2', 'm3', 'm4'], reason: 'the old link\'s page is dropped');
+      await stream.loadEarlier();
+      expect(texts().first, 'm0');
+    });
+
+    test('a read on its way when the agent stops does not make the chat '
+        'current: only one started after it does', () async {
+      status = AgentStatus.working;
+      changed();
+      stream.running = true;
+      await until(() => texts().isNotEmpty && stream.live.value, 'current');
+      final before = server.hold = Completer();
+      final calls = server.calls.length;
+      await until(() => server.calls.length > calls, 'a poll on its way');
+      final after = server.hold = Completer();
+      status = AgentStatus.done;
+      changed();
+      expect(stream.live.value, isFalse);
+      await until(() => server.calls.length > calls + 1, 'the read after it stopped');
+      before.complete();
+      await quiet();
+      expect(stream.live.value, isFalse, reason: 'the poll is dropped');
+      server.add('m5', type: 'assistant');
+      server.hold = null;
+      after.complete();
+      await until(() => stream.live.value, 'current again');
+      expect(texts().last, 'm5');
+    });
+
+    test('a read on its way when the chat leaves the screen is dropped: '
+        'its failure does not count', () async {
+      final first = server.hold = Completer();
+      stream.running = true;
+      await until(() => server.calls.isNotEmpty, 'the first read');
+      // As the pane screen does when the app goes to the background.
+      stream.running = false;
+      server.hold = null;
+      server.failWith = const OpenCodeReadFailed('timed out');
+      first.complete();
+      await quiet();
+      expect(stream.unavailable.value, isFalse);
+      server.failWith = null;
+      stream.running = true;
+      await until(() => texts().isNotEmpty, 'the chat');
+      expect(stream.unavailable.value, isFalse);
     });
 
     test('nothing reads without a link or a session', () async {

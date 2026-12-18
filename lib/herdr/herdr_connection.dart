@@ -151,6 +151,7 @@ class OpenLink {
     AgentSessionLookup? codexSessions,
     SlashCommandLookup? slashCommands,
     OpenCodeReader? openCode,
+    OpenCodeSessions? openCodeSessions,
     ValueListenable<bool>? paused,
   }) => OpenLink(
     api: HcPaneApi(client),
@@ -167,6 +168,7 @@ class OpenLink {
       debounce: debounce,
       claudeSessions: claudeSessions,
       codexSessions: codexSessions,
+      openCodeSessions: openCodeSessions,
       paused: paused,
     ),
     done: done,
@@ -226,7 +228,31 @@ LinkOpener sshLinkOpener(
   bool chat = true,
   SocketPaths? socketPaths,
   SshPool? pool,
-}) => () async {
+}) {
+  // The OpenCode sessions the Herdr app's links found, by socket: OpenCode
+  // names an idle session nowhere, so a new link after a lost one would not
+  // know it.
+  final openCodeSessions = <String, OpenCodeSessions>{};
+  return () => _openSshLink(
+    connector,
+    host,
+    timeout: timeout,
+    chat: chat,
+    socketPaths: socketPaths,
+    pool: pool,
+    openCodeSessions: openCodeSessions,
+  );
+}
+
+Future<OpenLink> _openSshLink(
+  SshConnector connector,
+  Host host, {
+  required Duration timeout,
+  required bool chat,
+  required SocketPaths? socketPaths,
+  required SshPool? pool,
+  required Map<String, OpenCodeSessions> openCodeSessions,
+}) async {
   final lease = pool != null
       ? await pool.lease(host)
       : SshLease.owned(await connector.open(host));
@@ -288,6 +314,7 @@ LinkOpener sshLinkOpener(
           transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
           openCode: sshOpenCodeReader(ssh, timeout: timeout),
+          openCodeSessions: openCodeSessions.putIfAbsent(socket, () => {}),
           claudeSessions: chat
               ? sshClaudeSessionLookup(ssh, timeout: timeout)
               : null,
@@ -309,7 +336,7 @@ LinkOpener sshLinkOpener(
     lease.release(broken: true);
     rethrow;
   }
-};
+}
 
 /// Whether the Herdr app's window on the PC shows the hc session that
 /// [host] links to at [socket]: it drives the default session, so another

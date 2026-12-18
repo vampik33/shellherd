@@ -197,16 +197,24 @@ class _PaneScreenState extends State<PaneScreen> {
       onShow: () => _setAppShown(true),
     );
     widget.onShown?.call(true);
+    final link = Listenable.merge([
+      widget.connection.state,
+      widget.connection.snapshot,
+    ]);
+    // Before the seen marker: on the snapshot where its agent stops, the
+    // OpenCode chat stops being current before the marker reads [_chatCurrent].
+    _openCode = OpenCodeStream(
+      () => widget.connection.openCode,
+      () => _openCodeSession,
+      () => _pane?.status,
+      changes: link,
+    );
     _seen = SeenMarker(
       widget.connection,
       widget.paneId,
       _poller,
       current: _chatCurrent,
     );
-    final link = Listenable.merge([
-      widget.connection.state,
-      widget.connection.snapshot,
-    ]);
     _stream = PaneStream(
       () => widget.connection.screens,
       widget.paneId,
@@ -219,12 +227,6 @@ class _PaneScreenState extends State<PaneScreen> {
       changes: link,
       ranges: () => widget.connection.transcriptRanges,
       tails: () => widget.connection.transcriptTails,
-    );
-    _openCode = OpenCodeStream(
-      () => widget.connection.openCode,
-      () => _openCodeSession,
-      () => _pane?.status,
-      changes: link,
     );
     _changes = Listenable.merge([
       link,

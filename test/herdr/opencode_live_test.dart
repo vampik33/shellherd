@@ -33,7 +33,11 @@ void main() {
     );
     // OpenCode's data, config, cache and state go under the XDG roots
     // (opencode v2.5.1 util/src/global-roots.ts): all of them throwaway.
+    // Nothing else comes from this environment: OPENCODE_DB, OPENCODE_CONFIG
+    // and the like would name the user's own.
     env = {
+      'PATH': Platform.environment['PATH'] ?? '/usr/bin:/bin',
+      'HOME': '${profile.path}/home',
       for (final root in ['DATA', 'CONFIG', 'CACHE', 'STATE'])
         'XDG_${root}_HOME': '${profile.path}/${root.toLowerCase()}',
       'OPENCODE_DISABLE_AUTOUPDATE': '1',
@@ -44,6 +48,7 @@ void main() {
     File('${profile.path}/work/note.txt')
       ..createSync(recursive: true)
       ..writeAsStringSync('spike file\n');
+    Directory('${profile.path}/home').createSync();
   });
   tearDown(() async {
     await stub.close();
@@ -56,6 +61,7 @@ void main() {
     args,
     workingDirectory: '${profile.path}/work',
     environment: env,
+    includeParentEnvironment: false,
   );
 
   /// The output of [openCodeMessagesCommand] run by `sh`, with the profile.
@@ -64,6 +70,7 @@ void main() {
       'sh',
       ['-c', openCodeMessagesCommand(session, limit: limit, cursor: cursor)],
       environment: env,
+      includeParentEnvironment: false,
       stdoutEncoding: null,
     );
     expect(r.exitCode, 0, reason: '${r.stderr}');
