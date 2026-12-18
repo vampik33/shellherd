@@ -564,7 +564,6 @@ void main() {
     test('starts an agent without the window', () async {
       agentRuns(['claude']);
       final control = HcSessionControl(client);
-      expect(control.canStartAgent, isTrue);
       await control.startAgent('s1', AgentKind.claude);
       expect(runs(), hasLength(1));
     });

@@ -1598,10 +1598,6 @@ void main() {
       await tester.tap(nav('spaces'));
       await tester.pump();
       expect(find.byTooltip('New space'), findsNothing);
-      expect(find.byTooltip('Actions for api'), findsNothing);
-      await tester.tap(nav('agents'));
-      await tester.pump();
-      expect(find.byTooltip('new agent'), findsNothing);
       await close(tester);
     });
 
@@ -1634,7 +1630,6 @@ void main() {
       await tester.tap(nav('spaces'));
       await tester.pump();
       expect(find.byTooltip('New space'), findsNothing);
-      expect(find.byTooltip('Actions for api'), findsNothing);
       await close(tester);
     });
   });
@@ -1761,9 +1756,6 @@ class _Refusing implements SessionControl {
   bool get canChangeSpaces => false;
 
   @override
-  bool get canStartAgent => false;
-
-  @override
   Future<void> closeAgent(String paneId) async =>
       throw SSHStateError('channel gone');
 
@@ -1811,9 +1803,6 @@ class _Pinning extends _Refusing {
 /// keeps each start.
 class _Starting extends _Refusing {
   final starts = <(String, AgentKind)>[];
-
-  @override
-  bool get canStartAgent => true;
 
   @override
   Future<void> startAgent(String spaceId, AgentKind agent) async =>

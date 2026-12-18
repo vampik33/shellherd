@@ -93,9 +93,6 @@ abstract interface class SessionControl {
   /// started and closed.
   bool get canChangeSpaces;
 
-  /// False where agents cannot be started in a space.
-  bool get canStartAgent;
-
   /// Makes a space named [name] (empty: the server names it) whose
   /// terminals start in [folder] (null: the server's choice), with
   /// [agent] running in it (null: none).
@@ -197,9 +194,6 @@ class HerdrSessionControl implements SessionControl {
 
   @override
   bool get canChangeSpaces => true;
-
-  @override
-  bool get canStartAgent => true;
 
   @override
   Future<void> createSpace({
@@ -405,9 +399,6 @@ class HcSessionControl implements SessionControl {
 
   @override
   bool get canChangeSpaces => _herdrApp != null;
-
-  @override
-  bool get canStartAgent => true;
 
   HerdrAppRunner get _app =>
       _herdrApp ??

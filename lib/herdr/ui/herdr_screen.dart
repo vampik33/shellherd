@@ -324,7 +324,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
     final spaces = control.canChangeSpaces;
     return ListActions(
       newSpace: spaces ? _newSpace : null,
-      newAgent: control.canStartAgent ? _newAgent : null,
+      newAgent: _newAgent,
       closeSpace: spaces ? _closeSpace : null,
       closeAgent: (a) => _closeAgent(a.paneId, a.displayName),
       pinAgent: control.canPin ? _pinAgent : null,
