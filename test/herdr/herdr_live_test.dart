@@ -15,6 +15,7 @@ import 'package:shellherd/herdr/pane_poller.dart';
 import 'package:shellherd/herdr/server_api.dart';
 
 import '../support/herdr_test_session.dart';
+import '../support/poll.dart';
 
 Future<void> main() async {
   final available = await HerdrTestSession.herdrAvailable();
@@ -95,13 +96,34 @@ Future<void> main() async {
           ? false
           : 'opencode is not on PATH',
       () async {
-        final control = HerdrSessionControl(herdr.client);
-        final first = await herdr.createWorkspace('opencode');
-        var snap = await herdr.client.snapshot();
+        // OpenCode keeps its data, config, cache and state under the XDG
+        // roots (opencode v2.2.0 util/src/global-roots.ts): the panes' sh
+        // reads $ENV, which points them at a throwaway profile, so the
+        // user's own is never opened. The herdr server keeps its paths.
+        final profile = await Directory.systemTemp.createTemp('opencode profile');
+        addTearDown(() => profile.delete(recursive: true));
+        final env = File('${profile.path}/env.sh')
+          ..writeAsStringSync(
+            'unset OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT '
+            'OPENCODE_DB OPENCODE_TEST_HOME\n'
+            'export OPENCODE_DISABLE_AUTOUPDATE=1\n'
+            '${[for (final root in ['DATA', 'CONFIG', 'CACHE', 'STATE']) "export XDG_${root}_HOME='${profile.path}/${root.toLowerCase()}'"].join('\n')}\n',
+          );
+        // Its own session: the shared one's panes have the user's profile.
+        final own = await HerdrTestSession.start(environment: {'ENV': env.path});
+        addTearDown(own.stop);
+        final control = HerdrSessionControl(own.client);
+        final first = await own.createWorkspace('opencode');
+        var snap = await own.client.snapshot();
         final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
 
         await control.startAgent(ws, AgentProgram.opencode);
-        snap = await herdr.client.snapshot();
+        await eventually(
+          () => File('${profile.path}/data/opencode/opencode.db').exists(),
+          "OpenCode's database in the throwaway profile",
+          within: const Duration(seconds: 30),
+        );
+        snap = await own.client.snapshot();
         final agent = snap.agents.singleWhere((a) => a.workspaceId == ws);
         expect(agent.name, herdrAgentName(agent.paneId, AgentProgram.opencode));
         expect(agent.agent, 'opencode');
