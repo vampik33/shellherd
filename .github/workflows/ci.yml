@@ -27,5 +27,6 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      # Offline only: the other tags need sshd, herdr, herdr-core or Docker.
-      - run: flutter test --exclude-tags herdr,hc,sshd,docker
+      # Offline only: the other tags need sshd, herdr, herdr-core, Docker or
+      # OpenCode.
+      - run: flutter test --exclude-tags herdr,hc,sshd,docker,opencode

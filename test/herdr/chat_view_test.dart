@@ -11,11 +11,13 @@ import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/earlier_load.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
+import 'package:shellherd/herdr/transcript/opencode_session.dart';
 import 'package:shellherd/herdr/ui/chat_details.dart';
 import 'package:shellherd/herdr/ui/chat_view.dart';
 import 'package:shellherd/herdr/ui/pane_screen.dart';
 
 import '../support/fake_herdr.dart';
+import '../support/fake_opencode.dart';
 import '../support/fake_snapshots.dart';
 import '../support/fake_transcripts.dart';
 import '../support/live_widgets.dart';
@@ -1073,4 +1075,94 @@ void main() {
       expect(loads, 0);
     });
   });
+
+  group('OpenCode', () {
+    const openCodeSession = 'ses_d77d410e9ffevESYx6uBN9QTaG';
+    late FakeOpenCode server;
+
+    Map<String, Object?> snapshot(String status) => fakeSnapshot(
+      workspaces: [fakeWorkspace('w1', 1, 'api', status)],
+      tabs: [fakeTab('w1', 'server', status)],
+      panes: [
+        fakePane('w1:p1', 'w1', status, {
+          'agent': 'opencode',
+          'agent_session': {
+            'source': 'herdr:opencode',
+            'agent': 'opencode',
+            'kind': 'id',
+            'value': openCodeSession,
+          },
+        }),
+      ],
+    );
+
+    Future<void> openOpenCode(WidgetTester tester, String status) async {
+      transcripts = FakeTranscripts();
+      details = ChatDetails()..value = true;
+      link = FakeLink(
+        snapshot(status),
+        null,
+        transcripts.open,
+        null,
+        null,
+        null,
+        server.read,
+      );
+      herdr().paneText = 'pane text line';
+      connection = HerdrConnection(
+        () async => link.open,
+        backoff: (_) => const Duration(minutes: 1),
+        debounce: const Duration(milliseconds: 1),
+      )..connect();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PaneScreen(
+            connection: connection,
+            paneId: 'w1:p1',
+            chatDetails: details,
+          ),
+        ),
+      );
+    }
+
+    setUp(() {
+      server = FakeOpenCode()
+        ..add('fix the login bug')
+        ..add('Found it.', type: 'assistant');
+    });
+
+    testWidgets('an OpenCode pane shows its conversation from OpenCode, '
+        'with no commands menu yet', (tester) async {
+      await openOpenCode(tester, 'idle');
+      await untilFound(tester, paneText('Found it.'));
+      expect(paneText('fix the login bug'), findsOneWidget);
+      expect(paneText('pane text line'), findsNothing);
+      expect(server.calls.first.session, openCodeSession);
+      expect(transcripts.opened, isEmpty, reason: 'no transcript file');
+      expect(find.byTooltip('Commands'), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('while it works, a new reply shows', (tester) async {
+      await openOpenCode(tester, 'working');
+      await untilFound(tester, paneText('Found it.'));
+      server.add('Fixed it.', type: 'assistant');
+      await untilFound(tester, paneText('Fixed it.'));
+      await close(tester);
+    });
+
+    testWidgets('one that cannot be read shows the pane text and says why', (
+      tester,
+    ) async {
+      server.failWith = const OpenCodeReadFailed(
+        'opencode is not on the PATH or in ~/.opencode/bin',
+      );
+      await openOpenCode(tester, 'idle');
+      await untilFound(tester, find.text("Cannot read the conversation. This is the pane's text."));
+      expect(paneText('pane text line'), findsOneWidget);
+      expect(find.textContaining('not on the PATH'), findsOneWidget);
+      await close(tester);
+    });
+  });
+
 }

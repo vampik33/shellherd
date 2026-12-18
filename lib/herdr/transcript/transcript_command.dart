@@ -121,6 +121,12 @@ const _openTranscript = [
         '*/*/*/rollout-*-${session.id}_*.jsonl',
       ],
     ),
+    // Its chat reads OpenCode's API (opencode_session.dart).
+    AgentKind.opencode => throw ArgumentError.value(
+      session,
+      'session',
+      'OpenCode keeps no transcript file',
+    ),
   };
   return (
     dir: [
@@ -217,6 +223,10 @@ List<int> transcriptBody(List<int> output, int length) {
   }
   return body;
 }
+
+/// [data] gunzipped, or [TranscriptRangeFailed] when it does not read or
+/// unpacks to more than [max] bytes: for the OpenCode reads too.
+List<int> gunzipAtMost(List<int> data, int max) => _gunzip(data, max);
 
 /// [data] gunzipped, or [TranscriptRangeFailed] when it does not read or
 /// unpacks to more than [max] bytes.

@@ -15,6 +15,11 @@
 /// to find the start of a longer line), until about 18 MiB more have come.
 /// Both come gzipped where the PC has gzip (JSONL shrinks to a fifth or
 /// less): the app sees no SSH compression.
+///
+/// OpenCode keeps its sessions in a database, not a file: its chat reads
+/// them through OpenCode's own API instead (opencode_session.dart), one
+/// message a record ([parseOpenCodeLine]), and a message read again
+/// replaces the one before ([Transcript.putParsed]).
 library;
 
 import 'dart:convert';
@@ -23,6 +28,7 @@ import '../agent_kind.dart';
 import 'chat_items.dart';
 import 'claude_transcript.dart';
 import 'codex_transcript.dart';
+import 'opencode_transcript.dart';
 
 /// What one line of a transcript says: a key that marks the record as seen
 /// (a line read again with it adds nothing), and what it adds to the chat,
@@ -36,6 +42,7 @@ typedef TranscriptParser = ParsedLine? Function(String line);
 TranscriptParser transcriptParser(AgentKind kind) => switch (kind) {
   AgentKind.claude => parseClaudeLine,
   AgentKind.codex => parseCodexLine,
+  AgentKind.opencode => parseOpenCodeLine,
 };
 
 /// Turns the lines of an agent's transcript (JSONL, one record a line) into
@@ -99,6 +106,22 @@ class Transcript {
   /// Reads one line. A line that is no record, such as a cut-off one, is
   /// dropped.
   void add(String line) => addParsed(_parse(line));
+
+  /// Takes [parsed] as [addParsed] does, but a record whose key was read
+  /// before takes the place of that record, and all the records are read
+  /// again: the items are then those of the records read so far, each in
+  /// its last version. For a conversation whose records change in place,
+  /// such as OpenCode's messages. Throws [StateError] without the records
+  /// kept.
+  void putParsed(ParsedLine parsed) {
+    final records = _records;
+    if (records == null) throw StateError('no records kept to replace in');
+    final uuid = parsed.uuid;
+    final at = uuid == null ? -1 : records.indexWhere((r) => r.uuid == uuid);
+    if (at < 0) return addParsed(parsed);
+    records[at] = (uuid: uuid, number: records[at].number, events: parsed.events);
+    _replay(records, 0);
+  }
 
   /// Takes a line as [add] does, as [transcriptParser] of its agent read
   /// it, maybe on another isolate.

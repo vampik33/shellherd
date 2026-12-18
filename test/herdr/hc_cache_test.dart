@@ -500,6 +500,101 @@ void main() {
       expect(panes.map((p) => p.agentSession), everyElement(isNull));
     });
   });
+
+  group('OpenCode sessions', () {
+    const a = 'ses_d77d410e9ffevESYx6uBN9QTaG';
+    const b = 'ses_d77d32751ffeqdKWgIs7O75wZI';
+
+    Map<String, Object?> opencode(String address, {int pid = 7, Map<String, Object?>? records}) => {
+      ...hcTerminal(
+        address,
+        labels: {'herdr.space': 's1', 'herdr.tab': 'b1'},
+        status: {'state': records == null ? 'idle' : 'working', 'app': 'opencode'},
+        pid: pid,
+      ),
+      'records': ?records,
+    };
+
+    TranscriptSession? sessionOf(String pane) => published.last.panes
+        .singleWhere((p) => p.id == pane)
+        .agentSession
+        ?.transcript;
+
+    void status(String state, Map<String, Object?> records) => hc.event(
+      'status',
+      terminal: 't1',
+      data: {
+        'status': {'state': state, 'app': 'opencode'},
+        'records': records,
+      },
+    );
+
+    Map<String, Object?> record(String state) => {'app': 'opencode', 'state': state};
+
+    setUp(() {
+      hc.terminals = [
+        opencode('t1', records: {a: record('working')}),
+      ];
+      hc.layout = {
+        'spaces': [
+          hcSpace('s1', [
+            hcTab('b1', ['t1']),
+          ]),
+        ],
+      };
+    });
+
+    test('a session its records name, kept while it is idle, and the next '
+        'one it names', () async {
+      await start();
+      await until(() => sessionOf('t1')?.id == a, 'the session');
+      expect(sessionOf('t1')?.kind, AgentKind.opencode);
+      status('idle', {});
+      await Future<void>.delayed(_settle);
+      expect(sessionOf('t1')?.id, a, reason: 'kept while idle');
+      status('blocked', {b: record('blocked')});
+      await until(() => sessionOf('t1')?.id == b, 'the next session');
+    });
+
+    test('an OpenCode started anew in the terminal has none until it runs', () async {
+      await start();
+      await until(() => sessionOf('t1')?.id == a, 'the session');
+      status('idle', {});
+      hc.event(
+        'foreground',
+        terminal: 't1',
+        data: {
+          'pid': 8,
+          'name': 'opencode',
+          'argv': ['opencode'],
+          'cwd': '/home/u/work',
+        },
+      );
+      await until(() => sessionOf('t1') == null, 'no session');
+      status('working', {b: record('working')});
+      await until(() => sessionOf('t1')?.id == b, 'its session');
+    });
+
+    test('one that never ran has none; nor does a terminal of another '
+        'machine', () async {
+      hc.terminals = [
+        opencode('t1'),
+        opencode('m1/t2', records: {a: record('working')}),
+      ];
+      hc.layout = {
+        'spaces': [
+          hcSpace('s1', [
+            hcTab('b1', ['t1', 'm1/t2']),
+          ]),
+        ],
+      };
+      await start();
+      await Future<void>.delayed(_settle);
+      expect(published.last.panes.map((p) => p.id), ['t1', 'm1/t2']);
+      expect(published.last.panes.map((p) => p.agentSession), everyElement(isNull));
+    });
+  });
+
 }
 
 class _Paused extends ValueNotifier<bool> {

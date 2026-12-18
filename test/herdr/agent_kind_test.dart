@@ -7,6 +7,7 @@ void main() {
     expect(AgentKind.of('claude'), AgentKind.claude);
     expect(AgentKind.of(claudeCodeApp), AgentKind.claude);
     expect(AgentKind.of('codex'), AgentKind.codex);
+    expect(AgentKind.of(openCodeApp), AgentKind.opencode);
   });
 
   test('any other agent, or none, has no kind', () {
@@ -14,7 +15,7 @@ void main() {
       null,
       '',
       'pi',
-      'opencode',
+      'OpenCode',
       'Claude',
       'CODEX',
       'claude-code-x',
@@ -48,7 +49,7 @@ void main() {
     expect(a == (kind: AgentKind.claude, id: 's2'), isFalse);
   });
 
-  test('a Claude Code or Codex session id has a transcript', () {
+  test('a Claude Code, Codex or OpenCode session id has a transcript', () {
     AgentSession session(String agent, String kind) => AgentSession.fromJson({
       'source': 's',
       'agent': agent,
@@ -65,6 +66,10 @@ void main() {
       id: 'abc',
     ));
     expect(session('codex', 'path').transcript, isNull);
+    expect(session('opencode', 'id').transcript, (
+      kind: AgentKind.opencode,
+      id: 'abc',
+    ));
     expect(session('pi', 'id').transcript, isNull);
   });
 }

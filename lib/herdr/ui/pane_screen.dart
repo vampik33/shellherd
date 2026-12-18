@@ -16,6 +16,7 @@ import '../pane_stream.dart';
 import '../seen_marker.dart';
 import '../server_api.dart';
 import '../transcript/slash_commands.dart';
+import '../transcript/opencode_session.dart';
 import '../transcript/transcript_stream.dart';
 import 'ansi_text.dart';
 import 'chat_details.dart';
@@ -152,6 +153,7 @@ class _PaneScreenState extends State<PaneScreen> {
   late final PanePoller _poller;
   late final PaneStream _stream;
   late final TranscriptStream _transcript;
+  late final OpenCodeStream _openCode;
   late final PaneSender _sender;
   late final AppLifecycleListener _lifecycle;
   late final Listenable _changes;
@@ -213,10 +215,16 @@ class _PaneScreenState extends State<PaneScreen> {
     );
     _transcript = TranscriptStream(
       () => widget.connection.transcripts,
-      () => _session,
+      () => _fileSession,
       changes: link,
       ranges: () => widget.connection.transcriptRanges,
       tails: () => widget.connection.transcriptTails,
+    );
+    _openCode = OpenCodeStream(
+      () => widget.connection.openCode,
+      () => _openCodeSession,
+      () => _pane?.status,
+      changes: link,
     );
     _changes = Listenable.merge([
       link,
@@ -226,6 +234,9 @@ class _PaneScreenState extends State<PaneScreen> {
       _transcript.view,
       _transcript.unavailable,
       _transcript.live,
+      _openCode.view,
+      _openCode.unavailable,
+      _openCode.live,
       _details,
     ])..addListener(_applySource);
     widget.connection.state.addListener(_clearNoLinkFailure);
@@ -302,15 +313,38 @@ class _PaneScreenState extends State<PaneScreen> {
   /// The session of the pane whose transcript the chat shows.
   TranscriptSession? get _session => _pane?.agentSession?.transcript;
 
-  /// Claude Code or Codex, when it runs in the pane: the composer offers
-  /// its slash commands. Null for any other agent, or none.
+  /// [_session] when its chat comes from OpenCode's API, else null.
+  TranscriptSession? get _openCodeSession => switch (_session) {
+    final s? when s.kind == AgentKind.opencode => s,
+    _ => null,
+  };
+
+  /// [_session] when its chat comes from a transcript file, else null.
+  TranscriptSession? get _fileSession => switch (_session) {
+    final s? when s.kind != AgentKind.opencode => s,
+    _ => null,
+  };
+
+  /// What the chat of [_session] reads from.
+  ChatFeed get _chatFeed =>
+      _openCodeSession != null ? _openCode : _transcript;
+
+  /// Claude Code, Codex or OpenCode, when it runs in the pane. Null for
+  /// any other agent, or none.
   AgentKind? get _chatAgent => _session?.kind ?? AgentKind.of(_pane?.agent);
+
+  /// [_chatAgent] when the composer offers its slash commands: OpenCode's
+  /// are not read yet.
+  AgentKind? get _menuAgent => switch (_chatAgent) {
+    AgentKind.opencode => null,
+    final agent => agent,
+  };
 
   /// Reads the host's slash commands while the menu shows, when they are
   /// not current. A terminal of another machine the Herdr app connects to
   /// (`machine/t7`) has its commands there: it gets only the built-ins.
   void _wantSlashCommands() {
-    final agent = _chatAgent;
+    final agent = _menuAgent;
     if (agent == null || menuQuery(_composer.text, agent) == null) return;
     if (widget.paneId.contains('/')) return;
     _slash.want(widget.connection.slashCommands, agent, _pane?.cwd);
@@ -333,16 +367,16 @@ class _PaneScreenState extends State<PaneScreen> {
 
   /// The pane has a transcript the chat can show: one of a session that
   /// the snapshot names, whose read did not fail.
-  bool get _chatAvailable => _session != null && !_transcript.unavailable.value;
+  bool get _chatAvailable => _session != null && !_chatFeed.unavailable.value;
 
   /// The chat shows in place of the text view while a read can run. It
   /// keeps its messages only while the link is down.
   bool get _chatting =>
       !_exact &&
       _chatAvailable &&
-      (_transcript.canRead ||
+      (_chatFeed.canRead ||
           (widget.connection.state.value is! LinkLive &&
-              _transcript.view.value.items != null));
+              _chatFeed.view.value.items != null));
 
   /// The chat is on the screen: it runs and has a message, or loads. Until
   /// the first message, for example before the agent wrote its
@@ -350,7 +384,7 @@ class _PaneScreenState extends State<PaneScreen> {
   /// blocked, as only the pane shows the question it asks.
   bool get _chatShown {
     if (!_chatting || _pane?.status == AgentStatus.blocked) return false;
-    final view = _transcript.view.value;
+    final view = _chatFeed.view.value;
     final items = view.items;
     return items == null || items.isNotEmpty || view.startsCut;
   }
@@ -370,8 +404,10 @@ class _PaneScreenState extends State<PaneScreen> {
     if (_poller.source != _readSource) _poller.source = _readSource;
     final feed = _feed;
     _stream.running = _shown && feed == _Feed.stream;
-    _transcript.running = _shown && _chatting;
-    _chatCurrent.value = feed == _Feed.chat && _transcript.live.value;
+    final chat = _chatFeed;
+    _transcript.running = _shown && _chatting && chat == _transcript;
+    _openCode.running = _shown && _chatting && chat == _openCode;
+    _chatCurrent.value = feed == _Feed.chat && chat.live.value;
     final polling = _shown && feed == _Feed.reads;
     if (polling == _polling) return;
     _polling = polling;
@@ -409,6 +445,7 @@ class _PaneScreenState extends State<PaneScreen> {
     _poller.dispose();
     _stream.dispose();
     _transcript.dispose();
+    _openCode.dispose();
     if (widget.draft == null) _composer.dispose();
     super.dispose();
   }
@@ -591,7 +628,7 @@ class _PaneScreenState extends State<PaneScreen> {
                 if (pane?.status == AgentStatus.blocked)
                   _Answers(onKey: _sendKey),
                 HerdrKeys(_paneKeys, onKey: _sendKey),
-                if (_chatAgent case final agent?) _slashMenu(agent),
+                if (_menuAgent case final agent?) _slashMenu(agent),
                 _composerRow(pane),
               ],
             ],
@@ -674,17 +711,18 @@ class _PaneScreenState extends State<PaneScreen> {
     if (view.error case final error?) {
       return StatusBanner('Cannot read this pane.', detail: '$error');
     }
-    if (!_exact && _session != null && _transcript.unavailable.value) {
+    if (!_exact && _session != null && _chatFeed.unavailable.value) {
       return StatusBanner(
         'Cannot read the conversation. This is the pane\'s text.',
-        detail: _transcript.whyUnavailable,
+        detail: _chatFeed.whyUnavailable,
       );
     }
     return null;
   }
 
   Widget _chat(LinkState state) {
-    final transcript = _transcript.view.value;
+    final chat = _chatFeed;
+    final transcript = chat.view.value;
     final items = transcript.items;
     if (items == null) return _loading(state, 'Loading the conversation…');
     return Opacity(
@@ -694,9 +732,9 @@ class _PaneScreenState extends State<PaneScreen> {
         startsCut: transcript.startsCut,
         keys: transcript.keys,
         earlier: transcript.earlier,
-        onLoadEarlier: widget.connection.transcriptRanges == null
-            ? null
-            : () => unawaited(_transcript.loadEarlier()),
+        onLoadEarlier: chat.canLoadEarlier
+            ? () => unawaited(chat.loadEarlier())
+            : null,
         status: _pane?.status,
         showDetails: _details.value,
       ),
@@ -777,7 +815,7 @@ class _PaneScreenState extends State<PaneScreen> {
         _slash.foundFor(agent, _pane?.cwd),
         agent: agent,
         sign: query.sign,
-        recent: recentSlashCommands(_transcript.view.value.items ?? const []),
+        recent: recentSlashCommands(_chatFeed.view.value.items ?? const []),
       );
       final note = _slash.loading
           ? 'Reading the commands on the host…'
@@ -798,7 +836,7 @@ class _PaneScreenState extends State<PaneScreen> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (_chatAgent != null)
+        if (_menuAgent != null)
           ListenableBuilder(
             listenable: _composer,
             builder: (context, _) => IconButton(

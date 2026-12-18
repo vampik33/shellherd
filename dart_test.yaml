@@ -12,3 +12,7 @@ tags:
   # The first run builds the image and needs the network.
   docker:
     timeout: 2x
+  # Tests that run a real OpenCode against a stand-in model endpoint (see
+  # test/support/opencode_stub.dart).
+  opencode:
+    timeout: 2x

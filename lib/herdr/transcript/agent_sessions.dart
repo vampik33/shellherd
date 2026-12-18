@@ -8,8 +8,9 @@
 /// `/resume` and opens one per subagent, so the most recently active thread
 /// that is no subagent counts. By default Codex runs its threads in a shared
 /// background server, which no pid ties to a terminal: only `codex --no-daemon`
-/// (or `daemon_auto_start` off) holds them itself. Without a session the pane
-/// shows its text.
+/// (or `daemon_auto_start` off) holds them itself. OpenCode's session is not
+/// looked up: its status reports name it while it runs (opencode_session.dart).
+/// Without a session the pane shows its text.
 library;
 
 import 'dart:async';

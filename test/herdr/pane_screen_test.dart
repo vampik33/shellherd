@@ -20,6 +20,7 @@ import 'package:shellherd/herdr/ui/slash_menu.dart';
 
 import '../support/fake_hc.dart';
 import '../support/fake_herdr.dart';
+import '../support/fake_opencode.dart';
 import '../support/fake_screens.dart';
 import '../support/fake_snapshots.dart';
 import '../support/fake_transcripts.dart';
@@ -1466,6 +1467,7 @@ void main() {
     late HerdrConnection hcConnection;
     late FakeTranscripts transcripts;
     const hcSession = '0d6c1f3e-1b2a-4c5d-8e9f-0a1b2c3d4e5f';
+    const openCodeSession = 'ses_d77d410e9ffevESYx6uBN9QTaG';
 
     /// [hc] with t1 done: turn 2, seen 1. With [failFirst], the first dial
     /// fails and the link comes a moment later.
@@ -1475,21 +1477,30 @@ void main() {
       bool holdGets = false,
       bool failReads = false,
       bool chat = false,
+      FakeOpenCode? openCode,
     }) async {
       transcripts = FakeTranscripts();
       hc = FakeHc()
         ..holdGets = holdGets ? Completer() : null
         ..terminals = [
-          hcTerminal(
-            't1',
-            status: {'state': 'idle', 'app': 'claude-code'},
-            turn: 2,
-            labels: {
-              'herdr.space': 's1',
-              'herdr.tab': 'b1',
-              'herdr.seen': '1',
-            },
-          ),
+          {
+            ...hcTerminal(
+              't1',
+              status: openCode == null
+                  ? {'state': 'idle', 'app': 'claude-code'}
+                  : {'state': 'working', 'app': 'opencode'},
+              turn: 2,
+              labels: {
+                'herdr.space': 's1',
+                'herdr.tab': 'b1',
+                'herdr.seen': '1',
+              },
+            ),
+            if (openCode != null)
+              'records': {
+                openCodeSession: {'app': 'opencode', 'state': 'working'},
+              },
+          },
         ];
       if (failFirst) hc.dialer.failWith = StateError('not yet');
       if (failReads) hc.errors['terminal.read'] = List.filled(100, 'internal', growable: true);
@@ -1504,6 +1515,7 @@ void main() {
             claudeSessions: chat
                 ? (pids) async => {for (final p in pids) p: hcSession}
                 : null,
+            openCode: openCode?.read,
           );
         },
         backoff: (_) => const Duration(milliseconds: 50),
@@ -1527,7 +1539,9 @@ void main() {
         hc.dialer.failWith = null;
       }
       // The chat can come before the first read of the pane's text.
-      if (!failReads && !chat) await untilFound(tester, paneText('hello'));
+      if (!failReads && !chat && openCode == null) {
+        await untilFound(tester, paneText('hello'));
+      }
     }
 
     Future<void> settle(WidgetTester tester) async {
@@ -1586,6 +1600,30 @@ void main() {
         () => hc.count('terminal.read') > textReads,
         'a read for the text view',
       );
+      await closeHc(tester);
+    });
+
+    testWidgets('an OpenCode agent shows the chat of the session its status '
+        'names, and keeps it once idle', (tester) async {
+      final server = FakeOpenCode()
+        ..add('fix the login bug')
+        ..add('Found it.', type: 'assistant');
+      await openHc(tester, openCode: server);
+      await untilFound(tester, paneText('Found it.'));
+      expect(server.calls.first.session, openCodeSession);
+      expect(transcripts.opened, isEmpty);
+      server.add('Fixed it.', type: 'assistant');
+      hc.event(
+        'status',
+        terminal: 't1',
+        data: {
+          'status': {'state': 'idle', 'app': 'opencode'},
+          'records': <String, Object?>{},
+        },
+      );
+      // Once it stops, the chat reads its last parts.
+      await untilFound(tester, paneText('Fixed it.'));
+      expect(server.calls.last.session, openCodeSession);
       await closeHc(tester);
     });
 

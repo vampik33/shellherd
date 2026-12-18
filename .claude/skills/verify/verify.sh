@@ -29,10 +29,10 @@ repo="$(cd "$here/../../.." && pwd -P)"
 out="$repo/build/verify"
 uid="$(id -u)"
 app_id=io.github.vampik33.shellherd
-live_tags='herdr|hc|sshd|docker'
+live_tags='herdr|hc|sshd|docker|opencode'
 
-# The user's own herdr and herdr-core sessions, keyring and app data, and Claude Code's and
-# Codex's files (sessions, transcripts, commands, skills): hidden in the sandbox. The box has
+# The user's own herdr and herdr-core sessions, keyring and app data, and Claude Code's,
+# Codex's and OpenCode's files (sessions, transcripts, commands, skills): hidden in the sandbox. The box has
 # its own pid namespace, so a test agent's pid can be that of one of the user's sessions.
 masks=()
 for d in "$HOME/.config/herdr" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr" \
@@ -42,7 +42,11 @@ for d in "$HOME/.config/herdr" "${XDG_CONFIG_HOME:-$HOME/.config}/herdr" \
   "$HOME/.local/share/keyrings" "${XDG_DATA_HOME:-$HOME/.local/share}/keyrings" \
   "${XDG_DATA_HOME:-$HOME/.local/share}/$app_id" \
   "$HOME/.claude" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" \
-  "$HOME/.codex" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.agents"; do
+  "$HOME/.codex" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.agents" \
+  "$HOME/.config/opencode" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode" \
+  "$HOME/.local/share/opencode" "${XDG_DATA_HOME:-$HOME/.local/share}/opencode" \
+  "$HOME/.local/state/opencode" "${XDG_STATE_HOME:-$HOME/.local/state}/opencode" \
+  "$HOME/.cache/opencode" "${XDG_CACHE_HOME:-$HOME/.cache}/opencode"; do
   [[ " ${masks[*]} " == *" $d "* ]] || masks+=("$d")
 done
 

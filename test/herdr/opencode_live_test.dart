@@ -1,0 +1,123 @@
+/// Runs a real OpenCode against a stand-in model endpoint
+/// (test/support/opencode_stub.dart), in a throwaway profile, and reads the
+/// session it made with the chat's own command and parser. Skipped when
+/// `opencode` is not on PATH.
+/// Run alone with: flutter test --tags opencode
+@Tags(['opencode'])
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/transcript/chat_items.dart';
+import 'package:shellherd/herdr/transcript/opencode_session.dart';
+import 'package:shellherd/herdr/transcript/transcript.dart';
+
+import '../support/opencode_stub.dart';
+
+void main() {
+  final available =
+      Process.runSync('sh', ['-c', 'command -v opencode']).exitCode == 0;
+
+  late Directory profile;
+  late OpenCodeStub stub;
+  late Map<String, String> env;
+
+  setUp(() async {
+    profile = await Directory.systemTemp.createTemp('opencode profile');
+    stub = await OpenCodeStub.start(
+      tool: 'read',
+      toolArgs: {'path': '${profile.path}/work/note.txt'},
+    );
+    // OpenCode's data, config, cache and state go under the XDG roots
+    // (opencode v2.5.1 util/src/global-roots.ts): all of them throwaway.
+    env = {
+      for (final root in ['DATA', 'CONFIG', 'CACHE', 'STATE'])
+        'XDG_${root}_HOME': '${profile.path}/${root.toLowerCase()}',
+      'OPENCODE_DISABLE_AUTOUPDATE': '1',
+    };
+    File('${profile.path}/config/opencode/opencode.jsonc')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(stub.config);
+    File('${profile.path}/work/note.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('spike file\n');
+  });
+  tearDown(() async {
+    await stub.close();
+    await profile.delete(recursive: true);
+  });
+
+  /// Runs [args] of `opencode` in the work folder, with the profile.
+  Future<ProcessResult> opencode(List<String> args) => Process.run(
+    'opencode',
+    args,
+    workingDirectory: '${profile.path}/work',
+    environment: env,
+  );
+
+  /// The output of [openCodeMessagesCommand] run by `sh`, with the profile.
+  Future<List<int>> read(String session, {required int limit, String? cursor}) async {
+    final r = await Process.run(
+      'sh',
+      ['-c', openCodeMessagesCommand(session, limit: limit, cursor: cursor)],
+      environment: env,
+      stdoutEncoding: null,
+    );
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    return r.stdout as List<int>;
+  }
+
+  test(
+    'a turn with a tool call reads as the chat shows it, page by page',
+    skip: available ? false : 'opencode is not on PATH',
+    () async {
+      final run = await opencode(['run', '--standalone', 'read the note']);
+      expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
+      final list = await opencode(['session', 'list', '--standalone', '--format', 'json']);
+      final [session] = (jsonDecode(list.stdout as String) as List).cast<Map<String, Object?>>();
+      final id = session['id']! as String;
+      expect(id, matches(openCodeSessionId));
+
+      final page = openCodePageOf(await read(id, limit: 50));
+      final transcript = Transcript(AgentKind.opencode);
+      for (final m in page.messages.reversed) {
+        transcript.addParsed(m.parsed);
+      }
+      final items = transcript.items;
+      expect(items.first, const ChatPrompt('read the note'));
+      final tool = items.whereType<ChatTool>().single;
+      expect(tool.name, 'read');
+      expect(tool.summary, '${profile.path}/work/note.txt');
+      expect(tool.result?.isError, isFalse);
+      expect(tool.result?.text, contains('spike file'));
+      expect(items.last, const ChatReply(OpenCodeStub.afterTool));
+
+      // One message a page, the newest first, back to the first.
+      final ids = <String>[];
+      String? cursor;
+      do {
+        final one = openCodePageOf(await read(id, limit: 1, cursor: cursor));
+        if (one.messages.isEmpty) break;
+        ids.add(one.messages.single.id);
+        cursor = one.older;
+      } while (cursor != null && ids.length < 20);
+      expect(ids, [for (final m in page.messages) m.id]);
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
+    'a session it does not have fails with what OpenCode said',
+    skip: available ? false : 'opencode is not on PATH',
+    () async {
+      expect(
+        () async => openCodePageOf(await read('ses_none', limit: 5)),
+        throwsA(isA<OpenCodeReadFailed>()),
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 1)),
+  );
+}

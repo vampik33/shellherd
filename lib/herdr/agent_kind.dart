@@ -19,18 +19,26 @@ enum AgentProgram {
   };
 }
 
-/// The agents whose own files the app reads, for the chat and the slash
-/// commands.
+/// What OpenCode calls itself in its OSC 7501 status reports, and herdr's
+/// agent kind of it.
+const openCodeApp = 'opencode';
+
+/// The agents whose conversation the app reads, for the chat: Claude Code
+/// and Codex from their files, OpenCode from its server (opencode_session.dart).
+/// Claude Code and Codex also have the slash command menu.
 enum AgentKind {
   claude,
-  codex;
+  codex,
+  opencode;
 
-  /// The kind of [agent]: herdr's agent kind (`claude`, `codex`), or the
-  /// `status.app` a program reports to herdr-core (`claude-code`,
-  /// `codex`). Null for any other agent, or none.
+  /// The kind of [agent]: herdr's agent kind (`claude`, `codex`,
+  /// `opencode`), or the `status.app` a program reports to herdr-core
+  /// (`claude-code`, `codex`, `opencode`). Null for any other agent, or
+  /// none.
   static AgentKind? of(String? agent) => switch (agent) {
     'claude' || claudeCodeApp => claude,
     'codex' => codex,
+    openCodeApp => opencode,
     _ => null,
   };
 
@@ -38,6 +46,7 @@ enum AgentKind {
   AgentProgram get program => switch (this) {
     claude => AgentProgram.claude,
     codex => AgentProgram.codex,
+    opencode => AgentProgram.opencode,
   };
 
   /// The agent's name for people.
@@ -50,7 +59,7 @@ typedef TranscriptSession = ({AgentKind kind, String id});
 
 extension AgentSessionTranscript on AgentSession {
   /// The session whose transcript the chat can read; null for any other.
-  /// A Claude Code or Codex session, by its id.
+  /// A Claude Code, Codex or OpenCode session, by its id.
   TranscriptSession? get transcript => switch ((AgentKind.of(agent), kind)) {
     (final AgentKind agent, AgentSessionKind.id) => (kind: agent, id: value),
     _ => null,

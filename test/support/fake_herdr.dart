@@ -7,6 +7,7 @@ import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
 import 'package:shellherd/herdr/server_api.dart';
+import 'package:shellherd/herdr/transcript/opencode_session.dart';
 import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 
@@ -312,6 +313,7 @@ class FakeLink {
     this.slashCommands,
     this.transcriptRanges,
     this.control,
+    this.openCode,
   ]) {
     herdr.snapshotJson = snapshot;
   }
@@ -332,6 +334,9 @@ class FakeLink {
 
   /// Space and agent changes in place of herdr's own; null for those.
   final SessionControl? control;
+
+  /// The OpenCode reads of the link; null for none.
+  final OpenCodeReader? openCode;
   final done = Completer<void>();
   var closed = false;
 
@@ -345,6 +350,7 @@ class FakeLink {
       transcripts: transcripts,
       transcriptRanges: transcriptRanges,
       slashCommands: slashCommands,
+      openCode: openCode,
       done: done.future,
       close: ({broken = false}) {
         closed = true;
@@ -367,6 +373,7 @@ class FakeLink {
       transcriptRanges: link.transcriptRanges,
       transcriptTails: link.transcriptTails,
       slashCommands: link.slashCommands,
+      openCode: link.openCode,
     ),
   };
 }
