@@ -564,11 +564,14 @@ class _PaneScreenState extends State<PaneScreen> {
   /// its prompt's list of commands takes the Enter and only completes it.
   String _sendable(String text) {
     if (_chatAgent != AgentKind.opencode) return text;
-    if (!text.startsWith('/') || text.contains(RegExp(r'\s'))) return text;
-    final name = text.substring(1);
+    final name = _bareCommand.firstMatch(text)?[1];
+    if (name == null) return text;
     final found = _slash.foundFor(AgentKind.opencode, _pane?.cwd);
     return found.any((c) => c.name == name) ? '$text ' : text;
   }
+
+  /// A command's name typed alone after its slash.
+  static final _bareCommand = RegExp(r'^/(\S+)$');
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(

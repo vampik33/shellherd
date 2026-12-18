@@ -1031,6 +1031,11 @@ const openCodeCommandsMarker = 'shellherd-opencode-commands ';
 /// its name and a slash in front, MCP prompts the server's and a colon.
 final openCodeCommandName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,99}$');
 
+/// [openCodeCommandsMarker]'s line, at the start of the output or of a line.
+final _openCodeHead = RegExp(
+  '(?:^|\\n)${RegExp.escape(openCodeCommandsMarker)}([0-9]{1,9})( partial)?(?:\\n|\$)',
+);
+
 /// Prints [openCodeCommandsMarker]'s line, then OpenCode's own list of its
 /// commands in [cwd] (`GET /api/command`), as OpenCode 2.5.1 gives it to
 /// its TUI: its built-ins, its plugins', MCP prompts, and the commands of
@@ -1139,19 +1144,11 @@ String openCodeCommandsCommand(
 /// [FormatException] for a reply that is no list. An entry that is no
 /// command with a name OpenCode takes is left out.
 List<SlashCommand> parseOpenCodeCommands(String output) {
-  final at = output.startsWith(openCodeCommandsMarker)
-      ? 0
-      : output.indexOf('\n$openCodeCommandsMarker') + 1;
-  if (at == 0 && !output.startsWith(openCodeCommandsMarker)) {
-    throw const FormatException('no reply from the read');
-  }
-  final rest = output.substring(at + openCodeCommandsMarker.length);
-  final end = rest.indexOf('\n');
-  final head = (end < 0 ? rest : rest.substring(0, end)).split(' ');
-  final partial = head.length == 2 && head.last == 'partial';
-  final code = head.length == 1 || partial ? int.tryParse(head.first) : null;
-  final body = end < 0 ? '' : rest.substring(end + 1);
-  if (code == null) throw const FormatException('no reply from the read');
+  final head = _openCodeHead.firstMatch(output);
+  if (head == null) throw const FormatException('no reply from the read');
+  final code = int.parse(head[1]!);
+  final partial = head[2] != null;
+  final body = output.substring(head.end);
   if (code != 0) {
     final said = body
         .split('\n')
