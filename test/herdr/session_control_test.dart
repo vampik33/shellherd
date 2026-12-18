@@ -537,23 +537,96 @@ void main() {
       ]);
     });
 
-    test('starts Claude Code in a new tab of the space', () async {
-      await withApp().startAgent('sp1', AgentKind.claude);
-      expectChanges(commands, [
-        (
-          'tab.new',
-          {
-            'space': 'sp1',
-            'argv': ['claude'],
-            'focus': false,
-          },
-        ),
+    /// The params of each `terminal.run`.
+    List<Map<String, Object?>> runs() => [
+      for (final (method, params) in hc.requests)
+        if (method == 'terminal.run') params,
+    ];
+
+    /// t9 running [argv], as the agent it started.
+    void agentRuns(List<String> argv) =>
+        hc.terminals = [...hc.terminals, hcTerminal('t9', foreground: argv)];
+
+    test('starts Claude Code through herdr-core, in a terminal of the space '
+        'that the window adopts, in its folder', () async {
+      agentRuns(['claude']);
+      await withApp().startAgent('s1', AgentKind.claude);
+      expect(runs(), [
+        {
+          'argv': hcAgentArgv(AgentKind.claude),
+          'cwd': '/home/u/work',
+          'labels': {'herdr.space': 's1', 'herdr.seen': '0'},
+          'wait': false,
+        },
       ]);
+      expect(commands, isEmpty);
+    });
+
+    test('starts an agent without the window', () async {
+      agentRuns(['claude']);
+      final control = HcSessionControl(client);
+      expect(control.canStartAgent, isTrue);
+      await control.startAgent('s1', AgentKind.claude);
+      expect(runs(), hasLength(1));
+    });
+
+    test('a space the layout lacks, or one without a folder, starts in the '
+        "core's folder", () async {
+      agentRuns(['claude']);
+      hc.layout = {
+        'spaces': [
+          hcSpace('s2', [hcTab('b2', [])], folder: ''),
+        ],
+      };
+      await withApp().startAgent('s2', AgentKind.claude);
+      await withApp().startAgent('adopted', AgentKind.claude);
+      hc.layout = null;
+      await withApp().startAgent('s1', AgentKind.claude);
+      expect([for (final r in runs()) (r['labels']! as Map)['herdr.space']], [
+        's2',
+        'adopted',
+        's1',
+      ]);
+      expect(runs().where((r) => r.containsKey('cwd')), isEmpty);
+    });
+
+    test('a layout that cannot be read starts nothing', () async {
+      hc.errors['doc.get'] = ['unavailable'];
+      await expectLater(
+        withApp().startAgent('s1', AgentKind.claude),
+        throwsA(isA<HerdrException>()),
+      );
+      expect(runs(), isEmpty);
+    });
+
+    test("herdr-core's refusal of the start reaches the caller", () async {
+      hc.errors['terminal.run'] = ['spawn_failed'];
+      await expectLater(
+        withApp().startAgent('s1', AgentKind.claude),
+        throwsA(isA<HerdrException>()),
+      );
+      expect(hc.count('terminal.get'), 0);
+    });
+
+    test('the agent runs in the login shell, as the Herdr app starts one on '
+        'another machine', () {
+      for (final kind in AgentKind.values) {
+        final argv = hcAgentArgv(kind);
+        expect(argv.take(2), ['sh', '-c']);
+        expect(argv[3], 'sh');
+        expect(argv.skip(4), agentArgv(kind));
+        // Its own wrapper is no agent yet.
+        expect(
+          hcAgentLaunch(HcTerminal.fromJson(hcTerminal('t9', foreground: argv))),
+          HcLaunch.starting,
+        );
+      }
     });
 
     test('starts Codex without its background server', () async {
+      agentRuns(['codex', '--no-daemon']);
       await withApp().createSpace(name: 'api', agent: AgentKind.codex);
-      await withApp().startAgent('sp1', AgentKind.codex);
+      await withApp().startAgent('s1', AgentKind.codex);
       expectChanges(commands, [
         (
           'space.new',
@@ -563,15 +636,8 @@ void main() {
             'focus': false,
           },
         ),
-        (
-          'tab.new',
-          {
-            'space': 'sp1',
-            'argv': ['codex', '--no-daemon'],
-            'focus': false,
-          },
-        ),
       ]);
+      expect((runs().single['argv']! as List).skip(4), ['codex', '--no-daemon']);
     });
 
     test("the window's refusal reaches the caller", () async {
@@ -685,8 +751,9 @@ void main() {
       const wrapper = [bash, '-ic', r'"$@"; exec "$0" -i', bash, 'claude'];
       const shellAgain = [bash, '-i'];
 
-      /// A control whose window starts the agent in terminal t9, in tab tb9
-      /// of space sp9.
+      /// A control whose window starts an agent of a new space in terminal
+      /// t9, in tab tb9 of space sp9; herdr-core starts one in a space in
+      /// t9 too.
       HcSessionControl started({
         Duration startDeadline = const Duration(seconds: 5),
       }) => HcSessionControl(
@@ -734,9 +801,9 @@ void main() {
         );
         expect(gets(), 2);
         expect(kills(), ['t9']);
-        // Nothing closes through the window: a pane or tab added meanwhile
+        // Nothing goes through the window: a pane or tab added meanwhile
         // stays. The app removes the killed terminal's pane itself.
-        expect(commands.map((c) => c.$1), ['tab.new']);
+        expect(commands, isEmpty);
       });
 
       test('in a new space, its shell is killed, not the space', () async {
@@ -809,7 +876,7 @@ void main() {
           started().startAgent('sp1', AgentKind.claude),
           endedAtOnce('Claude Code ended at once.'),
         );
-        expect(commands.map((c) => c.$1), ['tab.new', 'tab.new']);
+        expect(commands, isEmpty);
         expect(kills(), ['t9', 't9']);
       });
 
@@ -823,7 +890,7 @@ void main() {
         ]);
         await started().startAgent('sp1', AgentKind.claude);
         expect(gets(), 4);
-        expect(commands.map((c) => c.$1), ['tab.new']);
+        expect(commands, isEmpty);
       });
 
       test('a status the agent reported is a start, with the wrapper still '
@@ -841,7 +908,7 @@ void main() {
         await started(startDeadline: Duration.zero)
             .startAgent('sp1', AgentKind.claude);
         expect(gets(), 1);
-        expect(commands.map((c) => c.$1), ['tab.new']);
+        expect(commands, isEmpty);
       });
 
       test('reads that fail three times in a row end the wait as a start, '
@@ -850,7 +917,7 @@ void main() {
         hc.terminals = [...hc.terminals, t9(foreground: shellAgain)];
         await started().startAgent('sp1', AgentKind.claude);
         expect(gets(), HcSessionControl.maxFailures);
-        expect(commands.map((c) => c.$1), ['tab.new']);
+        expect(commands, isEmpty);
 
         hc.errors['terminal.get'] = ['unavailable', 'unavailable'];
         await expectLater(
@@ -943,7 +1010,7 @@ void main() {
       });
 
       test('a reply that names no terminal is not followed', () async {
-        await withApp().startAgent('sp1', AgentKind.claude);
+        await withApp().createSpace(name: 'api', agent: AgentKind.claude);
         expect(gets(), 0);
       });
 
@@ -963,7 +1030,8 @@ void main() {
       final control = HcSessionControl(client);
       expect(control.canChangeSpaces, isFalse);
       expect(withApp().canChangeSpaces, isTrue);
-      expect(() => control.startAgent('sp1', AgentKind.claude), throwsStateError);
+      expect(() => control.createSpace(name: 'api'), throwsStateError);
+      expect(() => control.closeSpace('s1'), throwsStateError);
     });
   });
 }

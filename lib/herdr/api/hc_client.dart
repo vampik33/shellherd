@@ -104,6 +104,22 @@ class HcClient {
     await request('terminal.label', {'terminal': terminal, 'labels': labels});
   }
 
+  /// Starts [argv] in a new terminal in [cwd] (null: the core's folder)
+  /// with [labels], and returns its address once it runs.
+  Future<String> start(
+    List<String> argv, {
+    String? cwd,
+    Map<String, String> labels = const {},
+  }) async {
+    final r = await request('terminal.run', {
+      'argv': argv,
+      'cwd': ?cwd,
+      'labels': labels,
+      'wait': false,
+    });
+    return jsonField<String>(r, 'address');
+  }
+
   /// The layout of the Herdr app.
   Future<HcLayout> layout() async {
     final r = await request('doc.get', {'name': HcLayout.document});

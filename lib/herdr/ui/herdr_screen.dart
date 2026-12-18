@@ -17,6 +17,7 @@ import 'chat_details.dart';
 import 'earlier_row.dart';
 import 'herdr_lists.dart';
 import 'link_chip.dart';
+import 'new_agent_dialog.dart';
 import 'new_space_dialog.dart';
 import 'pane_screen.dart';
 
@@ -172,6 +173,14 @@ class _HerdrScreenState extends State<HerdrScreen> {
       ),
     ),
     bottomNavigationBar: wide ? null : _navigationBar(),
+    floatingActionButton:
+        !wide && _tab == 0 && _actions(state).newAgent != null
+        ? FloatingActionButton(
+            tooltip: 'new agent',
+            onPressed: _newAgentInSpace,
+            child: const Icon(Icons.add),
+          )
+        : null,
   );
 
   NavigationBar _navigationBar() => NavigationBar(
@@ -315,7 +324,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
     final spaces = control.canChangeSpaces;
     return ListActions(
       newSpace: spaces ? _newSpace : null,
-      newAgent: spaces ? _newAgent : null,
+      newAgent: control.canStartAgent ? _newAgent : null,
       closeSpace: spaces ? _closeSpace : null,
       closeAgent: (a) => _closeAgent(a.paneId, a.displayName),
       pinAgent: control.canPin ? _pinAgent : null,
@@ -348,6 +357,30 @@ class _HerdrScreenState extends State<HerdrScreen> {
       ),
       failed: 'The space was not made',
     );
+  }
+
+  /// Asks for the agent, then for the space, and starts it there.
+  Future<void> _newAgentInSpace() async {
+    if (_link.snapshot.value?.workspaces ?? const [] case []) {
+      _say('No space to start an agent in. Make one under spaces.');
+      return;
+    }
+    final agent = await pickAgentDialog(context);
+    if (agent == null || !mounted) return;
+    // The spaces as of now: they can change while the user picks.
+    final spaces = _link.snapshot.value?.workspaces ?? const [];
+    if (spaces.isEmpty) {
+      _say('No space to start an agent in. Make one under spaces.');
+      return;
+    }
+    final space = await pickSpaceDialog(context, agent, spaces);
+    if (space == null || !mounted) return;
+    if (_link.snapshot.value?.workspaces.any((w) => w.id == space.id) !=
+        true) {
+      _say('${space.label} is gone. ${agent.label} did not start.');
+      return;
+    }
+    await _newAgent(space, agent);
   }
 
   Future<void> _newAgent(Workspace space, AgentKind agent) => _change(

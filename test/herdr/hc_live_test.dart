@@ -596,8 +596,9 @@ Future<void> main() async {
     });
 
     test(
-      'a start follows the agent in the Herdr app\'s wrapper: a program '
-      'that is not installed fails with its error, one that runs starts',
+      'a start in a new space follows the agent in the Herdr app\'s '
+      'wrapper: a program that is not installed fails with its error, one '
+      'that runs starts',
       () async {
         for (final shell in [
           '/bin/sh',
@@ -614,7 +615,7 @@ Future<void> main() async {
               client,
               herdrApp: (command, args) async {
                 commands.add(command);
-                if (command != 'tab.new') return const {};
+                if (command != 'space.new') return const {};
                 final terminal = launched = await client.run([
                   shell,
                   '-ic',
@@ -630,7 +631,10 @@ Future<void> main() async {
               startDeadline: const Duration(seconds: 5),
             );
             final took = Stopwatch()..start();
-            final start = control.startAgent('s1', AgentKind.claude);
+            final start = control.createSpace(
+              name: 'api',
+              agent: AgentKind.claude,
+            );
             if (missing) {
               await expectLater(
                 start,
@@ -646,7 +650,7 @@ Future<void> main() async {
                 ),
                 reason: shell,
               );
-              expect(commands, ['tab.new'], reason: shell);
+              expect(commands, ['space.new'], reason: shell);
               await eventually(
                 () async => !(await client.terminals()).any(
                   (t) => t.address == launched && t.live,
@@ -655,7 +659,7 @@ Future<void> main() async {
               );
             } else {
               await start;
-              expect(commands, ['tab.new'], reason: shell);
+              expect(commands, ['space.new'], reason: shell);
               // Not the deadline: sleep in front is the start. Under fish
               // the wrapper stays in front, so only the deadline ends it.
               if (!fish) {
@@ -801,6 +805,101 @@ Future<void> main() async {
                 endsWith('/herdr-core/shellherd-test-no-such-core.sock'),
               ),
         ),
+      );
+    });
+  });
+
+  // A core of its own, whose terminals have a HOME and PATH of the test's:
+  // the login profile there puts a stand-in claude on the PATH, and no
+  // real agent can start.
+  group('starting an agent through herdr-core', skip: skip ?? false, () {
+    late Directory home;
+    late HcTestSession agentCore;
+    late HcClient client;
+    HcTestSession? started;
+
+    setUpAll(() async {
+      home = await Directory.systemTemp.createTemp('hc agent home');
+      final bin = Directory('${home.path}/agent bin')..createSync();
+      final claude = File('${bin.path}/claude')
+        ..writeAsStringSync('#!/bin/sh\nexec sleep 30\n');
+      Process.runSync('chmod', ['+x', claude.path]);
+      File('${home.path}/.bash_profile').writeAsStringSync(
+        r'export PATH="$HOME/agent bin:$PATH"' '\n',
+      );
+      const path = '/usr/bin:/bin';
+      for (final agent in ['claude', 'codex']) {
+        final found = Process.runSync('sh', [
+          '-c',
+          'command -v $agent',
+        ], environment: {'PATH': path});
+        if (found.exitCode == 0) {
+          fail('$agent is on $path: a test would start the real one');
+        }
+      }
+      final hc = (Process.runSync('sh', ['-c', 'command -v hc']).stdout
+              as String)
+          .trim();
+      agentCore = started = await HcTestSession.start(
+        program: hc,
+        environment: {'HOME': home.path, 'PATH': path, 'SHELL': '/bin/bash'},
+      );
+    });
+
+    tearDownAll(() async {
+      await started?.stop();
+      await home.delete(recursive: true);
+    });
+
+    setUp(() async => client = await agentCore.connect());
+    tearDown(() async {
+      for (final t in await client.terminals()) {
+        await client.request('terminal.kill', {'terminal': t.address});
+      }
+      await client.close();
+    });
+
+    test('an agent starts without the window, in a terminal of its space '
+        'and folder, which the lists show in a tab of its own', () async {
+      await client.writeLayout([]);
+      final control = HcSessionControl(client);
+      await control.startAgent('s1', AgentKind.claude);
+      final t = (await client.terminals()).single;
+      expect(t.labels, {'herdr.space': 's1', 'herdr.seen': '0'});
+      await eventually(
+        () async => (await client.terminal(t.address)).foregroundArgv?.first ==
+            'sleep',
+        'the stand-in agent in front',
+      );
+      expect((await client.terminal(t.address)).cwd, '/tmp');
+      final adopted = withAdopted(
+        await client.layout(),
+        await client.terminals(),
+      );
+      final tabs = adopted.spaces.single.tabs;
+      expect(tabs.map((tab) => tab.terminals), [
+        isEmpty,
+        [t.address],
+      ]);
+    });
+
+    test('an agent that is not installed fails with what its shell said, '
+        'and its terminal ends', () async {
+      await client.writeLayout([]);
+      final control = HcSessionControl(client, startPoll: Duration.zero);
+      await expectLater(
+        control.startAgent('s1', AgentKind.codex),
+        throwsA(
+          isA<HerdrAppException>().having(
+            (e) => e.message,
+            'message',
+            allOf(startsWith('Codex ended at once:'), contains('codex')),
+          ),
+        ),
+      );
+      await eventually(
+        () async => !(await client.terminals()).any((t) => t.live),
+        'the shell killed',
       );
     });
   });

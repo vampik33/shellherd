@@ -68,7 +68,11 @@ abstract interface class PaneApi {
 ///
 /// The Herdr app's spaces and tabs are in herdr-core's `herdr-app` document,
 /// which only its window writes: change them with `herdr-app do` over an SSH
-/// exec (lib/herdr/herdr_app.dart), never with `doc.set`. herdr's `agent.start`
+/// exec (lib/herdr/herdr_app.dart), never with `doc.set`. An agent starts
+/// through herdr-core instead, in a terminal labeled with its space, which
+/// every Herdr window that shows the space adopts as a tab: also one that
+/// runs on another computer with this one as its machine, and none needs
+/// to run ([HcSessionControl]). herdr's `agent.start`
 /// answers before the agent runs, so a start follows the agent with
 /// `agent.get` until it takes input or waits on a question (a folder-trust
 /// one), and fails when it ends first. herdr starts an agent by its
@@ -84,9 +88,12 @@ abstract interface class PaneApi {
 /// shares (its labels.md): written through herdr-core, as the window's
 /// `terminal.pin` does, so they need no window. herdr has none.
 abstract interface class SessionControl {
-  /// False where spaces cannot be made or closed, nor agents started; an
-  /// agent can still be closed.
+  /// False where spaces cannot be made or closed; an agent can still be
+  /// started and closed.
   bool get canChangeSpaces;
+
+  /// False where agents cannot be started in a space.
+  bool get canStartAgent;
 
   /// Makes a space named [name] (empty: the server names it) whose
   /// terminals start in [folder] (null: the server's choice), with
@@ -137,6 +144,27 @@ List<String> agentArgs(AgentKind agent) => switch (agent) {
 /// herdr's kind, and [agentArgs].
 List<String> agentArgv(AgentKind agent) => [agent.name, ...agentArgs(agent)];
 
+/// The argv herdr-core runs for [agent] ([agentArgv]) in a Herdr app space:
+/// the user's shell (`$SHELL`), with its login and interactive profiles,
+/// runs the agent and stays when it ends, as the Herdr app starts one on
+/// another machine (herdr-app remote_shell.rs `launch`, checked at
+/// herdr-app 11ca88f). A shell other than these runs it under `sh`, then
+/// takes over.
+List<String> hcAgentArgv(AgentKind agent) => [
+  'sh',
+  '-c',
+  _hcLaunch,
+  'sh',
+  ...agentArgv(agent),
+];
+
+const _hcLaunch = r'''shell=${SHELL:-/bin/sh}
+case "${shell##*/}" in
+  fish) exec "$shell" -lic 'command $argv[2..]; exec $argv[1] -li' "$shell" "$@" ;;
+  sh|bash|zsh|dash|ksh) exec "$shell" -lic '"$@"; exec "$0" -li' "$shell" "$@" ;;
+  *) exec sh -c '"$@"; exec "${SHELL:-sh}" -i' sh "$@" ;;
+esac''';
+
 class HerdrSessionControl implements SessionControl {
   const HerdrSessionControl(
     this._client, {
@@ -168,6 +196,9 @@ class HerdrSessionControl implements SessionControl {
 
   @override
   bool get canChangeSpaces => true;
+
+  @override
+  bool get canStartAgent => true;
 
   @override
   Future<void> createSpace({
@@ -319,7 +350,15 @@ class HerdrSessionControl implements SessionControl {
 /// The Herdr app keeps its spaces and tabs in a document of herdr-core
 /// that it alone writes, so changes to them go through its window, over
 /// [herdrApp]; without that runner (a host on another hc session than the
-/// window's) they are not offered. An agent's pane closes when its
+/// window's) they are not offered. An agent starts without the window:
+/// herdr-core runs it in a terminal labeled `herdr.space=<space>` (and
+/// `herdr.seen=0`, as the window's own starts), in the space's folder. A
+/// Herdr window that shows the space adopts such a terminal as a new tab
+/// (its SKILL.md; window.rs `reconcile`, `adopt_layout`), also a window on
+/// another computer that has this one as a machine, where `herdr-app do`
+/// here finds no window; until one does, the lists show it there as well
+/// (`withAdopted`). The agent runs in the user's login shell, as the
+/// window starts one on another machine ([hcAgentArgv]). An agent's pane closes when its
 /// terminal ends. With the runner, the window ends it as on the PC: its
 /// hidden sub-agents too, also those started to outlive it, but not one
 /// with a pane or space of its own (herdr-app 0.1.21, which replies once
@@ -327,17 +366,17 @@ class HerdrSessionControl implements SessionControl {
 /// did nothing, herdr-core ends it, and with it only the children that
 /// end with their parent.
 ///
-/// The window answers `space.new` and `tab.new` once the terminal runs,
-/// not the agent: it starts an agent in the user's shell, which stays when
-/// the agent ends, so a program that is not installed leaves a shell. So
-/// the agent's terminal, which the reply names, is read from herdr-core
+/// herdr-core answers `terminal.run`, and the window `space.new`, once the
+/// terminal runs, not the agent: the agent runs in the user's shell, which
+/// stays when the agent ends, so a program that is not installed leaves a
+/// shell. So the agent's terminal, which the reply names, is read from herdr-core
 /// until the agent runs ([hcAgentLaunch]). An agent that ended there is a
 /// failure: herdr-core kills the shell left in its terminal (it has no
 /// sub-agents for the window to end), and the Herdr app
-/// removes its pane, and with it a tab or space that has no other pane
-/// (model.rs `remove_pane`, herdr-app 0.1.21). So a pane, tab or program
-/// added to them meanwhile stays, which closing the tab or space would
-/// end. The error has the terminal's lines that name the program, such as
+/// removes its pane, if it adopted it, and with it a tab or space that has
+/// no other pane (model.rs `remove_pane`, herdr-app 0.1.21). So a pane,
+/// tab or program added to them meanwhile stays, which closing the tab or
+/// space would end. The error has the terminal's lines that name the program, such as
 /// `claude: command not found`, else its last lines. No verdict within
 /// [startDeadline], [maxFailures] failed reads in a row, or a reply that
 /// names no terminal (an older Herdr app) end the wait as a start.
@@ -364,6 +403,9 @@ class HcSessionControl implements SessionControl {
   @override
   bool get canChangeSpaces => _herdrApp != null;
 
+  @override
+  bool get canStartAgent => true;
+
   HerdrAppRunner get _app =>
       _herdrApp ??
       (throw StateError('no Herdr app window for this host\'s hc session'));
@@ -389,12 +431,15 @@ class HcSessionControl implements SessionControl {
 
   @override
   Future<void> startAgent(String spaceId, AgentKind agent) async {
-    final reply = await _app('tab.new', {
-      'space': spaceId,
-      'argv': agentArgv(agent),
-      'focus': false,
-    });
-    await _follow(reply, agent);
+    final layout = await _client.layout();
+    final folder =
+        layout.spaces.where((s) => s.id == spaceId).firstOrNull?.folder ?? '';
+    final terminal = await _client.start(
+      hcAgentArgv(agent),
+      cwd: folder.isEmpty ? null : folder,
+      labels: {HcTerminal.spaceLabel: spaceId, HcTerminal.seenLabel: '0'},
+    );
+    await _follow({'terminal': terminal}, agent);
   }
 
   @override

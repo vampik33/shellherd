@@ -65,7 +65,8 @@ Future<void> main() async {
       await control.closeAgent('t1');
       await client.close();
 
-      expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'tab.new', 'terminal.kill']);
+      // An agent starts through herdr-core, not the window.
+      expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'terminal.kill']);
       expect(hc.count('terminal.kill'), 2);
       for (final (command, args) in sent) {
         final known = commands![command];

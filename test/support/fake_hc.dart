@@ -202,6 +202,9 @@ class FakeHc {
   /// `{'complete': false, 'how': 'screen', 'why': 'working'}`.
   Map<String, Object?> historyRead = const {'complete': true, 'how': 'history'};
 
+  /// The address `terminal.run` answers with.
+  var runAddress = 't9';
+
   /// While set, `doc.get` replies wait for it.
   Completer<void>? holdDocs;
 
@@ -471,6 +474,8 @@ class FakeHc {
           'text': text,
           ...history ? historyRead : const {'complete': true, 'how': 'screen'},
         };
+      case 'terminal.run':
+        result = {'address': runAddress};
       case 'terminal.keys':
         result = {'turn': 0};
       case 'terminal.label':
