@@ -438,12 +438,14 @@ class HcSessionControl implements SessionControl {
     // before a window adopts them: one closed since the user picked it
     // gets nothing, since its label would bring it back.
     // Both on the way at once; Future.wait rethrows the first error as it is.
-    final terminals = _client.terminals();
-    final layout = (await Future.wait([_client.layout(), terminals])).first;
-    final space = withAdopted(layout as HcLayout, [
-      for (final t in await terminals)
-        if (t.live) t,
-    ]).spaces.where((s) => s.id == spaceId).firstOrNull;
+    final layoutRead = _client.layout();
+    final terminalsRead = _client.terminals();
+    await Future.wait([layoutRead, terminalsRead]);
+    final live = (await terminalsRead).where((t) => t.live);
+    final space = withAdopted(
+      await layoutRead,
+      live,
+    ).spaces.where((s) => s.id == spaceId).firstOrNull;
     if (space == null) {
       throw const HerdrAppException(
         'The space is no longer there.',

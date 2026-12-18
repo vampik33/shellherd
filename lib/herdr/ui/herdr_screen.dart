@@ -361,22 +361,17 @@ class _HerdrScreenState extends State<HerdrScreen> {
 
   /// Asks for the agent, then for the space, and starts it there.
   Future<void> _newAgentInSpace() async {
-    if (_link.snapshot.value?.workspaces ?? const [] case []) {
-      _say('No space to start an agent in. Make one under spaces.');
-      return;
-    }
+    // The spaces as of each step: they can change while the user picks.
+    List<Workspace> spaces() => _link.snapshot.value?.workspaces ?? const [];
+    void noSpace() =>
+        _say('No space to start an agent in. Make one under spaces.');
+    if (spaces().isEmpty) return noSpace();
     final agent = await pickAgentDialog(context);
     if (agent == null || !mounted) return;
-    // The spaces as of now: they can change while the user picks.
-    final spaces = _link.snapshot.value?.workspaces ?? const [];
-    if (spaces.isEmpty) {
-      _say('No space to start an agent in. Make one under spaces.');
-      return;
-    }
-    final space = await pickSpaceDialog(context, agent, spaces);
+    if (spaces().isEmpty) return noSpace();
+    final space = await pickSpaceDialog(context, agent, spaces());
     if (space == null || !mounted) return;
-    if (_link.snapshot.value?.workspaces.any((w) => w.id == space.id) !=
-        true) {
+    if (!spaces().any((w) => w.id == space.id)) {
       _say('${space.label} is gone. ${agent.label} did not start.');
       return;
     }
