@@ -141,9 +141,8 @@ void main() {
 
   test(
     'started on its background service, its status records name its '
-    'session, which the service runs and the chat reads through it; with '
-    'the service stopped, the chat reads on a private server and starts '
-    'no service',
+    'session, which the service runs, and the chat reads it on a private '
+    'server, which leaves the service as it was',
     skip: skip,
     () async {
       final c = client;
@@ -198,43 +197,31 @@ void main() {
         return transcript.items;
       }
 
+      final url = await serviceStatus();
       late List<ChatItem> shown;
       await eventually(
         () async {
           shown = items(await read(id!));
           return shown.contains(const ChatReply(OpenCodeStub.reply));
         },
-        'the reply read through the service',
+        'the reply read on a private server',
         within: const Duration(seconds: 30),
         every: const Duration(milliseconds: 500),
       );
       expect(shown.first, const ChatPrompt('say hello'));
       expect(calls(), isNotEmpty);
-      for (final [status, api] in _pairs(calls())) {
-        expect(status, 'service status');
-        expect(api, startsWith('api GET /api/session/$id/message'));
+      for (final call in calls()) {
+        expect(call, startsWith('api --standalone GET /api/session/$id/message'));
       }
-
-      await c.request('terminal.kill', {'terminal': t.address});
-      final stopped = await run(['service', 'stop']);
-      expect(stopped.exitCode, 0, reason: '${stopped.stdout}${stopped.stderr}');
-      expect(await serviceStatus(), 'stopped');
-      File('${profile.path}/calls').deleteSync();
-      expect(items(await read(id!)), shown);
-      expect(calls(), [
-        'service status',
-        startsWith('api --standalone GET /api/session/$id/message'),
-      ]);
-      expect(await serviceStatus(), 'stopped', reason: 'the read started none');
+      expect(
+        await serviceStatus(),
+        url,
+        reason: 'the reads leave the background service as it was',
+      );
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
 }
-
-/// [lines] two by two.
-List<List<String>> _pairs(List<String> lines) => [
-  for (var i = 0; i + 1 < lines.length; i += 2) [lines[i], lines[i + 1]],
-];
 
 /// Where [program] is on the PATH; null when it is not.
 String? _which(String program) {

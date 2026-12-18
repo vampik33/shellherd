@@ -1,13 +1,10 @@
 /// The chat of an OpenCode agent. OpenCode keeps its sessions in a
 /// database, which a PC may have no tool to read: the chat asks OpenCode
 /// itself, over an SSH exec, for a page of the session's messages
-/// (`opencode api GET /api/session/<id>/message`, the newest first;
-/// checked against OpenCode 2.2.0 and 2.5.1). It asks OpenCode's background
-/// service when `opencode service status` finds one running, which only
-/// looks; else `--standalone` runs a private server for that one call,
-/// about 0.7 s of the PC's time. A bare `opencode api` would start the
-/// service, which the read leaves to the user: only a service that stops
-/// between the two calls is started again.
+/// (`opencode api --standalone GET /api/session/<id>/message`, the newest
+/// first; checked against OpenCode 2.2.0 and 2.5.1). `--standalone` runs a
+/// private server for that one call, about 0.7 s of the PC's time, and
+/// starts no background service.
 ///
 /// Which session a pane shows: in herdr, herdr's OpenCode integration
 /// reports it (`herdr integration install opencode`); in the Herdr app,
@@ -68,10 +65,8 @@ const maxOpenCodePage = 8 * 1024 * 1024;
 /// gzip. It finds `opencode` on the PATH, else in `~/.opencode/bin`, where
 /// its installer puts it; without one, the exit code is 127. It runs in
 /// the temporary directory, as it needs no project, without OpenCode's
-/// update check, on OpenCode's background service when one runs, else on
-/// a private server (see the library doc). Through `sh`, because the login
-/// shell can be fish. Throws [ArgumentError] for a session, limit or cursor
-/// it does not take.
+/// update check. Through `sh`, because the login shell can be fish.
+/// Throws [ArgumentError] for a session, limit or cursor it does not take.
 String openCodeMessagesCommand(
   String session, {
   required int limit,
@@ -95,14 +90,9 @@ String openCodeMessagesCommand(
     r'f=$(mktemp) || exit 70',
     r'g=$(mktemp) || { rm -f "$f"; exit 70; }',
     r'''trap 'rm -f "$f" "$g"' EXIT''',
-    // `service status` prints the service's URL, or `stopped`.
-    r'case $(OPENCODE_DISABLE_AUTOUPDATE=1 "$o" service status 2>/dev/null) in',
-    '  http*) set -- ;;',
-    '  *) set -- --standalone ;;',
-    'esac',
     // One byte over the cap says the page is too large: no more lands in
     // the file.
-    '{ OPENCODE_DISABLE_AUTOUPDATE=1 "\$o" api "\$@" GET '
+    '{ OPENCODE_DISABLE_AUTOUPDATE=1 "\$o" api --standalone GET '
         '${shQuote(path)} 2>&1; echo \$? >"\$g"; } '
         '| head -c ${maxOpenCodePage + 1} >"\$f"',
     r'c=$(cat "$g")',

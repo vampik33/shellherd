@@ -77,14 +77,12 @@ shellherd is an independent project and is not affiliated with herdr.
 - The app starts OpenCode as plain `opencode`, on its background
   service, as herdr and the Herdr app do. OpenCode's chat needs OpenCode
   2.2.0 or newer and reads the session through `opencode` itself, found
-  on the PATH of SSH commands or in `~/.opencode/bin`, every few seconds
-  while the agent works: through the background service when it runs, a
-  fraction of a second of the computer's time, else on a server of its
-  own for each read, about a second. The chat does not start the
-  background service; only one that stops between its check and its
-  read starts again. The chat learns of a session once it runs: after
-  `/new`, or after you switch to an older session that is idle, it shows
-  the session before until your next prompt there.
+  on the PATH of SSH commands or in `~/.opencode/bin`, on a server of
+  its own that leaves the background service alone: each read takes the
+  computer about a second, every few seconds while the agent works. The
+  chat learns of a session once it runs: after `/new`, or after you
+  switch to an older session that is idle, it shows the session before
+  until your next prompt there.
 - Optional: `mosh-server` for mosh terminals, Tailscale for Tailscale SSH.
 
 ## Install
