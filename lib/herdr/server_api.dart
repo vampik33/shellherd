@@ -78,12 +78,13 @@ abstract interface class PaneApi {
 /// `agent.get` until it takes input or waits on a question (a folder-trust
 /// one), and fails when it ends first. herdr starts an agent by its
 /// kind (`claude`, `codex`, `opencode`) with args after its program; the
-/// Herdr app runs an argv. Both come from `agentArgs`: Codex starts as `codex --no-daemon`, since
-/// under its shared server herdr's Codex hook gives the session to the server's
-/// pane, not the new one (herdr #4649), and in the Herdr app no pid leads to
-/// it. OpenCode starts as `opencode --standalone`, with a server of its own
-/// instead of its shared background service, for the same reason. The Herdr app runs an agent in the user's shell, which stays when
-/// the agent ends: a start there waits until herdr-core shows the agent,
+/// Herdr app runs an argv. Both come from `agentArgs`: Codex starts as
+/// `codex --no-daemon`, since under its shared server herdr's Codex hook
+/// gives the session to the server's pane, not the new one (herdr #4649),
+/// and in the Herdr app no pid leads to it. OpenCode starts as
+/// `opencode --standalone`, with a server of its own instead of its shared
+/// background service, for the same reason. The Herdr app runs an agent in
+/// the user's shell, which stays when the agent ends: a start there waits until herdr-core shows the agent,
 /// and one that ended at once fails ([HcSessionControl]).
 ///
 /// Pins are the Herdr app's `herdr.pinned` label, which every Herdr client

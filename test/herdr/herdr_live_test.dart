@@ -107,7 +107,10 @@ Future<void> main() async {
             'unset OPENCODE_CONFIG OPENCODE_CONFIG_DIR OPENCODE_CONFIG_CONTENT '
             'OPENCODE_DB OPENCODE_TEST_HOME\n'
             'export OPENCODE_DISABLE_AUTOUPDATE=1\n'
-            '${[for (final root in ['DATA', 'CONFIG', 'CACHE', 'STATE']) "export XDG_${root}_HOME='${profile.path}/${root.toLowerCase()}'"].join('\n')}\n',
+            "export XDG_DATA_HOME='${profile.path}/data'\n"
+            "export XDG_CONFIG_HOME='${profile.path}/config'\n"
+            "export XDG_CACHE_HOME='${profile.path}/cache'\n"
+            "export XDG_STATE_HOME='${profile.path}/state'\n",
           );
         // Its own session: the shared one's panes have the user's profile.
         final own = await HerdrTestSession.start(environment: {'ENV': env.path});

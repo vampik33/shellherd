@@ -34,8 +34,8 @@ shellherd is an independent project and is not affiliated with herdr.
   skills they turn off are left out, and plugins count where they turn
   them on.
 - Spaces and agents from the phone: make or close a space, start Claude Code,
-  Codex or OpenCode in a new tab of a space (from the space's menu, or the + button
-  of the agents list), and close an agent. In the Herdr app, making or
+  Codex or OpenCode in a new tab of a space (from the space's menu, or the +
+  button of the agents list), and close an agent. In the Herdr app, making or
   closing a space needs its window open on the computer, and the host on
   the default herdr-core session. Starting an agent needs no window: a
   Herdr window that shows the space, also one on another computer that
