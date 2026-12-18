@@ -45,6 +45,7 @@ Future<void> main() async {
       hc.terminals = [
         hcTerminal('t9', foreground: ['/bin/sh', '-i']),
       ];
+      hc.runForeground = ['/bin/sh', '-i'];
       final control = HcSessionControl(
         client,
         herdrApp: (command, args) async {
@@ -59,13 +60,14 @@ Future<void> main() async {
       );
       await control.closeSpace('sp1');
       await expectLater(
-        control.startAgent('sp1', AgentKind.claude),
+        control.startAgent('s1', AgentKind.claude),
         throwsA(isA<HerdrAppException>()),
       );
       await control.closeAgent('t1');
       await client.close();
 
-      expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'tab.new', 'terminal.kill']);
+      // An agent starts through herdr-core, not the window.
+      expect(sent.map((s) => s.$1), ['space.new', 'space.close', 'terminal.kill']);
       expect(hc.count('terminal.kill'), 2);
       for (final (command, args) in sent) {
         final known = commands![command];

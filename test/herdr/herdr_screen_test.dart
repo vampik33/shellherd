@@ -1102,6 +1102,119 @@ void main() {
       await close(tester);
     });
 
+    group('the new agent button', () {
+      final newAgent = find.byTooltip('new agent');
+
+      /// The option [label] of the open picker.
+      Finder option(String label) => find.descendant(
+        of: find.byType(SimpleDialog),
+        matching: find.text(label),
+      );
+
+      Future<void> choose(WidgetTester tester, String label) async {
+        await untilFound(tester, option(label));
+        await tester.tap(option(label));
+        await tester.pump();
+      }
+
+      /// Taps the button once it has come in.
+      Future<void> tapNewAgent(WidgetTester tester) async {
+        await untilFound(tester, newAgent.hitTestable());
+        await tester.tap(newAgent);
+        await tester.pump();
+      }
+
+      /// Closes the open picker without a choice.
+      Future<void> dismiss(WidgetTester tester) async {
+        await untilFound(tester, find.byType(SimpleDialog));
+        await tester.tapAt(const Offset(5, 5));
+        await untilGone(tester, find.byType(SimpleDialog));
+      }
+
+      testWidgets('starts the chosen agent in the chosen space', (tester) async {
+        final herdr = await livePhone(tester);
+        await tapNewAgent(tester);
+        await untilFound(tester, find.text('New agent'));
+        expect(option('Claude Code'), findsOneWidget);
+        await choose(tester, 'Codex');
+        await untilFound(tester, find.text('Start Codex in'));
+        expect(option('api'), findsOneWidget);
+        await choose(tester, 'notes');
+        await until(tester, () => herdr.changes.length == 2, 'two changes');
+        expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
+        expect(herdr.changes.last.$2['kind'], 'codex');
+        await untilGone(tester, find.byType(LinearProgressIndicator));
+        await close(tester);
+      });
+
+      testWidgets('a cancel at either step starts nothing', (tester) async {
+        final herdr = await livePhone(tester);
+        await tapNewAgent(tester);
+        await dismiss(tester);
+        await tapNewAgent(tester);
+        await choose(tester, 'Claude Code');
+        await dismiss(tester);
+        expect(herdr.changes, isEmpty);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        await close(tester);
+      });
+
+      testWidgets('without spaces it says so, with no picker', (tester) async {
+        script.add(() => FakeLink(fakeSnapshot()));
+        await pumpScreen(tester);
+        await live(tester);
+        await tapNewAgent(tester);
+        await untilFound(
+          tester,
+          find.text('No space to start an agent in. Make one under spaces.'),
+        );
+        expect(find.byType(SimpleDialog), findsNothing);
+        await close(tester);
+      });
+
+      testWidgets('a space that went while the user chose gets nothing', (
+        tester,
+      ) async {
+        final herdr = await livePhone(tester);
+        await tapNewAgent(tester);
+        await choose(tester, 'Claude Code');
+        await untilFound(tester, option('notes'));
+        // One snapshot without the space and without reviewer, whose row
+        // tells when the screen has it.
+        final session = busyWith('w1:p3');
+        session['workspaces'] = [
+          for (final w in session['workspaces']! as List<Map<String, Object?>>)
+            if (w['workspace_id'] != 'w2') w,
+        ];
+        herdr.snapshotJson = session;
+        herdr.push();
+        await untilGone(tester, find.byTooltip('Actions for reviewer'));
+        await choose(tester, 'notes');
+        await untilFound(
+          tester,
+          find.text('notes is gone. Claude Code did not start.'),
+        );
+        expect(herdr.changes, isEmpty);
+        await close(tester);
+      });
+
+      testWidgets('only on the agents tab, and only with the link', (
+        tester,
+      ) async {
+        await livePhone(tester);
+        expect(newAgent, findsOneWidget);
+        await tester.tap(nav('spaces'));
+        // The button leaves with an animation.
+        await untilGone(tester, newAgent);
+        await tester.tap(nav('agents'));
+        await untilFound(tester, newAgent);
+        links.single.done.complete();
+        await untilFound(tester, find.textContaining('Retrying in'));
+        await untilGone(tester, newAgent);
+        await close(tester);
+      });
+    });
+
     testWidgets('closing a space asks first', (tester) async {
       final herdr = await livePhone(tester);
       await tester.tap(nav('spaces'));
@@ -1485,7 +1598,26 @@ void main() {
       await tester.tap(nav('spaces'));
       await tester.pump();
       expect(find.byTooltip('New space'), findsNothing);
-      expect(find.byTooltip('Actions for api'), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('a server that cannot change spaces can still start agents', (
+      tester,
+    ) async {
+      final control = _Starting();
+      script.add(
+        () => FakeLink(_busySession(), null, null, null, null, control),
+      );
+      await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      expect(find.byTooltip('New space'), findsNothing);
+      await tester.tap(find.byTooltip('Actions for notes'));
+      await untilFound(tester, find.text('New Codex agent'));
+      expect(find.text('Close space'), findsNothing);
+      await tester.tap(find.text('New Codex agent'));
+      await until(tester, () => control.starts.isNotEmpty, 'a start');
+      expect(control.starts, [('w2', AgentKind.codex)]);
       await close(tester);
     });
 
@@ -1498,7 +1630,6 @@ void main() {
       await tester.tap(nav('spaces'));
       await tester.pump();
       expect(find.byTooltip('New space'), findsNothing);
-      expect(find.byTooltip('Actions for api'), findsNothing);
       await close(tester);
     });
   });
@@ -1666,6 +1797,16 @@ class _Pinning extends _Refusing {
     if (fail) throw SSHStateError('channel gone');
     pins.add((paneId, pinned));
   }
+}
+
+/// Starts agents, as a Herdr app host on another hc session does, and
+/// keeps each start.
+class _Starting extends _Refusing {
+  final starts = <(String, AgentKind)>[];
+
+  @override
+  Future<void> startAgent(String spaceId, AgentKind agent) async =>
+      starts.add((spaceId, agent));
 }
 
 /// Gets no answer when it closes an agent.

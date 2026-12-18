@@ -17,11 +17,14 @@ import 'poll.dart';
 /// sends `server.stop` over [socketPath] only to the core
 /// `hc server start` reported. [stop] also deletes its state directory.
 class HcTestSession {
-  HcTestSession._(this.name, this.socketPath, this._program);
+  HcTestSession._(this.name, this.socketPath, this._program, this._extra);
 
   final String name;
   final String socketPath;
   final String _program;
+
+  /// Variables over the test's own, for the core and its terminals.
+  final Map<String, String> _extra;
 
   /// The id of the core `hc server start` started, once the core at
   /// [socketPath] has the same id.
@@ -72,17 +75,24 @@ class HcTestSession {
   Map<String, String> get _environment => {
     for (final MapEntry(:key, :value) in Platform.environment.entries)
       if (!key.startsWith('HC_')) key: value,
+    ..._extra,
     'HC_SESSION': name,
     'HC_SOCKET': socketPath,
   };
 
-  /// Starts a core in a session of its own. [program] stands in for `hc`.
-  static Future<HcTestSession> start({String program = 'hc'}) async {
+  /// Starts a core in a session of its own. [program] stands in for `hc`;
+  /// [environment] sets variables of the core and its terminals, such as
+  /// a HOME of the test's own.
+  static Future<HcTestSession> start({
+    String program = 'hc',
+    Map<String, String> environment = const {},
+  }) async {
     final name = 'shellherd-test-$pid-${DateTime.now().microsecondsSinceEpoch}';
     final session = HcTestSession._(
       name,
       '$_runtimeDir/herdr-core/$name.sock',
       program,
+      environment,
     );
     final r = await session._hc(['server', 'start', '--json']);
     final started = r.exitCode == 0 ? _coreIdIn(r.stdout as String) : null;
