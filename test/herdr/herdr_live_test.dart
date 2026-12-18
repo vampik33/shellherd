@@ -74,16 +74,40 @@ Future<void> main() async {
         var snap = await herdr.client.snapshot();
         final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
 
-        await control.startAgent(ws, AgentKind.claude);
+        await control.startAgent(ws, AgentProgram.claude);
         snap = await herdr.client.snapshot();
         final agent = snap.agents.singleWhere((a) => a.workspaceId == ws);
-        expect(agent.name, herdrAgentName(agent.paneId, AgentKind.claude));
+        expect(agent.name, herdrAgentName(agent.paneId, AgentProgram.claude));
         expect(agent.paneId, isNot(first), reason: 'a tab of its own');
         expect(snap.tabs.where((t) => t.workspaceId == ws), hasLength(2));
 
         await control.closeAgent(agent.paneId);
         snap = await herdr.client.snapshot();
         expect(snap.agents.where((a) => a.workspaceId == ws), isEmpty);
+        await control.closeSpace(ws);
+      },
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    test(
+      'OpenCode starts in a new tab with a server of its own',
+      skip: Process.runSync('sh', ['-c', 'command -v opencode']).exitCode == 0
+          ? false
+          : 'opencode is not on PATH',
+      () async {
+        final control = HerdrSessionControl(herdr.client);
+        final first = await herdr.createWorkspace('opencode');
+        var snap = await herdr.client.snapshot();
+        final ws = snap.panes.singleWhere((p) => p.id == first).workspaceId;
+
+        await control.startAgent(ws, AgentProgram.opencode);
+        snap = await herdr.client.snapshot();
+        final agent = snap.agents.singleWhere((a) => a.workspaceId == ws);
+        expect(agent.name, herdrAgentName(agent.paneId, AgentProgram.opencode));
+        expect(agent.agent, 'opencode');
+        expect(agent.paneId, isNot(first), reason: 'a tab of its own');
+
+        await control.closeAgent(agent.paneId);
         await control.closeSpace(ws);
       },
       timeout: const Timeout(Duration(seconds: 90)),
@@ -103,7 +127,7 @@ Future<void> main() async {
           startDeadline: const Duration(seconds: 5),
         );
         await expectLater(
-          control.createSpace(name: 'missing', agent: AgentKind.claude),
+          control.createSpace(name: 'missing', agent: AgentProgram.claude),
           throwsA(
             isA<HerdrApiException>().having(
               (e) => e.code,

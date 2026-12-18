@@ -1050,6 +1050,21 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a new space with OpenCode in it', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('New space'));
+      await chooseAgent(tester, 'OpenCode');
+      await tester.tap(find.text('Create'));
+      await until(tester, () => herdr.changes.length == 2, 'two changes');
+      expect(herdr.changes.last.$1, 'agent.start');
+      expect(herdr.changes.last.$2['kind'], 'opencode');
+      expect(herdr.changes.last.$2['args'], ['--standalone']);
+      await untilGone(tester, find.byType(LinearProgressIndicator));
+      await close(tester);
+    });
+
     testWidgets('a new space without Claude Code, and a cancelled one', (tester) async {
       final herdr = await livePhone(tester);
       await tester.tap(nav('spaces'));
@@ -1102,6 +1117,17 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a space gets a new OpenCode agent', (tester) async {
+      final herdr = await livePhone(tester);
+      await tester.tap(nav('spaces'));
+      await tester.pump();
+      await pick(tester, 'notes', 'New OpenCode agent');
+      await until(tester, () => herdr.changes.length == 2, 'two changes');
+      expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
+      expect(herdr.changes.last.$2['kind'], 'opencode');
+      await close(tester);
+    });
+
     group('the new agent button', () {
       final newAgent = find.byTooltip('new agent');
 
@@ -1136,6 +1162,7 @@ void main() {
         await tapNewAgent(tester);
         await untilFound(tester, find.text('New agent'));
         expect(option('Claude Code'), findsOneWidget);
+        expect(option('OpenCode'), findsOneWidget);
         await choose(tester, 'Codex');
         await untilFound(tester, find.text('Start Codex in'));
         expect(option('api'), findsOneWidget);
@@ -1617,7 +1644,7 @@ void main() {
       expect(find.text('Close space'), findsNothing);
       await tester.tap(find.text('New Codex agent'));
       await until(tester, () => control.starts.isNotEmpty, 'a start');
-      expect(control.starts, [('w2', AgentKind.codex)]);
+      expect(control.starts, [('w2', AgentProgram.codex)]);
       await close(tester);
     });
 
@@ -1766,11 +1793,11 @@ class _Refusing implements SessionControl {
   Future<void> createSpace({
     required String name,
     String? folder,
-    AgentKind? agent,
+    AgentProgram? agent,
   }) => throw UnimplementedError();
 
   @override
-  Future<void> startAgent(String spaceId, AgentKind agent) =>
+  Future<void> startAgent(String spaceId, AgentProgram agent) =>
       throw UnimplementedError();
 
   @override
@@ -1802,10 +1829,10 @@ class _Pinning extends _Refusing {
 /// Starts agents, as a Herdr app host on another hc session does, and
 /// keeps each start.
 class _Starting extends _Refusing {
-  final starts = <(String, AgentKind)>[];
+  final starts = <(String, AgentProgram)>[];
 
   @override
-  Future<void> startAgent(String spaceId, AgentKind agent) async =>
+  Future<void> startAgent(String spaceId, AgentProgram agent) async =>
       starts.add((spaceId, agent));
 }
 

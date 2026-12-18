@@ -53,7 +53,7 @@ class ListActions {
   final VoidCallback? newSpace;
 
   /// Starts the agent in a new tab of the space.
-  final void Function(Workspace space, AgentKind agent)? newAgent;
+  final void Function(Workspace space, AgentProgram agent)? newAgent;
   final void Function(Workspace space)? closeSpace;
   final void Function(Agent agent)? closeAgent;
 
@@ -198,7 +198,7 @@ List<Widget> _spaceRows(
       aside: '${w.paneCount} pane${w.paneCount == 1 ? '' : 's'}',
       menu: [
         if (actions.newAgent case final start?)
-          for (final kind in AgentKind.values)
+          for (final kind in AgentProgram.values)
             ('New ${kind.label} agent', () => start(w, kind)),
         if (actions.closeSpace case final close?)
           ('Close space', () => close(w)),

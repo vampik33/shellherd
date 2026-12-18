@@ -633,7 +633,7 @@ Future<void> main() async {
             final took = Stopwatch()..start();
             final start = control.createSpace(
               name: 'api',
-              agent: AgentKind.claude,
+              agent: AgentProgram.claude,
             );
             if (missing) {
               await expectLater(
@@ -865,7 +865,7 @@ Future<void> main() async {
         'and folder, which the lists show in a tab of its own', () async {
       await client.writeLayout([]);
       final control = HcSessionControl(client);
-      await control.startAgent('s1', AgentKind.claude);
+      await control.startAgent('s1', AgentProgram.claude);
       final t = (await client.terminals()).single;
       expect(t.labels, {'herdr.space': 's1', 'herdr.seen': '0'});
       await eventually(
@@ -890,7 +890,7 @@ Future<void> main() async {
       await client.writeLayout([]);
       final control = HcSessionControl(client, startPoll: Duration.zero);
       await expectLater(
-        control.startAgent('s1', AgentKind.codex),
+        control.startAgent('s1', AgentProgram.codex),
         throwsA(
           isA<HerdrAppException>().having(
             (e) => e.message,

@@ -64,7 +64,7 @@ void main() {
   /// from the agent reads [input] on its stdin.
   Future<(int, String)> launch(
     String shell,
-    AgentKind kind, {
+    AgentProgram kind, {
     String input = 'echo the shell took over\n',
   }) async {
     final [program, ...args] = hcAgentArgv(kind);
@@ -96,7 +96,7 @@ void main() {
   for (final shell in shells) {
     test('under $shell the agent runs from the login PATH, with its args, '
         'and the shell takes over', () async {
-      final (code, out) = await launch(shell, AgentKind.codex);
+      final (code, out) = await launch(shell, AgentProgram.codex);
       expect(code, 0, reason: out);
       expect(
         out,
@@ -109,7 +109,7 @@ void main() {
 
     test('under $shell a missing agent leaves the shell', () async {
       File('${home.path}/agent bin/claude').deleteSync();
-      final (code, out) = await launch(shell, AgentKind.claude);
+      final (code, out) = await launch(shell, AgentProgram.claude);
       expect(code, 0, reason: out);
       expect(out, contains('claude'));
       expect(out, contains('the shell took over'));
@@ -125,7 +125,7 @@ void main() {
     // busybox's ash, by a name the launch does not know.
     final ash = '${home.path}/ash';
     await Link(ash).create(busybox);
-    final (code, out) = await launch(ash, AgentKind.claude);
+    final (code, out) = await launch(ash, AgentProgram.claude);
     expect(code, 0, reason: out);
     // sh reads no login profile: the agent is not found there.
     expect(out, contains('claude'));

@@ -26,14 +26,15 @@ void expectChanges(
 void main() {
   group('herdrAgentName', () {
     test("is herdr's kind and the pane id in letters herdr takes", () {
-      expect(herdrAgentName('w1:p2', AgentKind.claude), 'claude-w1-p2');
-      expect(herdrAgentName('w1:p2', AgentKind.codex), 'codex-w1-p2');
-      expect(herdrAgentName('W12:P3', AgentKind.claude), 'claude-w12-p3');
-      expect(herdrAgentName('a.b c', AgentKind.claude), 'claude-a-b-c');
+      expect(herdrAgentName('w1:p2', AgentProgram.claude), 'claude-w1-p2');
+      expect(herdrAgentName('w1:p2', AgentProgram.codex), 'codex-w1-p2');
+      expect(herdrAgentName('w1:p2', AgentProgram.opencode), 'opencode-w1-p2');
+      expect(herdrAgentName('W12:P3', AgentProgram.claude), 'claude-w12-p3');
+      expect(herdrAgentName('a.b c', AgentProgram.claude), 'claude-a-b-c');
     });
 
     test('is cut to 32 characters', () {
-      final name = herdrAgentName('w1:p${'9' * 40}', AgentKind.claude);
+      final name = herdrAgentName('w1:p${'9' * 40}', AgentProgram.claude);
       expect(name, hasLength(32));
       expect(name, startsWith('claude-w1-p999'));
     });
@@ -44,7 +45,7 @@ void main() {
         final id = String.fromCharCodes([
           for (var j = 0; j < random.nextInt(60); j++) random.nextInt(0x250),
         ]);
-        for (final kind in AgentKind.values) {
+        for (final kind in AgentProgram.values) {
           expect(herdrAgentName(id, kind), matches(_herdrName), reason: id);
         }
       }
@@ -53,7 +54,7 @@ void main() {
     test('differs for different panes of a session', () {
       final names = {
         for (var w = 1; w < 20; w++)
-          for (var p = 1; p < 50; p++) herdrAgentName('w$w:p$p', AgentKind.claude),
+          for (var p = 1; p < 50; p++) herdrAgentName('w$w:p$p', AgentProgram.claude),
       };
       expect(names, hasLength(19 * 49));
     });
@@ -108,7 +109,7 @@ void main() {
     });
 
     test('starts Claude Code in the first pane of a new space', () async {
-      await control.createSpace(name: 'api', agent: AgentKind.claude);
+      await control.createSpace(name: 'api', agent: AgentProgram.claude);
       expect(herdr.changes.map((c) => c.$1), ['workspace.create', 'agent.start']);
       expect(herdr.changes.last.$2, {
         'pane_id': 'w9:p1',
@@ -119,9 +120,9 @@ void main() {
     });
 
     test('starts Codex as herdr kind codex, without its daemon', () async {
-      await control.createSpace(name: 'api', agent: AgentKind.codex);
+      await control.createSpace(name: 'api', agent: AgentProgram.codex);
       herdr.newPane = 'w1:p7';
-      await control.startAgent('w1', AgentKind.codex);
+      await control.startAgent('w1', AgentProgram.codex);
       expectChanges(herdr.changes.where((c) => c.$1 == 'agent.start').toList(), [
         (
           'agent.start',
@@ -146,9 +147,37 @@ void main() {
       ]);
     });
 
+    test('starts OpenCode as herdr kind opencode, with a server of its own', () async {
+      await control.createSpace(name: 'api', agent: AgentProgram.opencode);
+      herdr.newPane = 'w1:p7';
+      await control.startAgent('w1', AgentProgram.opencode);
+      expectChanges(herdr.changes.where((c) => c.$1 == 'agent.start').toList(), [
+        (
+          'agent.start',
+          {
+            'pane_id': 'w9:p1',
+            'name': 'opencode-w9-p1',
+            'kind': 'opencode',
+            'args': ['--standalone'],
+            'timeout_ms': 30000,
+          },
+        ),
+        (
+          'agent.start',
+          {
+            'pane_id': 'w1:p7',
+            'name': 'opencode-w1-p7',
+            'kind': 'opencode',
+            'args': ['--standalone'],
+            'timeout_ms': 30000,
+          },
+        ),
+      ]);
+    });
+
     test('a new agent gets a tab of its own', () async {
       herdr.newPane = 'w1:p7';
-      await control.startAgent('w1', AgentKind.claude);
+      await control.startAgent('w1', AgentProgram.claude);
       expectChanges(herdr.changes, [
         ('tab.create', {'workspace_id': 'w1', 'focus': false}),
         (
@@ -166,7 +195,7 @@ void main() {
     test('an agent that waits at its start counts as started', () async {
       herdr.errors['agent.start'] = ['agent_not_ready'];
       agentListedIn('w9:p1');
-      await control.startAgent('w1', AgentKind.claude);
+      await control.startAgent('w1', AgentProgram.claude);
       expect(herdr.methods, isNot(contains('pane.close')));
     });
 
@@ -174,7 +203,7 @@ void main() {
       herdr.errors['agent.start'] = ['agent_not_ready'];
       agentListedIn('w1:p1');
       await expectLater(
-        control.startAgent('w1', AgentKind.claude),
+        control.startAgent('w1', AgentProgram.claude),
         throwsA(
           isA<HerdrApiException>().having((e) => e.code, 'code', 'agent_not_ready'),
         ),
@@ -185,7 +214,7 @@ void main() {
     test('a start that fails closes the new pane and says why', () async {
       herdr.errors['agent.start'] = ['agent_name_taken'];
       await expectLater(
-        control.startAgent('w1', AgentKind.claude),
+        control.startAgent('w1', AgentProgram.claude),
         throwsA(
           isA<HerdrApiException>().having((e) => e.code, 'code', 'agent_name_taken'),
         ),
@@ -197,7 +226,7 @@ void main() {
       herdr.errors['agent.start'] = ['agent_name_taken'];
       herdr.errors['pane.close'] = ['pane_not_found'];
       await expectLater(
-        control.createSpace(name: '', agent: AgentKind.claude),
+        control.createSpace(name: '', agent: AgentProgram.claude),
         throwsA(
           isA<HerdrApiException>().having((e) => e.code, 'code', 'agent_name_taken'),
         ),
@@ -208,7 +237,7 @@ void main() {
     test('a start that gets no answer closes the new pane too', () async {
       herdr.broken.add('agent.start');
       await expectLater(
-        control.startAgent('w1', AgentKind.claude),
+        control.startAgent('w1', AgentProgram.claude),
         throwsA(isA<HerdrException>()),
       );
       expectNewPaneClosed();
@@ -224,7 +253,7 @@ void main() {
       test('after $fault, an agent that herdr lists is started', () async {
         inject(herdr);
         agentListedIn('w9:p1');
-        await control.startAgent('w1', AgentKind.claude);
+        await control.startAgent('w1', AgentProgram.claude);
         expect(herdr.methods, contains('session.snapshot'));
         expect(herdr.methods, isNot(contains('pane.close')));
       });
@@ -233,7 +262,7 @@ void main() {
         inject(herdr);
         agentListedIn('w1:p1');
         await expectLater(
-          control.startAgent('w1', AgentKind.claude),
+          control.startAgent('w1', AgentProgram.claude),
           throwsA(
             isA<HerdrException>().having(
               (e) => '$e',
@@ -250,7 +279,7 @@ void main() {
       herdr.strangeReplies.add('agent.start');
       herdr.broken.add('session.snapshot');
       await expectLater(
-        control.startAgent('w1', AgentKind.claude),
+        control.startAgent('w1', AgentProgram.claude),
         throwsA(
           isA<HerdrProtocolException>().having(
             (e) => e.message,
@@ -269,7 +298,7 @@ void main() {
         herdr.errors['agent.start'] = ['agent_not_ready'];
         herdr.errors['session.snapshot'] = ['server_busy'];
         await expectLater(
-          control.startAgent('w1', AgentKind.claude),
+          control.startAgent('w1', AgentProgram.claude),
           throwsA(
             isA<HerdrApiException>().having(
               (e) => e.code,
@@ -286,7 +315,7 @@ void main() {
       herdr.errors['agent.start'] = ['agent_name_taken'];
       agentListedIn('w9:p1');
       await expectLater(
-        control.startAgent('w1', AgentKind.claude),
+        control.startAgent('w1', AgentProgram.claude),
         throwsA(isA<HerdrApiException>()),
       );
       expect(herdr.methods, isNot(contains('session.snapshot')));
@@ -307,14 +336,14 @@ void main() {
 
       test('waits until the agent takes input', () async {
         herdr.launches.addAll([pending, working]);
-        await fast.startAgent('w1', AgentKind.claude);
+        await fast.startAgent('w1', AgentProgram.claude);
         expect(herdr.count('agent.get'), 3);
         expect(herdr.methods, isNot(contains('pane.close')));
       });
 
       test('asks for the agent by its name', () async {
         herdr.launches.add(pending);
-        await fast.createSpace(name: '', agent: AgentKind.codex);
+        await fast.createSpace(name: '', agent: AgentProgram.codex);
         expect(herdr.agentGets, ['codex-w9-p1', 'codex-w9-p1']);
       });
 
@@ -324,7 +353,7 @@ void main() {
           // herdr 0.9.5 keeps it pending while it waits.
           {'agent_status': 'blocked', 'launch_pending': true},
         ]);
-        await fast.startAgent('w1', AgentKind.claude);
+        await fast.startAgent('w1', AgentProgram.claude);
         expect(herdr.count('agent.get'), 2);
         expect(herdr.methods, isNot(contains('pane.close')));
       });
@@ -345,7 +374,7 @@ void main() {
         ]);
         agentListedIn('w1:p1');
         await expectLater(
-          fast.startAgent('w1', AgentKind.claude),
+          fast.startAgent('w1', AgentProgram.claude),
           failedStart('ended before it took input'),
         );
         expectNewPaneClosed();
@@ -357,7 +386,7 @@ void main() {
         herdr.launchGone = true;
         agentListedIn('w1:p1');
         await expectLater(
-          fast.createSpace(name: '', agent: AgentKind.claude),
+          fast.createSpace(name: '', agent: AgentProgram.claude),
           failedStart('did not take input in time'),
         );
         expectNewPaneClosed();
@@ -367,7 +396,7 @@ void main() {
           'input late, keeps it', () async {
         herdr.launchGone = true;
         agentListedIn('w9:p1');
-        await fast.startAgent('w1', AgentKind.claude);
+        await fast.startAgent('w1', AgentProgram.claude);
         expect(herdr.methods, contains('session.snapshot'));
         expect(herdr.methods, isNot(contains('pane.close')));
       });
@@ -376,7 +405,7 @@ void main() {
           'agent may have taken input late', () async {
         herdr.launchGone = true;
         herdr.broken.add('session.snapshot');
-        await fast.startAgent('w1', AgentKind.claude);
+        await fast.startAgent('w1', AgentProgram.claude);
         expect(herdr.methods, contains('session.snapshot'));
         expect(herdr.methods, isNot(contains('pane.close')));
       });
@@ -392,7 +421,7 @@ void main() {
         test('after $fault on agent.get three times, the agent is left to '
             'run', () async {
           inject(herdr);
-          await fast.startAgent('w1', AgentKind.claude);
+          await fast.startAgent('w1', AgentProgram.claude);
           expect(herdr.count('agent.get'), HerdrSessionControl.maxFailures);
           expect(herdr.methods, isNot(contains('pane.close')));
         });
@@ -403,7 +432,7 @@ void main() {
         herdr.errors['agent.get'] = ['server_busy', 'server_busy'];
         herdr.launchGone = true;
         await expectLater(
-          fast.startAgent('w1', AgentKind.claude),
+          fast.startAgent('w1', AgentProgram.claude),
           failedStart('did not take input in time'),
         );
         expect(herdr.count('agent.get'), 3);
@@ -418,7 +447,7 @@ void main() {
           startDeadline: Duration.zero,
           launchGrace: Duration.zero,
         );
-        await control.startAgent('w1', AgentKind.claude);
+        await control.startAgent('w1', AgentProgram.claude);
         expect(herdr.count('agent.get'), 1);
         expect(herdr.methods, isNot(contains('pane.close')));
       });
@@ -427,13 +456,13 @@ void main() {
         await HerdrSessionControl(
           herdr.client,
           startDeadline: const Duration(seconds: 7),
-        ).startAgent('w1', AgentKind.claude);
+        ).startAgent('w1', AgentProgram.claude);
         expect(herdr.changes.last.$2['timeout_ms'], 7000);
       });
 
       test('a shell not at its prompt yet is tried again', () async {
         herdr.errors['agent.start'] = ['agent_pane_busy', 'agent_pane_busy'];
-        await fast.startAgent('w1', AgentKind.claude);
+        await fast.startAgent('w1', AgentProgram.claude);
         expect(herdr.count('agent.start'), 3);
         expect(herdr.methods, isNot(contains('pane.close')));
       });
@@ -448,7 +477,7 @@ void main() {
           busyPoll: const Duration(milliseconds: 10),
         );
         await expectLater(
-          control.startAgent('w1', AgentKind.claude),
+          control.startAgent('w1', AgentProgram.claude),
           throwsA(
             isA<HerdrApiException>().having(
               (e) => e.code,
@@ -464,7 +493,7 @@ void main() {
       test('another refusal is not tried again', () async {
         herdr.errors['agent.start'] = ['agent_name_taken'];
         await expectLater(
-          fast.startAgent('w1', AgentKind.claude),
+          fast.startAgent('w1', AgentProgram.claude),
           throwsA(isA<HerdrApiException>()),
         );
         expect(herdr.count('agent.start'), 1);
@@ -473,7 +502,7 @@ void main() {
 
     test('a failed tab makes no agent', () async {
       herdr.errors['tab.create'] = ['workspace_not_found'];
-      await expectLater(control.startAgent('w1', AgentKind.claude), throwsA(isA<HerdrApiException>()));
+      await expectLater(control.startAgent('w1', AgentProgram.claude), throwsA(isA<HerdrApiException>()));
       expect(herdr.methods, isNot(contains('agent.start')));
     });
 
@@ -509,7 +538,7 @@ void main() {
     );
 
     test('makes a space in the window, without moving the focus', () async {
-      await withApp().createSpace(name: 'api', folder: '/srv/api', agent: AgentKind.claude);
+      await withApp().createSpace(name: 'api', folder: '/srv/api', agent: AgentProgram.claude);
       expectChanges(commands, [
         (
           'space.new',
@@ -549,10 +578,10 @@ void main() {
     test('starts Claude Code through herdr-core, in a terminal of the space '
         'that the window adopts, in its folder', () async {
       agentRuns(['claude']);
-      await withApp().startAgent('s1', AgentKind.claude);
+      await withApp().startAgent('s1', AgentProgram.claude);
       expect(runs(), [
         {
-          'argv': hcAgentArgv(AgentKind.claude),
+          'argv': hcAgentArgv(AgentProgram.claude),
           'cwd': '/home/u/work',
           'labels': {'herdr.space': 's1', 'herdr.seen': '0'},
           'wait': false,
@@ -564,7 +593,7 @@ void main() {
     test('starts an agent without the window', () async {
       agentRuns(['claude']);
       final control = HcSessionControl(client);
-      await control.startAgent('s1', AgentKind.claude);
+      await control.startAgent('s1', AgentProgram.claude);
       expect(runs(), hasLength(1));
     });
 
@@ -579,8 +608,8 @@ void main() {
       hc.terminals = [
         hcTerminal('t3', labels: {'herdr.space': 'new'}, cwd: '/srv/new'),
       ];
-      await withApp().startAgent('s2', AgentKind.claude);
-      await withApp().startAgent('new', AgentKind.claude);
+      await withApp().startAgent('s2', AgentProgram.claude);
+      await withApp().startAgent('new', AgentProgram.claude);
       expect([for (final r in runs()) [r['labels'], r['cwd']]], [
         [{'herdr.space': 's2', 'herdr.seen': '0'}, null],
         [{'herdr.space': 'new', 'herdr.seen': '0'}, '/srv/new'],
@@ -594,7 +623,7 @@ void main() {
       ];
       for (final space in ['gone', 'old']) {
         await expectLater(
-          withApp().startAgent(space, AgentKind.claude),
+          withApp().startAgent(space, AgentProgram.claude),
           throwsA(
             isA<HerdrAppException>()
                 .having((e) => e.nothingRan, 'nothingRan', isTrue)
@@ -608,8 +637,8 @@ void main() {
 
     test('each start follows its own new terminal', () async {
       agentRuns(['claude']);
-      await withApp().startAgent('s1', AgentKind.claude);
-      await withApp().startAgent('s1', AgentKind.claude);
+      await withApp().startAgent('s1', AgentProgram.claude);
+      await withApp().startAgent('s1', AgentProgram.claude);
       final started = [
         for (final t in hc.terminals)
           if (t['address'] != 't1') t['address'],
@@ -625,7 +654,7 @@ void main() {
     test('a layout that cannot be read starts nothing', () async {
       hc.errors['doc.get'] = ['unavailable'];
       await expectLater(
-        withApp().startAgent('s1', AgentKind.claude),
+        withApp().startAgent('s1', AgentProgram.claude),
         throwsA(isA<HerdrException>()),
       );
       expect(runs(), isEmpty);
@@ -634,7 +663,7 @@ void main() {
     test("herdr-core's refusal of the start reaches the caller", () async {
       hc.errors['terminal.run'] = ['spawn_failed'];
       await expectLater(
-        withApp().startAgent('s1', AgentKind.claude),
+        withApp().startAgent('s1', AgentProgram.claude),
         throwsA(isA<HerdrException>()),
       );
       expect(hc.count('terminal.get'), 0);
@@ -642,7 +671,7 @@ void main() {
 
     test('the agent runs in the login shell, as the Herdr app starts one on '
         'another machine', () {
-      for (final kind in AgentKind.values) {
+      for (final kind in AgentProgram.values) {
         final argv = hcAgentArgv(kind);
         expect(argv.take(2), ['sh', '-c']);
         expect(argv[3], 'sh');
@@ -657,8 +686,8 @@ void main() {
 
     test('starts Codex without its background server', () async {
       agentRuns(['codex', '--no-daemon']);
-      await withApp().createSpace(name: 'api', agent: AgentKind.codex);
-      await withApp().startAgent('s1', AgentKind.codex);
+      await withApp().createSpace(name: 'api', agent: AgentProgram.codex);
+      await withApp().startAgent('s1', AgentProgram.codex);
       expectChanges(commands, [
         (
           'space.new',
@@ -670,6 +699,23 @@ void main() {
         ),
       ]);
       expect((runs().single['argv']! as List).skip(4), ['codex', '--no-daemon']);
+    });
+
+    test('starts OpenCode with a server of its own', () async {
+      agentRuns(['opencode', '--standalone']);
+      await withApp().createSpace(name: 'api', agent: AgentProgram.opencode);
+      await withApp().startAgent('s1', AgentProgram.opencode);
+      expectChanges(commands, [
+        (
+          'space.new',
+          {
+            'name': 'api',
+            'argv': ['opencode', '--standalone'],
+            'focus': false,
+          },
+        ),
+      ]);
+      expect((runs().single['argv']! as List).skip(4), ['opencode', '--standalone']);
     });
 
     test("the window's refusal reaches the caller", () async {
@@ -826,7 +872,7 @@ void main() {
         hc.gets.addAll([t9(), t9(foreground: shellAgain)]);
         hc.text = 'bash: claude: command not found\n\n\$ ';
         await expectLater(
-          started().startAgent('s1', AgentKind.claude),
+          started().startAgent('s1', AgentProgram.claude),
           endedAtOnce(
             'Claude Code ended at once:\nbash: claude: command not found',
           ),
@@ -842,7 +888,7 @@ void main() {
         hc.gets.add(t9(foreground: [bash, '-li']));
         hc.text = 'codex: not found';
         await expectLater(
-          started().createSpace(name: 'api', agent: AgentKind.codex),
+          started().createSpace(name: 'api', agent: AgentProgram.codex),
           endedAtOnce('Codex ended at once:\ncodex: not found'),
         );
         expect(kills(), ['t9']);
@@ -867,7 +913,7 @@ void main() {
           '~>',
         ].join('\n');
         await expectLater(
-          started().startAgent('s1', AgentKind.claude),
+          started().startAgent('s1', AgentProgram.claude),
           endedAtOnce('Claude Code ended at once:\nclaude: command not found'),
         );
       });
@@ -876,7 +922,7 @@ void main() {
         hc.gets.add(t9(foreground: shellAgain));
         hc.text = [for (var i = 1; i <= 8; i++) 'line $i', ''].join('\n');
         await expectLater(
-          started().startAgent('s1', AgentKind.claude),
+          started().startAgent('s1', AgentProgram.claude),
           endedAtOnce(
             'Claude Code ended at once:\nline 4\nline 5\nline 6\nline 7\nline 8',
           ),
@@ -889,7 +935,7 @@ void main() {
           hc.gets.add(t9(foreground: shellAgain));
           hc.errors['terminal.read'] = ['not_found'];
           await expectLater(
-            started().startAgent('s1', AgentKind.claude),
+            started().startAgent('s1', AgentProgram.claude),
             endedAtOnce('Claude Code ended at once.'),
           );
         },
@@ -899,14 +945,14 @@ void main() {
         hc.gets.add(t9(state: 'finished', foreground: null));
         hc.text = 'Exit code 1';
         await expectLater(
-          started().startAgent('s1', AgentKind.claude),
+          started().startAgent('s1', AgentProgram.claude),
           endedAtOnce('Claude Code ended at once:\nExit code 1'),
         );
         // t10 gone at once: terminal.get is not_found.
         hc.errors['terminal.get'] = ['not_found'];
         hc.errors['terminal.read'] = ['not_found'];
         await expectLater(
-          started().startAgent('s1', AgentKind.claude),
+          started().startAgent('s1', AgentProgram.claude),
           endedAtOnce('Claude Code ended at once.'),
         );
         expect(commands, isEmpty);
@@ -921,7 +967,7 @@ void main() {
           t9(foreground: ['claude']),
           t9(foreground: shellAgain),
         ]);
-        await started().startAgent('s1', AgentKind.claude);
+        await started().startAgent('s1', AgentProgram.claude);
         expect(gets(), 4);
         expect(commands, isEmpty);
       });
@@ -932,13 +978,13 @@ void main() {
           t9(),
           t9(status: {'state': 'idle', 'app': 'claude-code'}),
         ]);
-        await started().startAgent('s1', AgentKind.claude);
+        await started().startAgent('s1', AgentProgram.claude);
         expect(gets(), 2);
       });
 
       test('no verdict by the deadline is a start', () async {
         await started(startDeadline: Duration.zero)
-            .startAgent('s1', AgentKind.claude);
+            .startAgent('s1', AgentProgram.claude);
         expect(gets(), 1);
         expect(commands, isEmpty);
       });
@@ -947,13 +993,13 @@ void main() {
           'fewer do not', () async {
         hc.errors['terminal.get'] = ['unavailable', 'timeout', 'unavailable'];
         hc.runForeground = shellAgain;
-        await started().startAgent('s1', AgentKind.claude);
+        await started().startAgent('s1', AgentProgram.claude);
         expect(gets(), HcSessionControl.maxFailures);
         expect(commands, isEmpty);
 
         hc.errors['terminal.get'] = ['unavailable', 'unavailable'];
         await expectLater(
-          started().startAgent('s1', AgentKind.claude),
+          started().startAgent('s1', AgentProgram.claude),
           throwsA(isA<HerdrAppException>()),
         );
       });
@@ -1042,7 +1088,7 @@ void main() {
       });
 
       test('a reply that names no terminal is not followed', () async {
-        await withApp().createSpace(name: 'api', agent: AgentKind.claude);
+        await withApp().createSpace(name: 'api', agent: AgentProgram.claude);
         expect(gets(), 0);
       });
 
@@ -1051,7 +1097,7 @@ void main() {
         hc.text = 'claude: not found';
         hc.errors['terminal.kill'] = ['unavailable'];
         await expectLater(
-          started().startAgent('s1', AgentKind.claude),
+          started().startAgent('s1', AgentProgram.claude),
           endedAtOnce('Claude Code ended at once:\nclaude: not found'),
         );
         expect(kills(), ['t9']);
