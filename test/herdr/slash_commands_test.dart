@@ -10,6 +10,8 @@ import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/ssh/ssh_exec.dart';
 import 'package:yaml/yaml.dart';
 
+import '../support/poll.dart';
+
 /// A record of the command's output.
 String _rec(String kind, String path, [String content = '']) => [
   '$slashMarker$kind $path',
@@ -2112,6 +2114,309 @@ name = "mine"
     });
   });
 
+  group('OpenCode', () {
+    String reply(String body, {int code = 0, String noise = ''}) =>
+        '$noise$openCodeCommandsMarker$code\n$body';
+
+    test('its commands in its order, with one line of description; an '
+        'entry without a name it takes is left out', () {
+      final out = reply(
+        '{"location": {"directory": "/w"}, "data": ['
+        '{"name": "init", "description": "guided AGENTS.md setup"}, '
+        '{"name": "review", "description": "review\\nchanges"}, '
+        '{"name": "git/commit"}, {"name": "mcp:ask", "description": 3}, '
+        '{"name": "a b"}, {"name": ""}, {"description": "x"}, "junk", '
+        '{"name": "init", "description": "again"}]}',
+        noise: 'welcome\n\n\n',
+      );
+      expect(parseOpenCodeCommands(out), const [
+        SlashCommand('init', description: 'guided AGENTS.md setup'),
+        SlashCommand('review', description: 'review changes'),
+        SlashCommand('git/commit'),
+        SlashCommand('mcp:ask'),
+      ]);
+    });
+
+    test('a failed read says what OpenCode said; a reply that is no list '
+        'or no reply fails', () {
+      expect(
+        () => parseOpenCodeCommands(
+          reply('\nopencode is not on the PATH or in ~/.opencode/bin', code: 127),
+        ),
+        throwsA(
+          isA<ExecFailed>()
+              .having((e) => e.code, 'code', 127)
+              .having((e) => e.stderr, 'stderr', contains('not on the PATH')),
+        ),
+      );
+      for (final bad in [
+        'nothing',
+        '${openCodeCommandsMarker}x\n[]',
+        'a$openCodeCommandsMarker' '0\n{"data": []}',
+        reply('<html>'),
+        reply('{"data": 3}'),
+      ]) {
+        expect(
+          () => parseOpenCodeCommands(bad),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+      expect(parseOpenCodeCommands(reply('{"data": []}')), isEmpty);
+    });
+
+    test('random output never throws anything but a failed read, and gives '
+        'only names OpenCode takes, once each', () {
+      final random = Random(13);
+      const pieces = [
+        '{"data": [',
+        '{"name": "a"}',
+        '{"name": "b", "description": "d"}',
+        '{"name": "x y"}',
+        '{"name": 1}',
+        ', ',
+        ']}',
+        '"',
+        '\n',
+        'shellherd-opencode-commands ',
+        '0',
+        '1',
+        'é',
+      ];
+      for (var round = 0; round < 3000; round++) {
+        final out = StringBuffer();
+        for (var i = random.nextInt(30); i > 0; i--) {
+          out.write(pieces[random.nextInt(pieces.length)]);
+        }
+        try {
+          final found = parseOpenCodeCommands('$out');
+          for (final c in found) {
+            expect(openCodeCommandName.hasMatch(c.name), isTrue, reason: '$out');
+            expect(c.description, isNot(contains('\n')));
+          }
+          expect(_names(found).toSet().length, found.length);
+        } on FormatException {
+          // No reply, or none that is a list.
+        } on ExecFailed {
+          // A read that failed.
+        }
+      }
+    });
+
+    test('the lookup runs the command for OpenCode alone, with the folder',
+        () async {
+      final ran = <String>[];
+      final lookup = slashCommandLookupBy((command) async {
+        ran.add(command);
+        return '$openCodeCommandsMarker' '0\n{"data": [{"name": "review"}]}';
+      });
+      expect(await lookup(AgentKind.opencode, '/work/api'), const [
+        SlashCommand('review'),
+      ]);
+      expect(ran, [openCodeCommandsCommand('/work/api')]);
+    });
+
+    test('its built-ins that run from the chat, and not those that do not',
+        () {
+      expect(_names(builtInSlashCommandsOf(AgentKind.opencode)), [
+        'compact',
+        'new',
+        'rename',
+      ]);
+      expect(menuQuery('/re', AgentKind.opencode), (sign: '/', query: 're'));
+      expect(menuQuery(r'$x', AgentKind.opencode), isNull);
+    });
+
+    test('the command takes the folder as one argument and the location '
+        'query as another; a folder it cannot take, neither', () {
+      expect(
+        openCodeCommandsCommand("/w/it's here"),
+        endsWith(
+          r" sh '/w/it'\''s here' '?location%5Bdirectory%5D=%2Fw%2Fit%27s+here'",
+        ),
+      );
+      for (final cwd in [null, 'rel', r'/w/back\slash', '/w/new\nline']) {
+        expect(
+          openCodeCommandsCommand(cwd),
+          endsWith(" sh '' ''"),
+          reason: '$cwd',
+        );
+      }
+      expect(
+        openCodeCommandsCommand(null).replaceAll(r"'\''", ''),
+        isNot(contains(r'\')),
+        reason: 'fish reads a backslash inside single quotes',
+      );
+    });
+
+    group('run by sh, with a stand-in opencode', () {
+      late Directory dir;
+      setUp(() async {
+        dir = await Directory.systemTemp.createTemp('shellherd-oc-cmd-');
+        Directory('${dir.path}/work').createSync();
+        Directory('${dir.path}/tmp').createSync();
+        File('${dir.path}/commands').writeAsStringSync(
+          '{"data": [{"name": "review", "description": "review changes"}]}',
+        );
+      });
+      tearDown(() => dir.delete(recursive: true));
+
+      String? find(String program) {
+        final r = Process.runSync('sh', ['-c', 'command -v $program']);
+        return r.exitCode == 0 ? (r.stdout as String).trim() : null;
+      }
+
+      /// A PATH of [shell] as `sh`, the tools the command uses, and a
+      /// stand-in `opencode`: its server prints its address unless
+      /// [serves] is false, and lives until its stdin closes; its plugins
+      /// show from the [pluginsAt]th ask; its command list fails with
+      /// [listFails].
+      String bin(
+        String shell, {
+        bool opencode = true,
+        bool serves = true,
+        int pluginsAt = 3,
+        bool listFails = false,
+        bool ignoresEof = false,
+      }) {
+        final bin = Directory('${dir.path}/bin')..createSync();
+        for (final tool in [
+          'mktemp', 'mkfifo', 'od', 'tr', 'sed', 'head', 'sleep', 'rm', 'cat',
+        ]) {
+          Link('${bin.path}/$tool').createSync(find(tool)!);
+        }
+        Link('${bin.path}/sh').createSync(shell);
+        if (opencode) {
+          final d = dir.path;
+          File('${bin.path}/opencode').writeAsStringSync('''
+#!/bin/sh
+case "\$1" in
+serve)
+  echo "serve \$* pw=\$OPENCODE_PASSWORD at=\$(pwd) update=\$OPENCODE_DISABLE_AUTOUPDATE" >>"$d/log"
+  ${serves ? "echo '{\"url\":\"http://127.0.0.1:4242\"}'" : 'exit 1'}
+  echo "pid \$\$" >>"$d/log"
+  ${ignoresEof ? 'exec sleep 60 </dev/null' : 'cat >/dev/null'}
+  # A server takes a moment to shut down, its MCP servers with it.
+  sleep 1
+  echo "serve ended" >>"$d/log" ;;
+api)
+  echo "api \$* pw=\$OPENCODE_PASSWORD" >>"$d/log"
+  case "\$5" in
+  /api/plugin*)
+    n=\$(cat "$d/n" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n >"$d/n"
+    if [ \$n -ge $pluginsAt ]; then echo '{"data":[{"id":"p"}]}'; else echo '{"data":[]}'; fi ;;
+  /api/command*)
+    ${listFails ? 'echo "Error: no location"; exit 1' : 'cat "$d/commands"'} ;;
+  esac ;;
+esac
+''');
+          Process.runSync('chmod', ['+x', '${bin.path}/opencode']);
+        }
+        return bin.path;
+      }
+
+      Future<String> run(String path, String command) async {
+        final r = await Process.run(
+          '/bin/sh',
+          ['-c', command],
+          environment: {
+            'PATH': path,
+            'HOME': '${dir.path}/home',
+            'TMPDIR': '${dir.path}/tmp',
+          },
+          includeParentEnvironment: false,
+        );
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        return r.stdout as String;
+      }
+
+      List<String> log() => File('${dir.path}/log').readAsLinesSync();
+
+      for (final shell in [
+        for (final s in ['sh', 'dash', 'bash', 'busybox']) ?find(s),
+      ]) {
+        final name = shell.split('/').last;
+        test('under $name it asks its own server, in the folder, once '
+            'plugins show, and the server ends after', () async {
+          final work = '${dir.path}/work';
+          final out = await run(bin(shell), openCodeCommandsCommand(work));
+          expect(parseOpenCodeCommands(out), const [
+            SlashCommand('review', description: 'review changes'),
+          ]);
+          final query = '?location%5Bdirectory%5D=${Uri.encodeQueryComponent(work)}';
+          final lines = log();
+          final serve = lines.first;
+          final password = RegExp(r'pw=([0-9a-f]+) ').firstMatch(serve)?[1];
+          expect(password, hasLength(48));
+          expect(serve, startsWith('serve serve --stdio --port 0 '));
+          expect(serve, contains(' at=${Directory(work).resolveSymbolicLinksSync()} '));
+          expect(serve, endsWith(' update=1'));
+          final api = [for (final l in lines) if (l.startsWith('api ')) l];
+          expect(api, [
+            for (var i = 0; i < 3; i++)
+              'api api --server http://127.0.0.1:4242 GET /api/plugin$query pw=$password',
+            'api api --server http://127.0.0.1:4242 GET /api/command$query pw=$password',
+          ]);
+          await eventually(
+            () async => log().contains('serve ended'),
+            'the server to end',
+          );
+          expect(Directory('${dir.path}/tmp').listSync(), isEmpty);
+        });
+
+        test('under $name without opencode, without a server, or with a '
+            'list that fails, it says so', () async {
+          Future<ExecFailed> fails({bool opencode = true, bool serves = true, bool listFails = false}) async {
+            final out = await run(
+              bin(shell, opencode: opencode, serves: serves, listFails: listFails),
+              openCodeCommandsCommand(null),
+            );
+            Directory('${dir.path}/bin').deleteSync(recursive: true);
+            try {
+              parseOpenCodeCommands(out);
+            } on ExecFailed catch (e) {
+              return e;
+            }
+            fail('no failure in $out');
+          }
+
+          final missing = await fails(opencode: false);
+          expect(missing.code, 127);
+          expect(missing.stderr, contains('not on the PATH'));
+          final noServer = await fails(serves: false);
+          expect(noServer.code, 124);
+          expect(noServer.stderr, 'opencode serve did not start');
+          final listFailed = await fails(listFails: true);
+          expect(listFailed.code, 1);
+          expect(listFailed.stderr, 'Error: no location');
+          expect(Directory('${dir.path}/tmp').listSync(), isEmpty);
+        });
+      }
+
+      test('a server that does not end when its stdin closes is killed after '
+          '5 s', () async {
+        await run(bin(find('sh')!, ignoresEof: true), openCodeCommandsCommand(null));
+        final pid = log().firstWhere((l) => l.startsWith('pid ')).substring(4);
+        bool alive() => Process.runSync('kill', ['-0', pid]).exitCode == 0;
+        expect(alive(), isTrue, reason: 'it has 5 s to end');
+        await eventually(
+          () async => !alive(),
+          'the server killed',
+          within: const Duration(seconds: 10),
+        );
+      });
+
+      test('plugins that never show: it asks for the list anyway', () async {
+        final out = await run(
+          bin(find('sh')!, pluginsAt: 1000),
+          openCodeCommandsCommand(null),
+        );
+        expect(parseOpenCodeCommands(out), hasLength(1));
+        expect(log().where((l) => l.contains('/api/plugin')), hasLength(30));
+      });
+    });
+  });
+
   group('comparePluginVersions', () {
     test('semantic versions by number, a pre-release before its release; '
         'anything else as text', () {
@@ -3302,6 +3607,43 @@ name = "mine"
       expect(asked, ['/p', '/p', '/q']);
       answer.complete(const []);
       await settle();
+    });
+
+    test("OpenCode's are read once per directory and link, however old; a "
+        'failed read is tried again when old', () async {
+      commands.want(lookup, AgentKind.opencode, '/p');
+      answer.complete(const [SlashCommand('review')]);
+      await settle();
+      now = now.add(const Duration(days: 1));
+      commands.want(lookup, AgentKind.opencode, '/p');
+      expect(asked, ['/p'], reason: 'each read starts an OpenCode server');
+
+      answer = Completer()..completeError(StateError('down'));
+      commands.want(lookup, AgentKind.opencode, '/q');
+      await settle();
+      expect(commands.failed, isTrue);
+      commands.want(lookup, AgentKind.opencode, '/q');
+      expect(asked, ['/p', '/q']);
+      now = now.add(const Duration(minutes: 1));
+      answer = Completer()..complete(const [SlashCommand('init')]);
+      commands.want(lookup, AgentKind.opencode, '/q');
+      await settle();
+      expect(asked, ['/p', '/q', '/q']);
+      expect(commands.foundFor(AgentKind.opencode, '/q'), const [
+        SlashCommand('init'),
+      ]);
+      now = now.add(const Duration(days: 1));
+      commands.want(lookup, AgentKind.opencode, '/q');
+      expect(asked, hasLength(3));
+
+      Future<List<SlashCommand>> other(AgentKind agent, String? cwd) async {
+        asked.add('other link');
+        return const [];
+      }
+
+      commands.want(other, AgentKind.opencode, '/q');
+      await settle();
+      expect(asked.last, 'other link', reason: 'a new link reads again');
     });
 
     test('a failed read keeps what was found for the same directory, not '

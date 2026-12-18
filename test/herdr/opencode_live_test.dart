@@ -13,9 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
 import 'package:shellherd/herdr/transcript/chat_items.dart';
 import 'package:shellherd/herdr/transcript/opencode_session.dart';
+import 'package:shellherd/herdr/transcript/slash_commands.dart';
 import 'package:shellherd/herdr/transcript/transcript.dart';
 
 import '../support/opencode_stub.dart';
+import '../support/poll.dart';
 
 void main() {
   final available =
@@ -117,6 +119,66 @@ void main() {
   );
 
   test(
+    'the menu lists its commands as its TUI does: its own, its plugins\', '
+    'the user\'s and the project\'s; its server and MCP servers end after',
+    skip: available ? false : 'opencode is not on PATH',
+    () async {
+      final config = '${profile.path}/config/opencode';
+      final work = '${profile.path}/work';
+      final mcpLog = '${profile.path}/mcp.log';
+      File('$config/command/files.md')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('---\ndescription: user cmd\n---\nList files\n');
+      File('$work/.opencode/command/greet.md')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('---\ndescription: project cmd\n---\nSay hi\n');
+      // A stand-in MCP server: it ends when its stdin closes, as one does.
+      final withMcp = (jsonDecode(stub.config) as Map<String, Object?>)
+        ..['mcp'] = {
+          'probe': {
+            'type': 'local',
+            'command': [
+              'sh',
+              '-c',
+              'echo started >>"$mcpLog"; cat >/dev/null; echo ended >>"$mcpLog"',
+            ],
+          },
+        };
+      File('$config/opencode.jsonc').writeAsStringSync(jsonEncode(withMcp));
+      final r = await Process.run(
+        'sh',
+        ['-c', openCodeCommandsCommand(work)],
+        environment: env,
+        includeParentEnvironment: false,
+      );
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final found = parseOpenCodeCommands(r.stdout as String);
+      final names = [for (final c in found) c.name];
+      expect(names, containsAll(['init', 'review', 'files', 'greet']));
+      expect(
+        found.firstWhere((c) => c.name == 'greet').description,
+        'project cmd',
+      );
+      List<String> mcp() =>
+          File(mcpLog).existsSync() ? File(mcpLog).readAsLinesSync() : [];
+      expect(mcp(), contains('started'), reason: 'OpenCode starts them');
+      await eventually(
+        () async =>
+            mcp().where((l) => l == 'ended').length ==
+            mcp().where((l) => l == 'started').length,
+        'the MCP servers to end',
+        within: const Duration(seconds: 10),
+      );
+      await eventually(
+        () async => !_running(profile.path),
+        'no process of the profile left',
+        within: const Duration(seconds: 10),
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
     'a session it does not have fails with what OpenCode said',
     skip: available ? false : 'opencode is not on PATH',
     () async {
@@ -127,4 +189,22 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 1)),
   );
+}
+
+/// Whether a process of this user runs with [marker] in its environment,
+/// as one started with the throwaway profile does.
+bool _running(String marker) {
+  for (final dir in Directory('/proc').listSync()) {
+    if (int.tryParse(dir.uri.pathSegments.where((s) => s.isNotEmpty).last) ==
+        null) {
+      continue;
+    }
+    try {
+      final environ = File('${dir.path}/environ').readAsStringSync();
+      if (environ.contains(marker)) return true;
+    } on FileSystemException {
+      // Another user's, or gone.
+    }
+  }
+  return false;
 }

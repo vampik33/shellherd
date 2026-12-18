@@ -1132,14 +1132,14 @@ void main() {
     });
 
     testWidgets('an OpenCode pane shows its conversation from OpenCode, '
-        'with no commands menu yet', (tester) async {
+        'with its commands', (tester) async {
       await openOpenCode(tester, 'idle');
       await untilFound(tester, paneText('Found it.'));
       expect(paneText('fix the login bug'), findsOneWidget);
       expect(paneText('pane text line'), findsNothing);
       expect(server.calls.first.session, openCodeSession);
       expect(transcripts.opened, isEmpty, reason: 'no transcript file');
-      expect(find.byTooltip('Commands'), findsNothing);
+      expect(find.byTooltip('Commands'), findsOneWidget);
       await close(tester);
     });
 
