@@ -22,6 +22,7 @@ import 'package:shellherd/herdr/transcript/transcript.dart';
 import '../support/hc_test_session.dart';
 import '../support/opencode_stub.dart';
 import '../support/poll.dart';
+import '../support/proc.dart';
 
 void main() {
   final opencode = _which('opencode');
@@ -88,7 +89,7 @@ void main() {
     addTearDown(() => profile.delete(recursive: true));
     addTearDown(
       () => eventually(
-        () async => !_running(profile.path),
+        () async => !runningWith(profile.path),
         'no process of the profile left',
         within: const Duration(seconds: 10),
       ),
@@ -209,8 +210,9 @@ void main() {
         every: const Duration(milliseconds: 500),
       );
       expect(shown.first, const ChatPrompt('say hello'));
-      expect(calls(), isNotEmpty);
-      for (final call in calls()) {
+      final made = calls();
+      expect(made, isNotEmpty);
+      for (final call in made) {
         expect(call, startsWith('api --standalone GET /api/session/$id/message'));
       }
       expect(
@@ -227,22 +229,4 @@ void main() {
 String? _which(String program) {
   final r = Process.runSync('sh', ['-c', 'command -v $program']);
   return r.exitCode == 0 ? (r.stdout as String).trim() : null;
-}
-
-/// Whether a process of this user runs with [marker] in its environment,
-/// as one started with the throwaway profile does.
-bool _running(String marker) {
-  for (final dir in Directory('/proc').listSync()) {
-    if (int.tryParse(dir.uri.pathSegments.where((s) => s.isNotEmpty).last) ==
-        null) {
-      continue;
-    }
-    try {
-      final environ = File('${dir.path}/environ').readAsStringSync();
-      if (environ.contains(marker)) return true;
-    } on FileSystemException {
-      // Another user's, or gone.
-    }
-  }
-  return false;
 }
