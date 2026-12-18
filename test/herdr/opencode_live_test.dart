@@ -132,16 +132,13 @@ void main() {
       File('$work/.opencode/command/greet.md')
         ..createSync(recursive: true)
         ..writeAsStringSync('---\ndescription: project cmd\n---\nSay hi\n');
-      // A stand-in MCP server: it ends when its stdin closes, as one does.
+      // A stand-in MCP server with one prompt: it ends when its stdin
+      // closes, as one does.
       final withMcp = (jsonDecode(stub.config) as Map<String, Object?>)
         ..['mcp'] = {
           'probe': {
             'type': 'local',
-            'command': [
-              'sh',
-              '-c',
-              'echo started >>"$mcpLog"; cat >/dev/null; echo ended >>"$mcpLog"',
-            ],
+            'command': ['python3', '-I', '-c', _mcpServer, mcpLog],
           },
         };
       File('$config/opencode.jsonc').writeAsStringSync(jsonEncode(withMcp));
@@ -154,14 +151,29 @@ void main() {
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final found = parseOpenCodeCommands(r.stdout as String);
       final names = [for (final c in found) c.name];
-      expect(names, containsAll(['init', 'review', 'files', 'greet']));
+      expect(
+        names,
+        containsAll(['init', 'review', 'files', 'greet', 'probe:hello']),
+      );
       expect(
         found.firstWhere((c) => c.name == 'greet').description,
         'project cmd',
       );
+      expect(
+        [
+          for (final f in profile.listSync(recursive: true))
+            if (f.path.contains('.db')) f.path,
+        ],
+        isEmpty,
+        reason: "its server has no database of the profile's: it runs none "
+            'of its automations',
+      );
       List<String> mcp() =>
           File(mcpLog).existsSync() ? File(mcpLog).readAsLinesSync() : [];
-      expect(mcp(), contains('started'), reason: 'OpenCode starts them');
+      await eventually(
+        () async => mcp().contains('started'),
+        'OpenCode to start the MCP server',
+      );
       await eventually(
         () async =>
             mcp().where((l) => l == 'ended').length ==
@@ -190,6 +202,36 @@ void main() {
     timeout: const Timeout(Duration(minutes: 1)),
   );
 }
+
+/// A stdio MCP server with the prompt `hello`, which logs `started` and
+/// `ended` to the file its first argument names.
+const _mcpServer = '''
+import json, sys
+log = open(sys.argv[1], "a", buffering=1)
+log.write("started\\n")
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if "id" not in m:
+        continue
+    method = m.get("method")
+    if method == "initialize":
+        r = {"protocolVersion": m["params"]["protocolVersion"],
+             "capabilities": {"prompts": {}, "tools": {}},
+             "serverInfo": {"name": "probe", "version": "1"}}
+    elif method == "prompts/list":
+        r = {"prompts": [{"name": "hello", "description": "Say hello"}]}
+    elif method == "tools/list":
+        r = {"tools": []}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"],
+                          "error": {"code": -32601, "message": method}}), flush=True)
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+log.write("ended\\n")
+''';
 
 /// Whether a process of this user runs with [marker] in its environment,
 /// as one started with the throwaway profile does.

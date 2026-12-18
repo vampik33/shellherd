@@ -158,7 +158,7 @@ void main() {
 
   test(
     'the read ends with the script, not with the server it leaves to be '
-    'killed 5 s later',
+    'killed at its deadline',
     skip: skip,
     () async {
       final bin = Directory('${root.path}/stand-in')..createSync();
@@ -168,7 +168,7 @@ void main() {
 #!/bin/sh
 case "\$1" in
 serve) echo "\$\$" >"$log"; echo '{"url":"http://127.0.0.1:4242"}'; exec sleep 60 </dev/null ;;
-api) case "\$5" in /api/plugin*) echo '{"data":[{"id":"p"}]}' ;; *) echo '{"data":[{"name":"review"}]}' ;; esac ;;
+api) case "\$5" in /api/plugin*) echo '{"data":[{"id":"p"}]}' ;; /api/mcp*) echo '{"data":[]}' ;; *) echo '{"data":[{"name":"review"}]}' ;; esac ;;
 esac
 ''');
       Process.runSync('chmod', ['+x', '${bin.path}/opencode']);
@@ -182,13 +182,9 @@ esac
       ]);
       expect(watch.elapsed, lessThan(const Duration(seconds: 4)));
       final pid = File(log).readAsStringSync().trim();
-      bool alive() => Process.runSync('kill', ['-0', pid]).exitCode == 0;
-      expect(alive(), isTrue);
-      final end = DateTime.now().add(const Duration(seconds: 10));
-      while (alive() && DateTime.now().isBefore(end)) {
-        await Future<void>.delayed(const Duration(milliseconds: 200));
-      }
-      expect(alive(), isFalse, reason: 'killed after 5 s');
+      addTearDown(() => Process.runSync('kill', [pid]));
+      // Killed 45 s after it started (the command's test covers that).
+      expect(Process.runSync('kill', ['-0', pid]).exitCode, 0);
     },
   );
 }

@@ -2165,6 +2165,33 @@ name = "mine"
       expect(parseOpenCodeCommands(reply('{"data": []}')), isEmpty);
     });
 
+    test('a list that may lack commands still loading gives them as '
+        'incomplete; a failed read stays failed', () {
+      expect(
+        () => parseOpenCodeCommands(
+          '${openCodeCommandsMarker}0 partial\n{"data": [{"name": "init"}]}',
+        ),
+        throwsA(
+          isA<SlashCommandsIncomplete>().having(
+            (e) => e.found,
+            'found',
+            const [SlashCommand('init')],
+          ),
+        ),
+      );
+      expect(
+        () => parseOpenCodeCommands('${openCodeCommandsMarker}1 partial\nError'),
+        throwsA(isA<ExecFailed>()),
+      );
+      for (final bad in ['0 whole', '0 partial x', ' 0', '0 ']) {
+        expect(
+          () => parseOpenCodeCommands('$openCodeCommandsMarker$bad\n{"data": []}'),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+    });
+
     test('random output never throws anything but a failed read, and gives '
         'only names OpenCode takes, once each', () {
       final random = Random(13);
@@ -2180,6 +2207,7 @@ name = "mine"
         '\n',
         'shellherd-opencode-commands ',
         '0',
+        ' partial',
         '1',
         'é',
       ];
@@ -2188,13 +2216,18 @@ name = "mine"
         for (var i = random.nextInt(30); i > 0; i--) {
           out.write(pieces[random.nextInt(pieces.length)]);
         }
-        try {
-          final found = parseOpenCodeCommands('$out');
+        void check(List<SlashCommand> found) {
           for (final c in found) {
             expect(openCodeCommandName.hasMatch(c.name), isTrue, reason: '$out');
             expect(c.description, isNot(contains('\n')));
           }
           expect(_names(found).toSet().length, found.length);
+        }
+
+        try {
+          check(parseOpenCodeCommands('$out'));
+        } on SlashCommandsIncomplete catch (e) {
+          check(e.found);
         } on FormatException {
           // No reply, or none that is a list.
         } on ExecFailed {
@@ -2214,6 +2247,24 @@ name = "mine"
         SlashCommand('review'),
       ]);
       expect(ran, [openCodeCommandsCommand('/work/api')]);
+    });
+
+    test('a list that may lack commands still loading fails the lookup as '
+        'incomplete, with them', () async {
+      final lookup = slashCommandLookupBy(
+        (command) async =>
+            '$openCodeCommandsMarker' '0 partial\n{"data": [{"name": "review"}]}',
+      );
+      await expectLater(
+        lookup(AgentKind.opencode, null),
+        throwsA(
+          isA<SlashCommandsIncomplete>().having(
+            (e) => e.found,
+            'found',
+            const [SlashCommand('review')],
+          ),
+        ),
+      );
     });
 
     test('its built-ins that run from the chat, and not those that do not',
@@ -2269,30 +2320,41 @@ name = "mine"
       /// A PATH of [shell] as `sh`, the tools the command uses, and a
       /// stand-in `opencode`: its server prints its address unless
       /// [serves] is false, and lives until its stdin closes; its plugins
-      /// show from the [pluginsAt]th ask; its command list fails with
-      /// [listFails].
+      /// show from the [pluginsAt]th ask, its MCP servers stop connecting
+      /// at the [mcpAt]th; its command list fails with [listFails], hangs
+      /// until the server ends with [listHangs], and is another each read
+      /// before the [listAt]th.
       String bin(
         String shell, {
         bool opencode = true,
         bool serves = true,
         int pluginsAt = 3,
+        int mcpAt = 1,
+        int listAt = 1,
         bool listFails = false,
+        bool listHangs = false,
         bool ignoresEof = false,
       }) {
         final bin = Directory('${dir.path}/bin')..createSync();
         for (final tool in [
           'mktemp', 'mkfifo', 'od', 'tr', 'sed', 'head', 'sleep', 'rm', 'cat',
+          'cmp', 'mv',
         ]) {
           Link('${bin.path}/$tool').createSync(find(tool)!);
         }
         Link('${bin.path}/sh').createSync(shell);
         if (opencode) {
           final d = dir.path;
+          // Until the server ends, as a request to a server does.
+          final hang = listHangs
+              ? 'while kill -0 "\$(sed -n "s/^pid //p" "$d/log")" 2>/dev/null; '
+                    'do sleep 0.1; done'
+              : '';
           File('${bin.path}/opencode').writeAsStringSync('''
 #!/bin/sh
 case "\$1" in
 serve)
-  echo "serve \$* pw=\$OPENCODE_PASSWORD at=\$(pwd) update=\$OPENCODE_DISABLE_AUTOUPDATE" >>"$d/log"
+  echo "serve \$* pw=\$OPENCODE_PASSWORD at=\$(pwd) db=\$OPENCODE_DB update=\$OPENCODE_DISABLE_AUTOUPDATE" >>"$d/log"
   ${serves ? "echo '{\"url\":\"http://127.0.0.1:4242\"}'" : 'exit 1'}
   echo "pid \$\$" >>"$d/log"
   ${ignoresEof ? 'exec sleep 60 </dev/null' : 'cat >/dev/null'}
@@ -2305,8 +2367,15 @@ api)
   /api/plugin*)
     n=\$(cat "$d/n" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n >"$d/n"
     if [ \$n -ge $pluginsAt ]; then echo '{"data":[{"id":"p"}]}'; else echo '{"data":[]}'; fi ;;
+  /api/mcp*)
+    n=\$(cat "$d/nm" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n >"$d/nm"
+    if [ \$n -ge $mcpAt ]; then s=connected; else s=pending; fi
+    echo '{"data":[{"name":"m","status":{"status":"'\$s'"}}]}' ;;
   /api/command*)
-    ${listFails ? 'echo "Error: no location"; exit 1' : 'cat "$d/commands"'} ;;
+    n=\$(cat "$d/nc" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n >"$d/nc"
+    $hang
+    ${listFails || listHangs ? 'echo "Error: no location"; exit 1' : ''}
+    if [ \$n -ge $listAt ]; then cat "$d/commands"; else echo '{"data":[{"name":"early'\$n'"}]}'; fi ;;
   esac ;;
 esac
 ''');
@@ -2350,12 +2419,14 @@ esac
           expect(password, hasLength(48));
           expect(serve, startsWith('serve serve --stdio --port 0 '));
           expect(serve, contains(' at=${Directory(work).resolveSymbolicLinksSync()} '));
-          expect(serve, endsWith(' update=1'));
+          expect(serve, endsWith(' db=:memory: update=1'));
+          String ask(String path) =>
+              'api api --server http://127.0.0.1:4242 GET $path$query pw=$password';
           final api = [for (final l in lines) if (l.startsWith('api ')) l];
           expect(api, [
-            for (var i = 0; i < 3; i++)
-              'api api --server http://127.0.0.1:4242 GET /api/plugin$query pw=$password',
-            'api api --server http://127.0.0.1:4242 GET /api/command$query pw=$password',
+            for (var i = 0; i < 3; i++) ...[ask('/api/plugin'), ask('/api/mcp')],
+            ask('/api/command'),
+            ask('/api/command'),
           ]);
           await eventually(
             () async => log().contains('serve ended'),
@@ -2393,12 +2464,14 @@ esac
         });
       }
 
-      test('a server that does not end when its stdin closes is killed after '
-          '5 s', () async {
-        await run(bin(find('sh')!, ignoresEof: true), openCodeCommandsCommand(null));
+      test('a server that does not end when its stdin closes is killed at '
+          'its deadline', () async {
+        await run(
+          bin(find('sh')!, ignoresEof: true),
+          openCodeCommandsCommand(null, serverSeconds: 3),
+        );
         final pid = log().firstWhere((l) => l.startsWith('pid ')).substring(4);
         bool alive() => Process.runSync('kill', ['-0', pid]).exitCode == 0;
-        expect(alive(), isTrue, reason: 'it has 5 s to end');
         await eventually(
           () async => !alive(),
           'the server killed',
@@ -2406,13 +2479,89 @@ esac
         );
       });
 
-      test('plugins that never show: it asks for the list anyway', () async {
+      test('a request that hangs: the server is killed at its deadline, '
+          'which ends the request and the read', () async {
+        final watch = Stopwatch()..start();
         final out = await run(
-          bin(find('sh')!, pluginsAt: 1000),
+          bin(find('sh')!, listHangs: true),
+          openCodeCommandsCommand(null, serverSeconds: 3),
+        );
+        expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+        expect(
+          () => parseOpenCodeCommands(out),
+          throwsA(isA<ExecFailed>().having((e) => e.code, 'code', 1)),
+        );
+        // The request ended once the server did, killed at its deadline.
+        final pid = log().firstWhere((l) => l.startsWith('pid ')).substring(4);
+        expect(Process.runSync('kill', ['-0', pid]).exitCode, isNot(0));
+      });
+
+      List<String> asked(String path) =>
+          [for (final l in log()) if (l.contains(' GET $path')) l];
+
+      test('it waits for MCP servers still connecting', () async {
+        final out = await run(
+          bin(find('sh')!, mcpAt: 5),
           openCodeCommandsCommand(null),
         );
         expect(parseOpenCodeCommands(out), hasLength(1));
-        expect(log().where((l) => l.contains('/api/plugin')), hasLength(30));
+        expect(asked('/api/mcp'), hasLength(5));
+      });
+
+      test('plugins that never show, or an MCP server that never connects: '
+          'it asks for the list anyway, as one that may lack commands',
+          () async {
+        for (final (plugins, mcp) in [(1000, 1), (1, 1000)]) {
+          final out = await run(
+            bin(find('sh')!, pluginsAt: plugins, mcpAt: mcp),
+            openCodeCommandsCommand(null),
+          );
+          expect(
+            () => parseOpenCodeCommands(out),
+            throwsA(
+              isA<SlashCommandsIncomplete>().having(
+                (e) => _names(e.found),
+                'found',
+                ['review'],
+              ),
+            ),
+          );
+          expect(asked('/api/plugin'), hasLength(30));
+          for (final f in ['log', 'n', 'nm', 'nc']) {
+            File('${dir.path}/$f').deleteSync();
+          }
+          Directory('${dir.path}/bin').deleteSync(recursive: true);
+        }
+      });
+
+      test('a list that changes is read until two in a row are the same; '
+          'one that keeps changing, ten times more', () async {
+        final out = await run(
+          bin(find('sh')!, listAt: 3),
+          openCodeCommandsCommand(null),
+        );
+        expect(_names(parseOpenCodeCommands(out)), ['review']);
+        expect(asked('/api/command'), hasLength(4));
+        for (final f in ['log', 'n', 'nm', 'nc']) {
+          File('${dir.path}/$f').deleteSync();
+        }
+        Directory('${dir.path}/bin').deleteSync(recursive: true);
+
+        final changing = await run(
+          bin(find('sh')!, listAt: 1000),
+          openCodeCommandsCommand(null),
+        );
+        expect(
+          () => parseOpenCodeCommands(changing),
+          throwsA(
+            isA<SlashCommandsIncomplete>().having(
+              (e) => _names(e.found),
+              'found',
+              ['early11'],
+            ),
+          ),
+        );
+        expect(asked('/api/command'), hasLength(11));
       });
     });
   });

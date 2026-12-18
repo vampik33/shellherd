@@ -30,8 +30,9 @@ shellherd is an independent project and is not affiliated with herdr.
   from the computer. In OpenCode's chat the menu has OpenCode's own list of
   its commands (also those of your config, plugins and MCP prompts) and
   `/new`, `/compact` and `/rename`; the first time it opens for a folder,
-  the computer starts OpenCode for about 3 s to read the list, with your
-  MCP servers. In Codex's chat the menu
+  the computer starts OpenCode for about 5 s to read the list, with your
+  MCP servers but with a database of its own, so none of your automations
+  run (an MCP server that needs a sign-in adds no prompts there). In Codex's chat the menu
   has Codex's own commands that run from the chat and your skills and
   those of your enabled plugins, which go in as `$name` (a plugin's as
   `$plugin:name`); type `$` for the skills alone. The menu follows

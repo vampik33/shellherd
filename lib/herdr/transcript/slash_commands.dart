@@ -38,11 +38,13 @@
 /// a git repository and a bare `/review` open a picker, and a command Codex
 /// does not know stays in its composer, in front of the next message.
 ///
-/// OpenCode's menu is its own list (`openCodeCommandsCommand`), read once
-/// per folder and link, as each read starts an OpenCode server (about 3 s,
-/// with the user's MCP servers): its built-ins, its plugins', MCP prompts
-/// and the commands of its config files and `command` folders, then the
-/// TUI's own that run from the chat (`openCodeBuiltInSlashCommands`).
+/// OpenCode's menu is its own list (`openCodeCommandsCommand`): its
+/// built-ins, its plugins', MCP prompts and the commands of its config
+/// files and `command` folders, then the TUI's own that run from the chat
+/// (`openCodeBuiltInSlashCommands`). It is read once per folder and link,
+/// as each read starts an OpenCode server (about 5 s, with the user's MCP
+/// servers, on a database of its own); a list that may lack commands still
+/// loading is read again a minute later.
 /// OpenCode 2.5.1 runs one of its own commands only with a space after the
 /// name: alone, its prompt's list of commands takes the Enter and only
 /// completes it. The menu puts the name with a space in the composer, and
@@ -1021,7 +1023,8 @@ int _compareIdentifiers(String a, String b) {
 }
 
 /// Marks the line in front of OpenCode's reply in
-/// [openCodeCommandsCommand]'s output: the exit code of the read follows.
+/// [openCodeCommandsCommand]'s output: the exit code of the read follows,
+/// then ` partial` where the list may lack commands still loading.
 const openCodeCommandsMarker = 'shellherd-opencode-commands ';
 
 /// Names OpenCode gives its commands: those of files in a subfolder have
@@ -1031,16 +1034,29 @@ final openCodeCommandName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,99}$');
 /// Prints [openCodeCommandsMarker]'s line, then OpenCode's own list of its
 /// commands in [cwd] (`GET /api/command`), as OpenCode 2.5.1 gives it to
 /// its TUI: its built-ins, its plugins', MCP prompts, and the commands of
-/// its config files and `command` folders. A server of OpenCode's own
-/// answers that before its plugins are loaded, without theirs, so this
-/// starts one that stays (`opencode serve --stdio`, on 127.0.0.1 with a
-/// password of its own, ending once its stdin closes, or killed 5 s
-/// after), and asks
-/// (`opencode api --server`) once it lists plugins, after about 10 s at
-/// most. It starts the user's MCP servers, as OpenCode does. Lines before
-/// the marker, one each wait, keep the read from going silent. Without
-/// `opencode` the exit code is 127, without a server 124.
-String openCodeCommandsCommand(String? cwd) {
+/// its config files and `command` folders.
+///
+/// A server of OpenCode's own answers that before its plugins are loaded,
+/// without theirs, so this starts one that stays (`opencode serve --stdio`,
+/// on 127.0.0.1 with a password of its own) and asks it
+/// (`opencode api --server`) once it lists plugins and no MCP server is
+/// still connecting, about 10 s at most, until two lists in a row are the
+/// same, as MCP prompts come in after their server connects. A list read
+/// before then is `partial`. The server gets a database of its own, in
+/// memory: one with the user's would run their automations that are due,
+/// and holds their sessions. So an MCP server that needs a sign-in
+/// OpenCode saved there adds no prompts. It starts the user's other MCP
+/// servers, as OpenCode does.
+///
+/// The server ends once its stdin closes, when this ends, and is killed
+/// [serverSeconds] after it starts all the same: a request to it that
+/// hangs keeps this running. Lines before the marker, one each wait, keep
+/// the read from going silent. Without `opencode` the exit code is 127,
+/// without a server 124.
+String openCodeCommandsCommand(
+  String? cwd, {
+  @visibleForTesting int serverSeconds = 45,
+}) {
   final dir = usableSlashCwd(cwd);
   final query = dir == null
       ? ''
@@ -1049,14 +1065,25 @@ String openCodeCommandsCommand(String? cwd) {
   final inner = [
     ...findOpenCode('${openCodeCommandsMarker}127'),
     r'd=$(mktemp -d) || exit 70',
-    'pid=',
-    // The server ends once its stdin closes; one that does not, 5 s later.
-    r'''trap 'exec 3>&-; rm -rf "$d"; [ -n "$pid" ] && { (sleep 5; kill "$pid") >/dev/null 2>&1 & }' EXIT''',
+    r'''trap 'exec 3>&-; rm -rf "$d"' EXIT''',
     r'mkfifo "$d/in" || exit 70',
     r'OPENCODE_PASSWORD=$(od -An -N24 -tx1 /dev/urandom | tr -dc 0-9a-f)',
-    'export OPENCODE_PASSWORD OPENCODE_DISABLE_AUTOUPDATE=1',
+    'export OPENCODE_PASSWORD OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DB=:memory:',
     r'cd "${1:-${TMPDIR:-/tmp}}" 2>/dev/null || cd "${TMPDIR:-/tmp}" || exit 70',
-    r'"$o" serve --stdio --port 0 <"$d/in" >"$d/out" 2>/dev/null &',
+    // The server and its deadline, which ends with it: by short sleeps,
+    // so that none stays long once the server ends.
+    '(',
+    r'  "$o" serve --stdio --port 0 <"$d/in" >"$d/out" 2>/dev/null &',
+    r'  s=$!',
+    '  (',
+    '    i=0',
+    '    while [ "\$i" -lt ${serverSeconds * 5} ]; do sleep 0.2; i=\$((i + 1)); done',
+    r'    kill "$s"',
+    '  ) &',
+    r'  k=$!',
+    r'  wait "$s"',
+    r'  kill "$k"',
+    ') >/dev/null 2>&1 &',
     r'pid=$!',
     // The server reads its stdin from here until this closes.
     r'exec 3>"$d/in"',
@@ -1076,16 +1103,31 @@ String openCodeCommandsCommand(String? cwd) {
     '  echo',
     '  sleep 0.1',
     'done',
+    'partial=',
     'i=0',
-    r'while [ "$i" -lt 30 ]; do',
-    r'''  case $("$o" api --server "$url" GET "/api/plugin$2" 2>/dev/null) in *'"data":[{'*) break ;; esac''',
+    'while :; do',
+    r'  p=$("$o" api --server "$url" GET "/api/plugin$2" 2>/dev/null)',
+    r'  m=$("$o" api --server "$url" GET "/api/mcp$2" 2>/dev/null)',
+    r'''  case $p in *'"data":[{'*) case $m in *'"status":"pending"'*) ;; *'"data":'*) break ;; esac ;; esac''',
     r'  i=$((i + 1))',
+    r'''  if [ "$i" -ge 30 ]; then partial=' partial'; break; fi''',
     '  echo',
     '  sleep 0.2',
     'done',
     r'"$o" api --server "$url" GET "/api/command$2" >"$d/cmd" 2>&1',
     r'c=$?',
-    'echo "$openCodeCommandsMarker\$c"',
+    'i=0',
+    r'while [ "$c" -eq 0 ]; do',
+    r'''  if [ "$i" -ge 10 ]; then partial=' partial'; break; fi''',
+    '  echo',
+    '  sleep 0.3',
+    r'  "$o" api --server "$url" GET "/api/command$2" >"$d/again" 2>&1',
+    r'  c=$?',
+    r'  cmp -s "$d/cmd" "$d/again" && break',
+    r'  mv "$d/again" "$d/cmd"',
+    r'  i=$((i + 1))',
+    'done',
+    'echo "$openCodeCommandsMarker\$c\$partial"',
     'head -c $maxSlashOutput "\$d/cmd"',
   ].join('\n');
   return 'sh -c ${shQuote(inner)} sh ${shQuote(dir ?? '')} ${shQuote(query)}';
@@ -1093,8 +1135,9 @@ String openCodeCommandsCommand(String? cwd) {
 
 /// OpenCode's commands in [output], [openCodeCommandsCommand]'s, in its
 /// order. Throws [ExecFailed] with what OpenCode said when the read
-/// failed, and a [FormatException] for a reply that is no list. An entry
-/// that is no command with a name OpenCode takes is left out.
+/// failed, [SlashCommandsIncomplete] with them for a `partial` list, and a
+/// [FormatException] for a reply that is no list. An entry that is no
+/// command with a name OpenCode takes is left out.
 List<SlashCommand> parseOpenCodeCommands(String output) {
   final at = output.startsWith(openCodeCommandsMarker)
       ? 0
@@ -1104,7 +1147,9 @@ List<SlashCommand> parseOpenCodeCommands(String output) {
   }
   final rest = output.substring(at + openCodeCommandsMarker.length);
   final end = rest.indexOf('\n');
-  final code = int.tryParse(end < 0 ? rest : rest.substring(0, end));
+  final head = (end < 0 ? rest : rest.substring(0, end)).split(' ');
+  final partial = head.length == 2 && head.last == 'partial';
+  final code = head.length == 1 || partial ? int.tryParse(head.first) : null;
   final body = end < 0 ? '' : rest.substring(end + 1);
   if (code == null) throw const FormatException('no reply from the read');
   if (code != 0) {
@@ -1116,7 +1161,7 @@ List<SlashCommand> parseOpenCodeCommands(String output) {
   }
   if (_json(body) case {'data': final List<Object?> data}) {
     final seen = <String>{};
-    return [
+    final found = [
       for (final c in data)
         if (c case {'name': final String name}
             when openCodeCommandName.hasMatch(name) && seen.add(name))
@@ -1128,6 +1173,10 @@ List<SlashCommand> parseOpenCodeCommands(String output) {
             },
           ),
     ];
+    if (partial) {
+      throw SlashCommandsIncomplete(found, 'OpenCode was still loading');
+    }
+    return found;
   }
   throw const FormatException('OpenCode did not reply with commands');
 }
