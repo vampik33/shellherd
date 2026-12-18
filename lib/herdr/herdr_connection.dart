@@ -23,6 +23,7 @@ import 'socket_paths.dart';
 import 'transcript/agent_sessions.dart';
 import 'transcript/claude_sessions.dart';
 import 'transcript/codex_sessions.dart';
+import 'transcript/opencode_session.dart';
 import 'transcript/slash_commands.dart';
 import 'transcript/transcript_command.dart';
 import 'transcript/transcript_stream.dart';
@@ -98,6 +99,7 @@ class OpenLink {
     this.transcriptRanges,
     this.transcriptTails,
     this.slashCommands,
+    this.openCode,
   });
 
   /// A link to herdr.
@@ -110,6 +112,7 @@ class OpenLink {
     TranscriptRangeReader? transcriptRanges,
     TranscriptTailReader? transcriptTails,
     SlashCommandLookup? slashCommands,
+    OpenCodeReader? openCode,
   }) => OpenLink(
     api: HerdrPaneApi(client),
     control: HerdrSessionControl(client),
@@ -118,6 +121,7 @@ class OpenLink {
     transcriptRanges: transcriptRanges,
     transcriptTails: transcriptTails,
     slashCommands: slashCommands,
+    openCode: openCode,
     cache: (onSnapshot, {required debounce, required refreshEvery}) =>
         HerdrCache(
           client,
@@ -146,6 +150,8 @@ class OpenLink {
     AgentSessionLookup? claudeSessions,
     AgentSessionLookup? codexSessions,
     SlashCommandLookup? slashCommands,
+    OpenCodeReader? openCode,
+    OpenCodeSessions? openCodeSessions,
     ValueListenable<bool>? paused,
   }) => OpenLink(
     api: HcPaneApi(client),
@@ -155,12 +161,14 @@ class OpenLink {
     transcriptRanges: transcriptRanges,
     transcriptTails: transcriptTails,
     slashCommands: slashCommands,
+    openCode: openCode,
     cache: (onSnapshot, {required debounce, required refreshEvery}) => HcCache(
       client,
       onSnapshot: onSnapshot,
       debounce: debounce,
       claudeSessions: claudeSessions,
       codexSessions: codexSessions,
+      openCodeSessions: openCodeSessions,
       paused: paused,
     ),
     done: done,
@@ -190,6 +198,9 @@ class OpenLink {
   /// null where the link cannot.
   final SlashCommandLookup? slashCommands;
 
+  /// Reads OpenCode sessions on the host; null where the link cannot.
+  final OpenCodeReader? openCode;
+
   final CacheFactory cache;
 
   /// Completes, with or without an error, when the link ends.
@@ -217,7 +228,31 @@ LinkOpener sshLinkOpener(
   bool chat = true,
   SocketPaths? socketPaths,
   SshPool? pool,
-}) => () async {
+}) {
+  // The OpenCode sessions the Herdr app's links found, by socket: OpenCode
+  // names an idle session nowhere, so a new link after a lost one would not
+  // know it.
+  final openCodeSessions = <String, OpenCodeSessions>{};
+  return () => _openSshLink(
+    connector,
+    host,
+    timeout: timeout,
+    chat: chat,
+    socketPaths: socketPaths,
+    pool: pool,
+    openCodeSessions: openCodeSessions,
+  );
+}
+
+Future<OpenLink> _openSshLink(
+  SshConnector connector,
+  Host host, {
+  required Duration timeout,
+  required bool chat,
+  required SocketPaths? socketPaths,
+  required SshPool? pool,
+  required Map<String, OpenCodeSessions> openCodeSessions,
+}) async {
   final lease = pool != null
       ? await pool.lease(host)
       : SshLease.owned(await connector.open(host));
@@ -255,6 +290,7 @@ LinkOpener sshLinkOpener(
           transcriptRanges: sshTranscriptRangeReader(ssh, timeout: timeout),
           transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
+          openCode: sshOpenCodeReader(ssh, timeout: timeout),
           done: ssh.done,
           close: ({broken = false}) => lease.release(broken: broken),
         );
@@ -277,6 +313,8 @@ LinkOpener sshLinkOpener(
           transcriptRanges: sshTranscriptRangeReader(ssh, timeout: timeout),
           transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
+          openCode: sshOpenCodeReader(ssh, timeout: timeout),
+          openCodeSessions: openCodeSessions.putIfAbsent(socket, () => {}),
           claudeSessions: chat
               ? sshClaudeSessionLookup(ssh, timeout: timeout)
               : null,
@@ -298,7 +336,7 @@ LinkOpener sshLinkOpener(
     lease.release(broken: true);
     rethrow;
   }
-};
+}
 
 /// Whether the Herdr app's window on the PC shows the hc session that
 /// [host] links to at [socket]: it drives the default session, so another
@@ -392,6 +430,10 @@ class HerdrConnection {
   /// The slash command lookup of the live link, for the open screen; null
   /// while there is none.
   SlashCommandLookup? get slashCommands => _live?.slashCommands;
+
+  /// The OpenCode reads of the live link, for the open screen; null while
+  /// there is none.
+  OpenCodeReader? get openCode => _live?.openCode;
 
   /// Identifies the current run of [_run]. An older run sees that it is
   /// over and stops without touching the state.

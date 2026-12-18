@@ -8,6 +8,7 @@ import 'api/herdr_client.dart';
 import 'hc_snapshot.dart';
 import 'server_api.dart';
 import 'transcript/agent_sessions.dart';
+import 'transcript/opencode_session.dart';
 
 /// Keeps a copy of the Herdr app's session current, over one link.
 ///
@@ -42,7 +43,8 @@ class HcCache extends DebouncedCache {
     AgentSessionLookup? claudeSessions,
     AgentSessionLookup? codexSessions,
     Duration sessionRefresh = const Duration(seconds: 15),
-  }) {
+    OpenCodeSessions? openCodeSessions,
+  }) : _openCode = openCodeSessions ?? {} {
     for (final (kind, lookup, name) in [
       (AgentKind.claude, claudeSessions, 'Claude Code'),
       (AgentKind.codex, codexSessions, 'Codex'),
@@ -88,6 +90,13 @@ class HcCache extends DebouncedCache {
 
   bool get _isPaused => paused?.value ?? false;
   final _sessions = <AgentKind, AgentSessions>{};
+
+  /// The session of each OpenCode agent of this machine, by its
+  /// terminal's address: the last one its status records named (see
+  /// [openCodeSessionIn]), with the agent's pid. It goes with the agent:
+  /// when the terminal ends, or runs another process. Kept by the link's
+  /// opener, so that a cache after a reconnect knows an idle agent's.
+  final OpenCodeSessions _openCode;
 
   @override
   Future<void> start() async {
@@ -179,6 +188,18 @@ class HcCache extends DebouncedCache {
       pids[a.kind]?.add(a.pid);
     }
     pids.forEach((kind, wanted) => _sessions[kind]!.want(wanted));
+    final openCode = {
+      for (final t in terminals)
+        if (agentPid(t) case (kind: AgentKind.opencode, :final pid))
+          t.address: (pid: pid, keys: t.recordKeys),
+    };
+    _openCode.removeWhere(
+      (address, known) => openCode[address]?.pid != known.pid,
+    );
+    openCode.forEach((address, t) {
+      final id = openCodeSessionIn(t.keys, _openCode[address]?.id);
+      if (id != null) _openCode[address] = (pid: t.pid, id: id);
+    });
     onSnapshot(
       hcSnapshot(
         _client.hello,
@@ -187,6 +208,10 @@ class HcCache extends DebouncedCache {
         sessions: {
           for (final MapEntry(:key, :value) in _sessions.entries)
             key: value.known,
+        },
+        openCodeSessions: {
+          for (final MapEntry(:key, :value) in _openCode.entries)
+            key: value.id,
         },
       ),
     );

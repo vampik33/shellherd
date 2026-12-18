@@ -37,8 +37,8 @@ The full `flutter test` takes about two minutes.
   loading older lines or messages); snapshot_store.dart (the lists of each host's last herdr
   screen, shown until the link is live; the UI isolate only); herdr_app.dart (Herdr app spaces via `herdr-app do`);
   pane_stream.dart (live screen; hc_screen.dart, the Herdr app's) and pane_poller.dart
-  (fallback); transcript/ = Claude Code transcripts, Codex rollouts and
-  slash commands for the chat; ui/ = screens
+  (fallback); transcript/ = Claude Code transcripts, Codex rollouts,
+  OpenCode sessions and slash commands for the chat; ui/ = screens
 - lib/terminal: SSH and mosh shell sessions, key bar
 - lib/notify: AgentWatcher per host, WatchHub; on Android it runs in a
   foreground-service isolate (background_service.dart)

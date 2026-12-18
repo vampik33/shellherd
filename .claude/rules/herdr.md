@@ -15,6 +15,11 @@ paths:
   reads): the library doc
   comment of lib/herdr/transcript/transcript.dart. Keep it current with a
   change there.
+- How the chat reads OpenCode's sessions (through `opencode api
+  --standalone`, the session from herdr's integration or the Herdr app's
+  status records, the polls while the agent works): the library doc
+  comment of lib/herdr/transcript/opencode_session.dart. Keep it current
+  with a change there.
 - How the Herdr app's panes find their agent's session (by pid, for
   Claude Code and Codex): the library doc comment of
   lib/herdr/transcript/agent_sessions.dart. Keep it current with a change

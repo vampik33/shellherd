@@ -7,6 +7,7 @@ import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/hc_cache.dart';
 import 'package:shellherd/herdr/transcript/claude_sessions.dart';
+import 'package:shellherd/herdr/transcript/opencode_session.dart';
 
 import '../support/fake_hc.dart';
 import '../support/poll.dart';
@@ -22,6 +23,7 @@ void main() {
   Future<HcCache> start({
     Duration stallAfter = const Duration(minutes: 1),
     ValueListenable<bool>? paused,
+    OpenCodeSessions? openCodeSessions,
   }) async {
     cache = HcCache(
       client,
@@ -29,6 +31,7 @@ void main() {
       debounce: const Duration(milliseconds: 5),
       stallAfter: stallAfter,
       paused: paused,
+      openCodeSessions: openCodeSessions,
     );
     await cache.start();
     return cache;
@@ -500,6 +503,127 @@ void main() {
       expect(panes.map((p) => p.agentSession), everyElement(isNull));
     });
   });
+
+  group('OpenCode sessions', () {
+    const a = 'ses_d77d410e9ffevESYx6uBN9QTaG';
+    const b = 'ses_d77d32751ffeqdKWgIs7O75wZI';
+
+    Map<String, Object?> opencode(String address, {int pid = 7, Map<String, Object?>? records}) => {
+      ...hcTerminal(
+        address,
+        labels: {'herdr.space': 's1', 'herdr.tab': 'b1'},
+        status: {'state': records == null ? 'idle' : 'working', 'app': 'opencode'},
+        pid: pid,
+      ),
+      'records': ?records,
+    };
+
+    TranscriptSession? sessionOf(String pane) => published.last.panes
+        .singleWhere((p) => p.id == pane)
+        .agentSession
+        ?.transcript;
+
+    void status(String state, Map<String, Object?> records) => hc.event(
+      'status',
+      terminal: 't1',
+      data: {
+        'status': {'state': state, 'app': 'opencode'},
+        'records': records,
+      },
+    );
+
+    Map<String, Object?> record(String state) => {'app': 'opencode', 'state': state};
+
+    setUp(() {
+      hc.terminals = [
+        opencode('t1', records: {a: record('working')}),
+      ];
+      hc.layout = {
+        'spaces': [
+          hcSpace('s1', [
+            hcTab('b1', ['t1']),
+          ]),
+        ],
+      };
+    });
+
+    test('a session its records name, kept while it is idle, and the next '
+        'one it names', () async {
+      await start();
+      await until(() => sessionOf('t1')?.id == a, 'the session');
+      expect(sessionOf('t1')?.kind, AgentKind.opencode);
+      status('idle', {});
+      await until(
+        () => published.last.pane('t1')?.status == AgentStatus.idle,
+        'the idle status',
+      );
+      expect(sessionOf('t1')?.id, a, reason: 'kept while idle');
+      status('blocked', {b: record('blocked')});
+      await until(() => sessionOf('t1')?.id == b, 'the next session');
+    });
+
+    test('an OpenCode started anew in the terminal has none until it runs', () async {
+      await start();
+      await until(() => sessionOf('t1')?.id == a, 'the session');
+      status('idle', {});
+      hc.event(
+        'foreground',
+        terminal: 't1',
+        data: {
+          'pid': 8,
+          'name': 'opencode',
+          'argv': ['opencode'],
+          'cwd': '/home/u/work',
+        },
+      );
+      await until(() => sessionOf('t1') == null, 'no session');
+      status('working', {b: record('working')});
+      await until(() => sessionOf('t1')?.id == b, 'its session');
+    });
+
+    test('a cache after a reconnect knows the session of an agent that is '
+        'idle, but not of another one in its terminal', () async {
+      final sessions = <String, ({int pid, String id})>{};
+      await start(openCodeSessions: sessions);
+      await until(() => sessionOf('t1')?.id == a, 'the session');
+      await cache.close();
+      await client.close();
+      hc.terminals = [opencode('t1')];
+      client = await hc.connect();
+      published.clear();
+      await start(openCodeSessions: sessions);
+      await until(() => published.isNotEmpty, 'a snapshot');
+      expect(sessionOf('t1')?.id, a);
+      await cache.close();
+      await client.close();
+      hc.terminals = [opencode('t1', pid: 8)];
+      client = await hc.connect();
+      published.clear();
+      await start(openCodeSessions: sessions);
+      await until(() => published.isNotEmpty, 'a snapshot');
+      expect(sessionOf('t1'), isNull, reason: 'another process');
+    });
+
+    test('one that never ran has none; nor does a terminal of another '
+        'machine', () async {
+      hc.terminals = [
+        opencode('t1'),
+        opencode('m1/t2', records: {a: record('working')}),
+      ];
+      hc.layout = {
+        'spaces': [
+          hcSpace('s1', [
+            hcTab('b1', ['t1', 'm1/t2']),
+          ]),
+        ],
+      };
+      await start();
+      await Future<void>.delayed(_settle);
+      expect(published.last.panes.map((p) => p.id), ['t1', 'm1/t2']);
+      expect(published.last.panes.map((p) => p.agentSession), everyElement(isNull));
+    });
+  });
+
 }
 
 class _Paused extends ValueNotifier<bool> {

@@ -150,6 +150,8 @@ const codexBuiltInSlashCommands = [
 List<SlashCommand> builtInSlashCommandsOf(AgentKind agent) => switch (agent) {
   AgentKind.claude => builtInSlashCommands,
   AgentKind.codex => codexBuiltInSlashCommands,
+  // No menu yet: see [menuQuery].
+  AgentKind.opencode => const [],
 };
 
 /// Finds what [agent] offers in the directory cwd on the remote host, in
@@ -1680,12 +1682,15 @@ SlashCommandLookup sshSlashCommandLookup(
 SlashCommandLookup slashCommandLookupBy(
   Future<String> Function(String command) run,
 ) => (agent, cwd) async {
+  // No menu yet: see [menuQuery].
+  if (agent == AgentKind.opencode) return const [];
   Object? incomplete;
   String out;
   try {
     out = await run(switch (agent) {
       AgentKind.claude => slashCommandsCommand(cwd),
       AgentKind.codex => codexSkillsCommand(cwd),
+      AgentKind.opencode => throw StateError('OpenCode has no lookup'),
     });
   } on SlashReadCut catch (e) {
     out = _wholeRecords(e.output);
@@ -1695,6 +1700,8 @@ SlashCommandLookup slashCommandLookupBy(
   // a second read.
   final String? more;
   switch (agent) {
+    case AgentKind.opencode:
+      more = null;
     case AgentKind.codex:
       final roots = out.contains('${slashMarker}codex-plugin-manifest ')
           ? await Isolate.run(_pluginRoots(out))
@@ -1750,12 +1757,14 @@ List<SlashCommand> Function() _parse(
 ) => switch (agent) {
   AgentKind.claude => () => parseSlashCommands(out, cwd: cwd),
   AgentKind.codex => () => parseCodexSkills(out),
+  AgentKind.opencode => () => const [],
 };
 
 /// The query of the menu while [text] is a sign and a name being typed:
-/// a slash, or for Codex the `$` of a skill. Null for anything else.
+/// a slash, or for Codex the `$` of a skill. Null for anything else, and
+/// for OpenCode, which has no menu yet.
 ({String sign, String query})? menuQuery(String text, AgentKind agent) {
-  if (text.isEmpty) return null;
+  if (text.isEmpty || agent == AgentKind.opencode) return null;
   final sign = text[0];
   if (sign != '/' && (sign != r'$' || agent != AgentKind.codex)) return null;
   final query = text.substring(1);

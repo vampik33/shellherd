@@ -331,6 +331,36 @@ Future<EarlierLines> readEarlier(
   }
 }
 
+/// What the pane screen reads a chat from: [TranscriptStream] for Claude
+/// Code's and Codex's files, OpenCodeStream for OpenCode's server.
+abstract interface class ChatFeed {
+  ValueListenable<TranscriptView> get view;
+
+  /// True while [view] shows the conversation as it is now.
+  ValueListenable<bool> get live;
+
+  /// True after a read of the current link and session failed: the pane
+  /// shows its text then.
+  ValueListenable<bool> get unavailable;
+
+  /// Why, while [unavailable]: one line, for the user.
+  String? get whyUnavailable;
+
+  /// Whether reads should run: while the chat is on the screen.
+  set running(bool value);
+
+  /// Whether a read can start now.
+  bool get canRead;
+
+  /// Whether [loadEarlier] can load anything over the current link.
+  bool get canLoadEarlier;
+
+  /// Loads the messages before those [view] shows.
+  Future<void> loadEarlier();
+
+  void dispose();
+}
+
 /// What the app knows of a transcript.
 class TranscriptView {
   const TranscriptView({
@@ -375,7 +405,7 @@ class TranscriptView {
 /// link or session. A read that ends after its header, because the link
 /// stalled, starts again after the same waits, counted in reads in a row
 /// that brought nothing new.
-class TranscriptStream {
+class TranscriptStream implements ChatFeed {
   TranscriptStream(
     this._opener,
     this._session, {
@@ -422,18 +452,24 @@ class TranscriptStream {
   /// lines that [loadEarlier] reads.
   final TranscriptParseRunner _parseRunner;
 
-  final view = ValueNotifier(const TranscriptView());
+  @override
+  final ValueNotifier<TranscriptView> view = ValueNotifier(
+    const TranscriptView(),
+  );
 
   /// True while a read runs and [view] shows all that the file had when it
   /// started, and each line added since: the chat is current.
-  final live = ValueNotifier(false);
+  @override
+  final ValueNotifier<bool> live = ValueNotifier(false);
 
   /// True after a read of the current link and session failed before its
   /// header.
-  final unavailable = ValueNotifier(false);
+  @override
+  final ValueNotifier<bool> unavailable = ValueNotifier(false);
 
   /// Why the read failed, while [unavailable]: the first line of the
   /// error, for the user.
+  @override
   String? get whyUnavailable => _why;
   String? _why;
 
@@ -462,6 +498,7 @@ class TranscriptStream {
   var _closed = false;
 
   /// Whether a read should run: while the chat is on the screen.
+  @override
   set running(bool value) {
     if (value == _running) return;
     _running = value;
@@ -476,9 +513,15 @@ class TranscriptStream {
 
   /// Whether a read can start: the link has an opener, the pane a
   /// session, and the read is not [unavailable].
+  @override
   bool get canRead =>
       !unavailable.value && _opener() != null && _session() != null;
 
+  /// The link reads ranges of transcripts.
+  @override
+  bool get canLoadEarlier => _ranges?.call() != null;
+
+  @override
   void dispose() {
     _closed = true;
     changes.removeListener(_follow);
@@ -497,6 +540,7 @@ class TranscriptStream {
   ///
   /// A load that ends after the session changed, or after a read started
   /// over, is dropped.
+  @override
   Future<void> loadEarlier() async {
     final kept = _kept;
     final ranges = _ranges?.call();

@@ -108,6 +108,7 @@ class HcTerminal {
     this.statusMs,
     this.since,
     this.foregroundArgv,
+    this.recordKeys = const [],
   });
 
   factory HcTerminal.fromJson(Map<String, Object?> j) {
@@ -141,6 +142,12 @@ class HcTerminal {
         final List<Object?> argv when argv.every((a) => a is String) =>
           argv.cast<String>(),
         _ => null,
+      },
+      // Only for the OpenCode chat: a bad value leaves the terminal
+      // without.
+      recordKeys: switch (j['records']) {
+        final Map<String, Object?> records => records.keys.toList(),
+        _ => const [],
       },
     );
   }
@@ -199,6 +206,10 @@ class HcTerminal {
   /// terminal has finished, before anything is in front, or when it is not
   /// a list of strings.
   final List<String>? foregroundArgv;
+
+  /// The keys of the program's status records (`records`): OpenCode keys
+  /// each session it reports by its id. Empty while it reports none.
+  final List<String> recordKeys;
 
   static const spaceLabel = 'herdr.space';
   static const tabLabel = 'herdr.tab';

@@ -17,23 +17,30 @@ import 'api/herdr_client.dart';
 ///
 /// A Claude Code or Codex agent's pane has its session from [sessions],
 /// by its kind and the pid of the process in front of its terminal
-/// ([agentPid]).
+/// ([agentPid]); an OpenCode agent's from [openCodeSessions], by its
+/// terminal's address (see `openCodeSessionIn`).
 HerdrSnapshot hcSnapshot(
   HcHello hello,
   List<HcTerminal> terminals,
   HcLayout layout, {
   Map<AgentKind, Map<int, String>> sessions = const {},
+  Map<String, String> openCodeSessions = const {},
 }) {
+  AgentSession? session(AgentKind kind, String? id) => switch (id) {
+    final id? => AgentSession(
+      agent: kind.name,
+      kind: AgentSessionKind.id,
+      value: id,
+    ),
+    null => null,
+  };
   Pane pane(HcTerminal t, String space, String tab) =>
       _pane(t, space, tab, switch (agentPid(t)) {
-        (:final kind, :final pid) => switch (sessions[kind]?[pid]) {
-          final id? => AgentSession(
-            agent: kind.name,
-            kind: AgentSessionKind.id,
-            value: id,
-          ),
-          null => null,
-        },
+        (kind: AgentKind.opencode, pid: _) => session(
+          AgentKind.opencode,
+          openCodeSessions[t.address],
+        ),
+        (:final kind, :final pid) => session(kind, sessions[kind]?[pid]),
         null => null,
       });
 
@@ -215,7 +222,7 @@ Pane _pane(HcTerminal t, String space, String tab, AgentSession? session) =>
 
 /// The agent and the pid whose session the pane of [t] shows: the process
 /// in front of a live terminal of this machine whose agent reports as
-/// Claude Code or Codex. A terminal of another machine the core connects
+/// Claude Code, Codex or OpenCode. A terminal of another machine the core connects
 /// to (`machine/t7`) has its pid there, and its transcript too. A pid
 /// that is not a process id has none: one such pid must not stop the
 /// lookup of the others.

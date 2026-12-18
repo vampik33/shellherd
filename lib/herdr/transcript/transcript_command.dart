@@ -121,6 +121,12 @@ const _openTranscript = [
         '*/*/*/rollout-*-${session.id}_*.jsonl',
       ],
     ),
+    // Its chat reads OpenCode's API (opencode_session.dart).
+    AgentKind.opencode => throw ArgumentError.value(
+      session,
+      'session',
+      'OpenCode keeps no transcript file',
+    ),
   };
   return (
     dir: [
@@ -219,6 +225,10 @@ List<int> transcriptBody(List<int> output, int length) {
 }
 
 /// [data] gunzipped, or [TranscriptRangeFailed] when it does not read or
+/// unpacks to more than [max] bytes: for the OpenCode reads too.
+List<int> gunzipAtMost(List<int> data, int max) => _gunzip(data, max);
+
+/// [data] gunzipped, or [TranscriptRangeFailed] when it does not read or
 /// unpacks to more than [max] bytes.
 List<int> _gunzip(List<int> data, int max) {
   final out = _CappedSink(max);
@@ -273,7 +283,7 @@ TranscriptRangeReader sshTranscriptRangeReader(
     transcriptRangeCommand(session, range),
     timeout,
     readTimeout: readTimeout,
-    maxBytes: range.to - range.from + _maxNoise,
+    maxBytes: range.to - range.from + maxShellNoise,
   );
   if (code == 65) {
     throw const TranscriptRangeFailed('no such transcript', changed: true);
@@ -289,8 +299,8 @@ Future<List<int>> _rangeBodyOffIsolate(List<int> out, TranscriptRange range) =>
     Isolate.run(() => transcriptRangeBody(out, range));
 
 /// How much a remote shell's startup files may print before the header of
-/// a range read, and room for gzip's own bytes.
-const _maxNoise = 64 * 1024;
+/// a read, and room for gzip's own bytes.
+const maxShellNoise = 64 * 1024;
 
 /// A [TranscriptTailReader] that runs [transcriptTailCommand] on the
 /// remote host, with the waits of [sshTranscriptRangeReader].
@@ -304,7 +314,7 @@ TranscriptTailReader sshTranscriptTailReader(
     transcriptTailCommand(session),
     timeout,
     readTimeout: readTimeout,
-    maxBytes: transcriptFirstTail + 1 + _maxNoise,
+    maxBytes: transcriptFirstTail + 1 + maxShellNoise,
   );
   if (code != 0) {
     throw TranscriptRangeFailed('the read exited ${code ?? 'without a code'}');

@@ -16,8 +16,9 @@ shellherd is an independent project and is not affiliated with herdr.
 - A terminal over SSH or mosh, with a bar of extra keys.
 - The agents of herdr or of the Herdr desktop app (herdr-core) and their
   panes; a pane's screen updates live as it changes.
-- A Claude Code or Codex agent in herdr or the Herdr app shows as a
-  chat: its prompts, replies and tool calls, read from its transcript. Other panes show their text; scroll to its top to load older lines (herdr gives at
+- A Claude Code, Codex or OpenCode agent in herdr or the Herdr app shows
+  as a chat: its prompts, replies and tool calls, read from its transcript
+  (OpenCode's from OpenCode itself, every few seconds while it works). Other panes show their text; scroll to its top to load older lines (herdr gives at
   most 1000, the Herdr app up to 10,000 of a shell's, and 1000 of a
   full-screen program's, which it reads only while that program is idle). Thinking and tool calls are
   hidden until you show them with the switch in the chat's top bar; the
@@ -26,7 +27,7 @@ shellherd is an independent project and is not affiliated with herdr.
 - Slash commands from the chat: type `/` (or tap the `/` button) to pick
   one of Claude Code's own commands, your commands and skills, or those of
   your enabled plugins (also those a plugin's `plugin.json` names), read
-  from the computer. In Codex's chat the menu
+  from the computer. OpenCode's chat has no menu yet. In Codex's chat the menu
   has Codex's own commands that run from the chat and your skills and
   those of your enabled plugins, which go in as `$name` (a plugin's as
   `$plugin:name`); type `$` for the skills alone. The menu follows
@@ -55,8 +56,8 @@ shellherd is an independent project and is not affiliated with herdr.
 - On each computer: an SSH server, and herdr or the Herdr desktop app.
   The app needs herdr 0.7.2 or newer. Where herdr's live pane screen fails,
   the app re-reads the pane instead. In herdr the chat needs herdr's integration
-  for the agent (`herdr integration install claude`, or `codex`). In the
-  Herdr app, Claude Code needs nothing more.
+  for the agent (`herdr integration install claude`, `codex` or
+  `opencode`). In the Herdr app, Claude Code and OpenCode need nothing more.
 - The app finds herdr-core's socket where `hc` does, also at `HC_SOCKET`
   when the shell exports it in a file that SSH commands read
   (`~/.bashrc`, `~/.zshenv` or fish's `config.fish`). It does not read
@@ -70,7 +71,12 @@ shellherd is an independent project and is not affiliated with herdr.
   `config.toml` (it takes effect once no Codex server runs).
 - The app starts OpenCode as `opencode --standalone`, with a server of
   its own instead of its background service, which needs OpenCode 2.2.0
-  or newer. OpenCode's pane shows its text; it has no chat yet.
+  or newer. OpenCode's chat reads the session through `opencode` itself,
+  found on the PATH of SSH commands or in `~/.opencode/bin`: each read
+  takes the computer about a second, every few seconds while the agent
+  works. The chat learns of a session once it runs: after `/new`, or after
+  you switch to an older session that is idle, it shows the session
+  before until your next prompt there.
 - Optional: `mosh-server` for mosh terminals, Tailscale for Tailscale SSH.
 
 ## Install
@@ -123,11 +129,12 @@ CI runs these two on every pull request; both must pass:
 
 ```sh
 flutter analyze
-flutter test --exclude-tags herdr,hc,sshd,docker   # offline tests only
+flutter test --exclude-tags herdr,hc,sshd,docker,opencode   # offline tests only
 ```
 
 Plain `flutter test` also runs the live tests, which start a throwaway sshd,
-herdr server, herdr-core or Docker container (tags in
+herdr server, herdr-core or Docker container, or a real OpenCode in a
+throwaway profile against a stand-in model endpoint (tags in
 [dart_test.yaml](dart_test.yaml)). A test whose program is missing skips
 itself. The Docker tests need Docker and the password and Tailscale login
 tests need paramiko:
