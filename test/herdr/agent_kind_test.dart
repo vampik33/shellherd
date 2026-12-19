@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/agent_programs.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 
 void main() {
@@ -25,18 +26,30 @@ void main() {
     }
   });
 
-  test('the agents the app starts, by their names for people', () {
-    expect({for (final p in AgentProgram.values) p.name: p.label}, {
-      'claude': 'Claude Code',
-      'codex': 'Codex',
-      'opencode': 'OpenCode',
-    });
+  test('each kind with a chat has an agent of its name in both tables, '
+      'started by the program of its name', () {
+    for (final kind in AgentKind.values) {
+      for (final table in [builtInAgents, herdrAgents]) {
+        final agent = table.singleWhere((a) => a.key == kind.name);
+        expect(agent.program, kind.name);
+        expect(agent.label, kind.label);
+      }
+    }
   });
 
-  test('each kind with a chat is started by the program of its name', () {
-    for (final kind in AgentKind.values) {
-      expect(kind.program.name, kind.name);
-      expect(kind.label, kind.program.label);
+  test('agents are equal by key, label and run', () {
+    expect(AgentProgram('a', 'A', ['a', 'x']), AgentProgram('a', 'A', ['a', 'x']));
+    expect(
+      AgentProgram('a', 'A', ['a', 'x']).hashCode,
+      AgentProgram('a', 'A', ['a', 'x']).hashCode,
+    );
+    for (final other in [
+      AgentProgram('b', 'A', ['a', 'x']),
+      AgentProgram('a', 'B', ['a', 'x']),
+      AgentProgram('a', 'A', ['a']),
+      AgentProgram('a', 'A', ['a', 'y']),
+    ]) {
+      expect(AgentProgram('a', 'A', ['a', 'x']) == other, isFalse, reason: '$other');
     }
   });
 

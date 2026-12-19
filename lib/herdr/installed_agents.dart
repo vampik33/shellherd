@@ -1,5 +1,11 @@
 /// Which agents the PC can start, asked of the shell they start in.
 ///
+/// The agents to ask about are the link's table (agent_programs.dart):
+/// herdr's kinds, or the Herdr app's agents with the user's
+/// `programs.json` over them, read from the PC beside the check of the
+/// built-in ones ([sshKnownAgents]).
+/// An agent counts as installed when the program its argv starts is.
+///
 /// A port of the Herdr app's check (herdr-app src/remote_shell.rs `check`
 /// and src/programs.rs `installed_result`, checked at herdr-app 0.1.21):
 /// the user's `$SHELL`, with its login and interactive profiles, as
@@ -18,17 +24,24 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dartssh2/dartssh2.dart';
 
 import '../ssh/ssh_exec.dart';
 import 'agent_kind.dart';
+import 'agent_programs.dart';
 import 'server_api.dart' show hcAgentArgv;
 
-/// Gives the agents the PC can start; null when the check failed. Not an
-/// error: a dialog that shows the answer listens a frame later, in another
-/// error zone, where an error would count as uncaught.
-typedef InstalledAgentsCheck = Future<Set<AgentProgram>?> Function();
+/// The agents a link offers, in the order of its menus (null when the
+/// list could not be read: the Herdr app's `programs.json`), and the ones
+/// of them the PC can start: null when the check failed.
+typedef KnownAgents = ({List<AgentProgram>? agents, Set<AgentProgram>? installed});
+
+/// Gives the [KnownAgents] of a link. A failed check is no error: a dialog
+/// that shows the answer listens a frame later, in another error zone,
+/// where an error would count as uncaught.
+typedef InstalledAgentsCheck = Future<KnownAgents> Function();
 
 /// The check could not run or did not finish.
 class InstalledAgentsException implements Exception {
@@ -99,13 +112,27 @@ Set<String> parseInstalledPrograms(
   };
 }
 
-/// Checks over [ssh] which [AgentProgram]s the PC can start. A login shell
+/// Checks over [ssh] which of [agents] the PC can start. A login shell
 /// can be slow: [timeout] bounds the open and each silence (see [sshExec]).
 Future<Set<AgentProgram>> sshInstalledAgents(
-  SSHClient ssh, {
+  SSHClient ssh,
+  List<AgentProgram> agents, {
   required Duration timeout,
 }) async {
-  final names = [for (final a in AgentProgram.values) a.name];
+  final found = await _sshInstalledPrograms(
+    ssh,
+    {for (final a in agents) a.program}.toList(),
+    timeout: timeout,
+  );
+  return agents.where((a) => found.contains(a.program)).toSet();
+}
+
+/// Which of the programs [names] the PC has (see [sshInstalledAgents]).
+Future<Set<String>> _sshInstalledPrograms(
+  SSHClient ssh,
+  List<String> names, {
+  required Duration timeout,
+}) async {
   final String out;
   final int? code;
   try {
@@ -123,27 +150,125 @@ Future<Set<AgentProgram>> sshInstalledAgents(
   } on SSHError catch (e) {
     throw InstalledAgentsException('the link to the PC failed: $e');
   }
-  final found = parseInstalledPrograms(names, out, code);
-  return AgentProgram.values.where((a) => found.contains(a.name)).toSet();
+  return parseInstalledPrograms(names, out, code);
 }
 
-/// The check of a link over [ssh], whose answers [cache] keeps: null when
-/// it failed (see [InstalledAgentsCheck]).
+/// The largest `programs.json` the phone reads; a bigger one counts as
+/// none. Small enough to parse on the UI isolate: the Herdr app's own
+/// table of 124 programs is under a quarter of it.
+const _maxTableBytes = 64 * 1024;
+
+/// The command that prints the Herdr app's `programs.json` on the PC
+/// (agent_programs.dart), at most one byte over [_maxTableBytes], and
+/// nothing when there is none. `sh -c`, since the login shell that runs it
+/// can be fish.
+final herdrAppProgramsCommand = [
+  'sh -c',
+  shQuote(
+    r'f="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}/programs.json"; '
+    '[ -f "\$f" ] || exit 0; head -c ${_maxTableBytes + 1} "\$f"',
+  ),
+].join(' ');
+
+/// The Herdr app's agents on the PC over [ssh] ([herdrAppAgents]). A file
+/// that is not UTF-8 counts as none, as in the Herdr app. Null when what
+/// the file holds is not known: the link did not answer, or the file could
+/// not be read or is too big (where the Herdr app would use none of it),
+/// so that a list without the user's own agents is not offered as theirs.
+Future<List<AgentProgram>?> sshHerdrAppAgents(
+  SSHClient ssh, {
+  required Duration timeout,
+}) async {
+  try {
+    final (bytes, code) = await sshExecBytes(
+      ssh,
+      herdrAppProgramsCommand,
+      timeout,
+      maxBytes: _maxTableBytes + 1,
+    );
+    // A file over the cap is cut, so the read has no exit code.
+    if (code != 0 || bytes.length > _maxTableBytes) return null;
+    if (bytes.isEmpty) return builtInAgents;
+    return herdrAppAgents(utf8.decode(bytes));
+  } on TimeoutException {
+    return null;
+  } on SSHError {
+    return null;
+  } on FormatException {
+    return builtInAgents;
+  }
+}
+
+/// The agents of a link over [ssh] and which the PC can start: the Herdr
+/// app's with [herdrApp], else herdr's.
+///
+/// For the Herdr app, the read of `programs.json` and the check of the
+/// built-in agents' programs run at once, on two channels, so a menu costs
+/// one round trip; only the programs the user's file adds are checked
+/// after them. A read of `programs.json` that failed fails the check, with
+/// no agents, so that the cache keeps no table the PC did not give.
+Future<KnownAgents> sshKnownAgents(
+  SSHClient ssh, {
+  required Duration timeout,
+  required bool herdrApp,
+}) async {
+  if (!herdrApp) {
+    return (
+      agents: herdrAgents,
+      installed: await _orNull(
+        sshInstalledAgents(ssh, herdrAgents, timeout: timeout),
+      ),
+    );
+  }
+  final builtIn = {for (final a in builtInAgents) a.program};
+  final tableRead = sshHerdrAppAgents(ssh, timeout: timeout);
+  final builtInCheck = _orNull(
+    _sshInstalledPrograms(ssh, builtIn.toList(), timeout: timeout),
+  );
+  // Both run to their end; the first unexpected error is rethrown.
+  await Future.wait([tableRead, builtInCheck]);
+  final agents = await tableRead;
+  if (agents == null) return (agents: null, installed: null);
+  var found = await builtInCheck;
+  final extra = {for (final a in agents) a.program}.difference(builtIn);
+  if (found != null && extra.isNotEmpty) {
+    final more = await _orNull(
+      _sshInstalledPrograms(ssh, extra.toList(), timeout: timeout),
+    );
+    found = more == null ? null : {...found, ...more};
+  }
+  return (
+    agents: agents,
+    installed: found == null
+        ? null
+        : {for (final a in agents) if (found.contains(a.program)) a},
+  );
+}
+
+/// What [check] found; null when it failed.
+Future<T?> _orNull<T extends Object>(Future<T> check) async {
+  try {
+    return await check;
+  } on InstalledAgentsException {
+    return null;
+  }
+}
+
+/// The check of a link over [ssh] (see [sshKnownAgents]), whose answers
+/// [cache] keeps.
 InstalledAgentsCheck sshInstalledAgentsCheck(
   SSHClient ssh, {
   required Duration timeout,
   required InstalledAgentsCache cache,
-}) => () => cache
-    .get(() => sshInstalledAgents(ssh, timeout: timeout))
-    .then<Set<AgentProgram>?>((found) => found)
-    .catchError(
-      (Object _) => null,
-      test: (e) => e is InstalledAgentsException,
+  required bool herdrApp,
+}) =>
+    () => cache.get(
+      () => sshKnownAgents(ssh, timeout: timeout, herdrApp: herdrApp),
     );
 
 /// Keeps the last answer of a check for [maxAge], as the Herdr app does,
-/// so that each menu does not cost a login shell. A failed check is not
-/// kept, and calls while one runs share it.
+/// so that each menu does not cost a login shell. A failed check (no
+/// installed ones) is not kept, and calls while one runs share it.
 class InstalledAgentsCache {
   InstalledAgentsCache({
     this.maxAge = const Duration(minutes: 1),
@@ -153,12 +278,12 @@ class InstalledAgentsCache {
   final Duration maxAge;
   final DateTime Function() _now;
 
-  Future<Set<AgentProgram>>? _running;
-  (DateTime, Set<AgentProgram>)? _kept;
+  Future<KnownAgents>? _running;
+  (DateTime, KnownAgents)? _kept;
 
   /// The kept answer while it is younger than [maxAge], else the answer of
-  /// [check], which is kept if it comes.
-  Future<Set<AgentProgram>> get(Future<Set<AgentProgram>> Function() check) {
+  /// [check], which is kept if it comes and its check did not fail.
+  Future<KnownAgents> get(Future<KnownAgents> Function() check) {
     if (_kept case (final at, final agents)
         when _now().difference(at) < maxAge) {
       return Future.value(agents);
@@ -166,7 +291,7 @@ class InstalledAgentsCache {
     if (_running case final running?) return running;
     return _running = check()
         .then((agents) {
-          _kept = (_now(), agents);
+          if (agents.installed != null) _kept = (_now(), agents);
           return agents;
         })
         .whenComplete(() => _running = null);

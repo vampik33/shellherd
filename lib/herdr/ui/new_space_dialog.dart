@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../agent_kind.dart';
+import '../installed_agents.dart';
 import 'new_agent_dialog.dart';
 
 /// What the user asked for in [newSpaceDialog].
@@ -11,7 +12,7 @@ typedef NewSpace = ({String name, String? folder, AgentProgram? agent});
 /// (see [agentOffer]; null: every agent). Null when the user cancels.
 Future<NewSpace?> newSpaceDialog(
   BuildContext context, {
-  required Future<Set<AgentProgram>?>? installed,
+  required Future<KnownAgents>? installed,
   required String pc,
 }) => showDialog<NewSpace>(
   context: context,
@@ -21,7 +22,7 @@ Future<NewSpace?> newSpaceDialog(
 class _NewSpaceDialog extends StatefulWidget {
   const _NewSpaceDialog(this.installed, this.pc);
 
-  final Future<Set<AgentProgram>?>? installed;
+  final Future<KnownAgents>? installed;
   final String pc;
 
   @override
@@ -46,10 +47,12 @@ class _NewSpaceDialogState extends State<_NewSpaceDialog> {
     _offer = checkingAgents;
     installed.then((found) {
       if (!mounted) return;
-      // The first one offered is chosen, as Claude Code was before.
+      // The first one offered is chosen, as Claude Code was before; none
+      // when the link's list could not be read, as its first agent can
+      // start otherwise than the built-in one offered in its place.
       setState(() {
         _offer = agentOffer(found, widget.pc);
-        _agent = _offer.agents.firstOrNull;
+        _agent = found.agents == null ? null : _offer.agents.firstOrNull;
       });
     });
   }

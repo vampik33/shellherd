@@ -274,6 +274,7 @@ Future<OpenLink> _openSshLink(
     ssh,
     timeout: timeout,
     cache: installed,
+    herdrApp: host.herdrKind == HerdrKind.herdrApp,
   );
   /// What [connect] gives at the socket path of [host]: set by hand, kept
   /// in [socketPaths], or found by [lookup].

@@ -1,8 +1,16 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:dartssh2/dartssh2.dart';
+// ignore: implementation_imports
+import 'package:dartssh2/src/ssh_channel.dart' show SSHChannel;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/agent_programs.dart';
 import 'package:shellherd/herdr/installed_agents.dart';
 
 void main() {
@@ -108,15 +116,19 @@ void main() {
       cache = InstalledAgentsCache(now: () => now);
     });
 
-    Future<Set<AgentProgram>> found() async {
+    final KnownAgents codex = (
+      agents: [AgentProgram.claude, AgentProgram.codex],
+      installed: {AgentProgram.codex},
+    );
+    Future<KnownAgents> found() async {
       checks++;
-      return {AgentProgram.codex};
+      return codex;
     }
 
     test('keeps an answer for a minute, then asks again', () async {
-      expect(await cache.get(found), {AgentProgram.codex});
+      expect(await cache.get(found), codex);
       now = now.add(const Duration(seconds: 59));
-      expect(await cache.get(found), {AgentProgram.codex});
+      expect(await cache.get(found), codex);
       expect(checks, 1);
       now = now.add(const Duration(seconds: 1));
       await cache.get(found);
@@ -128,7 +140,9 @@ void main() {
         cache.get(() async => throw const InstalledAgentsException('x')),
         throwsA(isA<InstalledAgentsException>()),
       );
-      expect(await cache.get(found), {AgentProgram.codex});
+      const KnownAgents failed = (agents: [AgentProgram.claude], installed: null);
+      expect(await cache.get(() async => failed), failed);
+      expect(await cache.get(found), codex);
       expect(checks, 1);
     });
 
@@ -278,4 +292,311 @@ void main() {
       }, skip: which(sh) == null ? '$sh is missing' : null);
     }
   });
+
+  group("the read of the Herdr app's programs.json in a shell", () {
+    late Directory home;
+    setUp(() async {
+      home = await Directory.systemTemp.createTemp("shellherd-table 'home");
+    });
+    tearDown(() => home.delete(recursive: true));
+
+    /// What [herdrAppProgramsCommand] prints, run by [outer] with [env],
+    /// with [sh] as `sh`.
+    Future<(String, int)> read(
+      Map<String, String> env, {
+      String outer = '/bin/sh',
+      String sh = '/bin/sh',
+    }) async {
+      final shims = await Directory('${home.path}/shims').create();
+      final link = Link('${shims.path}/sh');
+      if (link.existsSync()) link.deleteSync();
+      link.createSync(sh);
+      final r = await Process.run(
+        outer,
+        ['-c', herdrAppProgramsCommand],
+        environment: {
+          'HOME': home.path,
+          'PATH': '${shims.path}:/usr/bin:/bin',
+          ...env,
+        },
+        includeParentEnvironment: false,
+      );
+      return (r.stdout as String, r.exitCode);
+    }
+
+    File table(String dir) =>
+        File('$dir/programs.json')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{"in": "$dir"}');
+
+    test('none is nothing, and no error', () async {
+      expect(await read({}), ('', 0));
+    });
+
+    test("the Herdr app's folder: HERDR_APP_HOME, else XDG_CONFIG_HOME's, "
+        'else ~/.config, an empty variable counting as none', () async {
+      final config = table('${home.path}/.config/herdr-app');
+      final xdg = table('${home.path}/x dg/herdr-app');
+      final own = table('${home.path}/o\'wn');
+      expect((await read({})).$1, config.readAsStringSync());
+      expect(
+        (await read({'XDG_CONFIG_HOME': '', 'HERDR_APP_HOME': ''})).$1,
+        config.readAsStringSync(),
+      );
+      expect(
+        (await read({'XDG_CONFIG_HOME': '${home.path}/x dg'})).$1,
+        xdg.readAsStringSync(),
+      );
+      expect(
+        (await read({
+          'XDG_CONFIG_HOME': '${home.path}/x dg',
+          'HERDR_APP_HOME': own.parent.path,
+        })).$1,
+        own.readAsStringSync(),
+      );
+    });
+
+    test('a folder named programs.json is none', () async {
+      Directory('${home.path}/.config/herdr-app/programs.json')
+          .createSync(recursive: true);
+      expect(await read({}), ('', 0));
+    });
+
+    test('a file it cannot read exits non-zero', () async {
+      final f = File('${home.path}/.config/herdr-app/programs.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{}');
+      await Process.run('chmod', ['000', f.path]);
+      final (_, code) = await read({});
+      expect(code, isNot(0));
+    }, skip: Process.runSync('id', ['-u']).stdout.toString().trim() == '0'
+        ? 'root reads any file'
+        : null);
+
+    test('reads at most one byte over 64 KiB', () async {
+      File('${home.path}/.config/herdr-app/programs.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('x' * 100000);
+      expect((await read({})).$1, hasLength(64 * 1024 + 1));
+    });
+
+    for (final sh in ['/bin/dash', '/bin/bash', '/usr/bin/busybox']) {
+      test('the same with $sh as sh', () async {
+        final config = table('${home.path}/.config/herdr-app');
+        final xdg = table('${home.path}/x dg/herdr-app');
+        expect((await read({}, sh: sh)).$1, config.readAsStringSync());
+        expect(
+          (await read({'XDG_CONFIG_HOME': '${home.path}/x dg'}, sh: sh)).$1,
+          xdg.readAsStringSync(),
+        );
+        expect(
+          await read({'HERDR_APP_HOME': '${home.path}/none'}, sh: sh),
+          ('', 0),
+        );
+      }, skip: File(sh).existsSync() ? null : '$sh is missing');
+    }
+
+    test('the same when SSH runs the command in fish', () async {
+      final config = table('${home.path}/.config/herdr-app');
+      expect(
+        (await read({}, outer: '/usr/bin/fish')).$1,
+        config.readAsStringSync(),
+      );
+    }, skip: File('/usr/bin/fish').existsSync() ? null : 'fish is missing');
+
+    test("what it reads is the table's agents", () async {
+      File('${home.path}/.config/herdr-app/programs.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"programs": {"mine": {"run": ["mine"]}}}');
+      expect(
+        herdrAppAgents((await read({})).$1),
+        contains(const AgentProgram('mine', 'mine', ['mine'])),
+      );
+    });
+  });
+
+  test("a read of programs.json the link does not answer fails the check: "
+      'no table is made up, and no probe of added programs runs', () async {
+    final ssh = _SilentSsh();
+    final known = await sshKnownAgents(
+      ssh,
+      timeout: const Duration(milliseconds: 50),
+      herdrApp: true,
+    );
+    expect(known.agents, isNull);
+    expect(known.installed, isNull);
+    expect(ssh.execs, 2);
+  });
+
+  group("the Herdr app's agents in one round trip", () {
+    const mine = AgentProgram('mine', 'Mine', ['mine-agent', '--go']);
+    const table =
+        '{"programs": {"mine": {"name": "Mine", "run": ["mine-agent", "--go"]}}}';
+
+    Future<KnownAgents> known(_AnsweringSsh ssh) {
+      final known = sshKnownAgents(
+        ssh,
+        timeout: const Duration(seconds: 5),
+        herdrApp: true,
+      );
+      // Both execs open before either is answered.
+      expect(ssh.commands, hasLength(2));
+      expect(ssh.commands.where((c) => c.contains('programs.json')), hasLength(1));
+      return known;
+    }
+
+    test('the read and the check of the built-in programs start together; '
+        'with no file nothing more runs', () async {
+      final ssh = _AnsweringSsh(table: '', installed: {'codex', 'opencode'});
+      final k = await known(ssh);
+      expect(k.agents, builtInAgents);
+      expect(k.installed, {AgentProgram.codex, AgentProgram.opencode});
+      expect(ssh.commands, hasLength(2));
+    });
+
+    test('a program the file adds is checked after them, alone', () async {
+      final ssh = _AnsweringSsh(table: table, installed: {'codex', 'mine-agent'});
+      final k = await known(ssh);
+      expect(k.agents, contains(mine));
+      expect(k.installed, {AgentProgram.codex, mine});
+      expect(ssh.commands, hasLength(3));
+      expect(ssh.commands.last, contains("'mine-agent'"));
+      expect(ssh.commands.last, isNot(contains("'claude'")));
+    });
+
+    test('a file over 64 KiB leaves the list unread, and fails the check',
+        () async {
+      final ssh = _AnsweringSsh(
+        table: 'x' * (64 * 1024 + 1),
+        installed: {'codex'},
+      );
+      final k = await known(ssh);
+      expect(k.agents, isNull);
+      expect(k.installed, isNull);
+      expect(ssh.commands, hasLength(2));
+    });
+
+    test('a read that exits non-zero leaves the list unread, and fails the '
+        'check', () async {
+      final ssh = _AnsweringSsh(table: '', installed: {'codex'}, readCode: 1);
+      final k = await known(ssh);
+      expect(k.agents, isNull);
+      expect(k.installed, isNull);
+      expect(ssh.commands, hasLength(2));
+    });
+
+    test('a file of exactly 64 KiB is read', () async {
+      final json = '{"programs": {}}';
+      final ssh = _AnsweringSsh(
+        table: json + ' ' * (64 * 1024 - json.length),
+        installed: {'codex'},
+      );
+      final k = await known(ssh);
+      expect(k.agents, builtInAgents);
+      expect(k.installed, {AgentProgram.codex});
+    });
+
+    test('a failed check of the added programs fails the check', () async {
+      final ssh = _AnsweringSsh(
+        table: table,
+        installed: {'codex', 'mine-agent'},
+        failFrom: 3,
+      );
+      final k = await known(ssh);
+      expect(k.agents, contains(mine));
+      expect(k.installed, isNull);
+    });
+
+    test('a failed check of the built-in programs fails the check, with the '
+        "file's table and no more probes", () async {
+      final ssh = _AnsweringSsh(table: table, installed: {}, failFrom: 1);
+      final k = await known(ssh);
+      expect(k.agents, contains(mine));
+      expect(k.installed, isNull);
+      expect(ssh.commands, hasLength(2));
+    });
+  });
+}
+
+/// An SSH link that answers the read of programs.json with [table], and
+/// every installed check with the markers of [installed]; the check of the
+/// exec numbered [failFrom] or later (1-based, reads included) exits 1.
+class _AnsweringSsh extends Fake implements SSHClient {
+  _AnsweringSsh({
+    required this.table,
+    required this.installed,
+    this.failFrom,
+    this.readCode = 0,
+  });
+
+  final String table;
+
+  /// The exit code of the read of programs.json.
+  final int readCode;
+  final Set<String> installed;
+  final int? failFrom;
+  final commands = <String>[];
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) async {
+    commands.add(command);
+    final read = command.contains('programs.json');
+    final fails = !read && failFrom != null && commands.length >= failFrom!;
+    final out = read
+        ? table
+        : '${[for (final p in installed) 'herdr-has:$p\n'].join()}'
+              '\nherdr-check-complete\n';
+    // Answered later, so that the other exec opens first.
+    await Future<void>.value();
+    return _Session(utf8.encode(out), read ? readCode : (fails ? 1 : 0));
+  }
+}
+
+class _Session extends Fake implements SSHSession {
+  _Session(this._out, this.exitCode);
+
+  final List<int> _out;
+
+  @override
+  final int exitCode;
+
+  @override
+  Stream<Uint8List> get stdout => Stream.value(Uint8List.fromList(_out));
+
+  @override
+  // Drained, so that closing it completes.
+  StreamSink<Uint8List> get stdin =>
+      (StreamController<Uint8List>()..stream.listen(null)).sink;
+
+  @override
+  Future<void> get done => Future.value();
+
+  @override
+  SSHChannel get channel => _Channel();
+}
+
+class _Channel extends Fake implements SSHChannel {
+  @override
+  void destroy() {}
+}
+
+/// An SSH link whose execs never open.
+class _SilentSsh extends Fake implements SSHClient {
+  var execs = 0;
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) {
+    execs++;
+    return Completer<SSHSession>().future;
+  }
 }

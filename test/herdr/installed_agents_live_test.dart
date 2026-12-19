@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/agent_programs.dart';
 import 'package:shellherd/herdr/installed_agents.dart';
 
 import '../support/test_sshd.dart';
@@ -32,6 +33,16 @@ void main() {
     // Code as an alias, which the launcher could not run.
     File('${bin.path}/codex').writeAsStringSync('#!/bin/sh\n');
     await Process.run('chmod', ['755', '${bin.path}/codex']);
+    // An agent of the user's own in the Herdr app's programs.json, and a
+    // name of theirs for Codex.
+    File('${bin.path}/mine-agent').writeAsStringSync('#!/bin/sh\n');
+    await Process.run('chmod', ['755', '${bin.path}/mine-agent']);
+    File('${home.path}/.config/herdr-app/programs.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        '{"programs": {"mine": {"name": "Mine", "run": ["mine-agent", "--go"]},'
+        ' "codex": {"name": "Codex!"}}}',
+      );
     File('${home.path}/.bash_profile').writeAsStringSync(
       'export PATH="\$HOME/bin:\$PATH"\n. "\$HOME/.bashrc"\n',
     );
@@ -52,13 +63,38 @@ void main() {
     if (skip == null) await home.delete(recursive: true);
   });
 
-  test('finds programs and functions from the login and interactive '
-      'profiles, not aliases', skip: skip, () async {
+  test("herdr's agents: finds programs and functions from the login and "
+      'interactive profiles, not aliases', skip: skip, () async {
     final check = sshInstalledAgentsCheck(
       ssh!,
       timeout: const Duration(seconds: 15),
       cache: InstalledAgentsCache(),
+      herdrApp: false,
     );
-    expect(await check(), {AgentProgram.codex, AgentProgram.opencode});
+    final known = await check();
+    expect(known.agents, herdrAgents);
+    expect(known.installed, {AgentProgram.codex, AgentProgram.opencode});
+  });
+
+  test("the Herdr app's agents, with the user's programs.json over them",
+      skip: skip, () async {
+    final check = sshInstalledAgentsCheck(
+      ssh!,
+      timeout: const Duration(seconds: 15),
+      cache: InstalledAgentsCache(),
+      herdrApp: true,
+    );
+    const codex = AgentProgram('codex', 'Codex!', ['codex', '--no-daemon']);
+    const mine = AgentProgram('mine', 'Mine', ['mine-agent', '--go']);
+    final known = await check();
+    expect(known.agents, [
+      AgentProgram.claude,
+      codex,
+      // By key: after kiro, before omp, pig and qoder.
+      ...builtInAgents.skip(2).take(builtInAgents.length - 2 - 3),
+      mine,
+      ...builtInAgents.skip(builtInAgents.length - 3),
+    ]);
+    expect(known.installed, {codex, AgentProgram.opencode, mine});
   });
 }

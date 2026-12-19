@@ -61,8 +61,8 @@ abstract interface class PaneApi {
   });
 }
 
-/// What the lists ask of the server: spaces and Claude Code, Codex or
-/// OpenCode agents, made and ended. Nothing moves the focus on the PC.
+/// What the lists ask of the server: spaces and agents, made and ended.
+/// Nothing moves the focus on the PC.
 ///
 /// Errors are [HerdrException]s, and [HerdrAppException]s from the Herdr
 /// app's window.
@@ -77,9 +77,9 @@ abstract interface class PaneApi {
 /// answers before the agent runs, so a start follows the agent with
 /// `agent.get` until it takes input or waits on a question (a folder-trust
 /// one), and fails when it ends first. herdr starts an agent by its
-/// kind (`claude`, `codex`, `opencode`) with args after its program; the
-/// Herdr app runs an argv. Both come from `agentArgs`, which says why each
-/// program starts as it does. The Herdr app runs an agent in
+/// kind ([AgentProgram.key]) with the args after its program; the
+/// Herdr app runs an argv ([AgentProgram.run]). Each link has its table
+/// of agents (agent_programs.dart). The Herdr app runs an agent in
 /// the user's shell, which stays when the agent ends: a start there waits until herdr-core shows the agent,
 /// and one that ended at once fails ([HcSessionControl]).
 ///
@@ -117,34 +117,16 @@ abstract interface class SessionControl {
 }
 
 /// herdr's name for the [agent] started in [paneId]: herdr's kind of it
-/// (`claude-`, `codex-`, `opencode-`) and the pane id in the letters herdr takes
+/// (`claude-`, `codex-`, `agy-`) and the pane id in the letters herdr takes
 /// (a-z, 0-9, - and _, up to 32). Pane ids are unique among live panes, so
 /// the name is free.
 String herdrAgentName(String paneId, AgentProgram agent) {
   final name =
-      '${agent.name}-${paneId.toLowerCase().replaceAll(RegExp('[^a-z0-9_-]'), '-')}';
+      '${agent.key}-${paneId.toLowerCase().replaceAll(RegExp('[^a-z0-9_-]'), '-')}';
   return name.length > 32 ? name.substring(0, 32) : name;
 }
 
-/// The args [agent] starts with, after its program: herdr starts the
-/// program of its kind with them. Codex runs without its shared background
-/// server, as the Herdr app starts it: under it, herdr's hook would give the
-/// session to the server's pane, not the new one (herdr #4649), and in the
-/// Herdr app no terminal's pid would lead to the session's files
-/// (`codex_sessions.dart`). OpenCode runs on its shared background service,
-/// as herdr and the Herdr app start it: its TUI names the session it shows,
-/// to herdr's integration and in its OSC 7501 status records.
-List<String> agentArgs(AgentProgram agent) => switch (agent) {
-  AgentProgram.claude => const [],
-  AgentProgram.codex => const ['--no-daemon'],
-  AgentProgram.opencode => const [],
-};
-
-/// The command the Herdr app runs for [agent]: its program, named as
-/// herdr's kind, and [agentArgs].
-List<String> agentArgv(AgentProgram agent) => [agent.name, ...agentArgs(agent)];
-
-/// The argv herdr-core runs for [agent] ([agentArgv]) in a Herdr app space:
+/// The argv herdr-core runs for [agent] ([AgentProgram.run]) in a Herdr app space:
 /// the user's shell (`$SHELL`), with its login and interactive profiles,
 /// runs the agent and stays when it ends, as the Herdr app starts one on
 /// another machine (herdr-app remote_shell.rs `launch`, checked at
@@ -155,7 +137,7 @@ List<String> hcAgentArgv(AgentProgram agent) => [
   '-c',
   _hcLaunch,
   'sh',
-  ...agentArgv(agent),
+  ...agent.run,
 ];
 
 const _hcLaunch = r'''shell=${SHELL:-/bin/sh}
@@ -275,8 +257,8 @@ class HerdrSessionControl implements SessionControl {
         return await _client.agentStart(
           pane,
           name: name,
-          kind: agent.name,
-          args: agentArgs(agent),
+          kind: agent.key,
+          args: agent.run.sublist(1),
           ready: startDeadline,
         );
       } on HerdrApiException catch (e) {
@@ -419,7 +401,7 @@ class HcSessionControl implements SessionControl {
     final reply = await _app('space.new', {
       if (name.isNotEmpty) 'name': name,
       'folder': ?folder,
-      if (agent != null) 'argv': agentArgv(agent),
+      if (agent != null) 'argv': agent.run,
       'focus': false,
     });
     if (agent != null) await _follow(reply, agent);
@@ -484,7 +466,7 @@ class HcSessionControl implements SessionControl {
   /// kills that terminal, the shell left in it, and throws.
   Future<void> _follow(Map<String, Object?> reply, AgentProgram agent) async {
     if (reply['terminal'] case final String terminal) {
-      final ended = await _ended(terminal, agentArgv(agent).first);
+      final ended = await _ended(terminal, agent);
       if (ended == null) return;
       try {
         await _client.kill(terminal);
@@ -500,15 +482,18 @@ class HcSessionControl implements SessionControl {
   }
 
   /// Reads [terminal] until its agent runs. Returns null when it runs, or
-  /// when no verdict came; else what the terminal says of [program] (see
+  /// when no verdict came; else what the terminal says of [agent]'s program (see
   /// [_said]), which can be nothing.
-  Future<String?> _ended(String terminal, String program) async {
+  Future<String?> _ended(String terminal, AgentProgram agent) async {
     final waited = Stopwatch()..start();
     var failures = 0;
     while (true) {
       HcLaunch launch;
       try {
-        launch = hcAgentLaunch(await _client.terminal(terminal));
+        launch = hcAgentLaunch(
+          await _client.terminal(terminal),
+          run: agent.run,
+        );
         failures = 0;
       } on HerdrException catch (e) {
         // A gone terminal has ended; another failure says nothing.
@@ -523,7 +508,7 @@ class HcSessionControl implements SessionControl {
         case HcLaunch.running:
           return null;
         case HcLaunch.ended:
-          return _said(terminal, program);
+          return _said(terminal, agent.program);
         case HcLaunch.starting:
           if (waited.elapsed >= startDeadline) return null;
           await Future<void>.delayed(startPoll);
@@ -566,10 +551,15 @@ enum HcLaunch { starting, running, ended }
 /// never ran. Anything else in front, or a status the program reported,
 /// is the agent. Under fish, and in the plain `sh -c` the app runs for
 /// other shells, the wrapper stays in front while the agent runs, so there
-/// only a status or the deadline tells.
-HcLaunch hcAgentLaunch(HcTerminal t) {
+/// only a status or the deadline tells. The agent's own argv [run] in
+/// front is the agent whatever its shape, such as a `programs.json` entry
+/// of `[python3, -i]` (its program found on PATH or by a path), and so is
+/// the end of it, which a launcher such as `[env, python3, -i]` leaves in
+/// front once it replaced itself.
+HcLaunch hcAgentLaunch(HcTerminal t, {required List<String> run}) {
   if (!t.live) return HcLaunch.ended;
   if (t.status != null) return HcLaunch.running;
+  if (_isRun(t.foregroundArgv, run)) return HcLaunch.running;
   return switch (t.foregroundArgv) {
     null || [] => HcLaunch.starting,
     [_, '-i' || '-li'] => HcLaunch.ended,
@@ -578,6 +568,16 @@ HcLaunch hcAgentLaunch(HcTerminal t) {
       HcLaunch.starting,
     _ => HcLaunch.running,
   };
+}
+
+/// Whether [argv] is [run] as it was started, or the end of it: the same
+/// args, and the same program by its last path segment.
+bool _isRun(List<String>? argv, List<String> run) {
+  if (argv == null || argv.isEmpty || argv.length > run.length) return false;
+  final tail = run.sublist(run.length - argv.length);
+  String name(String path) => path.split('/').last;
+  return name(argv.first) == name(tail.first) &&
+      listEquals(argv.sublist(1), tail.sublist(1));
 }
 
 /// Keeps a copy of the session current over one link.

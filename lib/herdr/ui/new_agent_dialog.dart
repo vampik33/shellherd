@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../ui/palette.dart';
 import '../agent_kind.dart';
+import '../agent_programs.dart';
 import '../api/models.dart';
+import '../installed_agents.dart';
 
 /// What a picker of agents offers: the [agents] to choose from, a [note]
 /// under them, and whether the check of the installed ones still runs.
@@ -12,9 +14,10 @@ typedef AgentOffer = ({
   bool checking,
 });
 
-/// Every agent, where the link cannot tell which ones the PC can start.
+/// Every agent of the Herdr app's table, where the link cannot tell which
+/// ones the PC can start.
 const AgentOffer everyAgent = (
-  agents: AgentProgram.values,
+  agents: builtInAgents,
   note: null,
   checking: false,
 );
@@ -27,19 +30,30 @@ const AgentOffer checkingAgents = (
 );
 
 /// What to offer once the check of which agents [pc] can start answered
-/// with [found]: each one it found; every agent, with a note, when it
-/// failed (null), as starting a missing one fails visibly.
-AgentOffer agentOffer(Set<AgentProgram>? found, String pc) {
-  if (found == null) {
+/// with [known]: each one it found; every agent of the link, with a note,
+/// when it failed, as starting a missing one fails visibly (with no answer
+/// at all, or no list of the link's, the Herdr app's built-in ones).
+AgentOffer agentOffer(KnownAgents? known, String pc) {
+  final (agents: listed, :installed) =
+      known ?? (agents: builtInAgents, installed: null);
+  final all = listed ?? builtInAgents;
+  if (listed == null) {
     return (
-      agents: AgentProgram.values,
+      agents: all,
+      note: 'Could not read the agent list',
+      checking: false,
+    );
+  }
+  if (installed == null) {
+    return (
+      agents: all,
       note: 'Could not check installed agents',
       checking: false,
     );
   }
   final agents = [
-    for (final a in AgentProgram.values)
-      if (found.contains(a)) a,
+    for (final a in all)
+      if (installed.contains(a)) a,
   ];
   return (
     agents: agents,
@@ -52,7 +66,7 @@ AgentOffer agentOffer(Set<AgentProgram>? found, String pc) {
 /// (see [agentOffer]; null: every agent); null when the user cancels.
 Future<AgentProgram?> pickAgentDialog(
   BuildContext context, {
-  required Future<Set<AgentProgram>?>? installed,
+  required Future<KnownAgents>? installed,
   required String pc,
 }) => showDialog<AgentProgram>(
   context: context,
