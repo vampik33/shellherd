@@ -18,6 +18,7 @@ import 'package:shellherd/herdr/transcript/transcript.dart';
 
 import '../support/opencode_stub.dart';
 import '../support/poll.dart';
+import '../support/proc.dart';
 
 void main() {
   final available =
@@ -182,7 +183,7 @@ void main() {
         within: const Duration(seconds: 10),
       );
       await eventually(
-        () async => !_running(profile.path),
+        () async => !runningWith(profile.path),
         'no process of the profile left',
         within: const Duration(seconds: 10),
       );
@@ -232,21 +233,3 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
 log.write("ended\\n")
 ''';
-
-/// Whether a process of this user runs with [marker] in its environment,
-/// as one started with the throwaway profile does.
-bool _running(String marker) {
-  for (final dir in Directory('/proc').listSync()) {
-    if (int.tryParse(dir.uri.pathSegments.where((s) => s.isNotEmpty).last) ==
-        null) {
-      continue;
-    }
-    try {
-      final environ = File('${dir.path}/environ').readAsStringSync();
-      if (environ.contains(marker)) return true;
-    } on FileSystemException {
-      // Another user's, or gone.
-    }
-  }
-  return false;
-}

@@ -74,14 +74,15 @@ shellherd is an independent project and is not affiliated with herdr.
   yourself needs that flag too, or
   `daemon_auto_start = false` under `[features]` in Codex's
   `config.toml` (it takes effect once no Codex server runs).
-- The app starts OpenCode as `opencode --standalone`, with a server of
-  its own instead of its background service, which needs OpenCode 2.2.0
-  or newer. OpenCode's chat reads the session through `opencode` itself,
-  found on the PATH of SSH commands or in `~/.opencode/bin`: each read
-  takes the computer about a second, every few seconds while the agent
-  works. The chat learns of a session once it runs: after `/new`, or after
-  you switch to an older session that is idle, it shows the session
-  before until your next prompt there.
+- The app starts OpenCode as plain `opencode`, on its background
+  service, as herdr and the Herdr app do. OpenCode's chat needs OpenCode
+  2.2.0 or newer and reads the session through `opencode` itself, found
+  on the PATH of SSH commands or in `~/.opencode/bin`, on a server of
+  its own that leaves the background service alone: each read takes the
+  computer about a second, every few seconds while the agent works. The
+  chat learns of a session once it runs: after `/new`, or after you
+  switch to an older session that is idle, it shows the session before
+  until your next prompt there.
 - Optional: `mosh-server` for mosh terminals, Tailscale for Tailscale SSH.
 
 ## Install

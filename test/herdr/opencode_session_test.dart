@@ -556,6 +556,35 @@ void main() {
       await until(() => texts().last == 'm5', 'the read over the new link');
     });
 
+    test('a message read before that no longer reads stays as it was, '
+        'with the pages loaded before it', () async {
+      server.add('m5');
+      stream.running = true;
+      await until(() => texts().isNotEmpty, 'the first page');
+      await stream.loadEarlier();
+      expect(texts(), ['m0', 'm1', 'm2', 'm3', 'm4', 'm5']);
+      server.messages[5].remove('id');
+      server.add('m6');
+      status = AgentStatus.working;
+      changed();
+      await until(() => texts().last == 'm6', 'the new message');
+      expect(texts(), ['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6']);
+    });
+
+    test('more messages gone than left out starts over', () async {
+      server.add('m5');
+      stream.running = true;
+      await until(() => texts().isNotEmpty, 'the first page');
+      await stream.loadEarlier();
+      server.add('m6');
+      server.messages[5].remove('id');
+      server.messages.removeAt(4);
+      status = AgentStatus.working;
+      changed();
+      await until(() => texts().last == 'm6', 'the new message');
+      expect(texts(), ['m3', 'm6']);
+    });
+
     test('a full page with a message left out keeps the cursor', () async {
       server.messages.insert(3, {'type': 'user', 'text': 'no id'});
       stream.running = true;

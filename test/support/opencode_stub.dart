@@ -20,6 +20,10 @@ class OpenCodeStub {
   /// The requests' tool names, for a test to wait on.
   final requests = <List<String>>[];
 
+  /// While set and not complete, each reply waits for it: a turn stays
+  /// working until the test lets it go on.
+  Completer<void>? hold;
+
   int get port => _server.port;
 
   /// A provider `stub` with the model `coder`, at this endpoint, as
@@ -65,6 +69,7 @@ class OpenCodeStub {
         if (t case {'function': {'name': final String name}}) name,
     ];
     requests.add(offered);
+    await hold?.future;
     final afterResult = messages.isNotEmpty &&
         messages.last is Map &&
         (messages.last as Map)['role'] == 'tool';

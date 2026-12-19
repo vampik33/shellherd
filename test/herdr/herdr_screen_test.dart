@@ -1060,7 +1060,7 @@ void main() {
       await until(tester, () => herdr.changes.length == 2, 'two changes');
       expect(herdr.changes.last.$1, 'agent.start');
       expect(herdr.changes.last.$2['kind'], 'opencode');
-      expect(herdr.changes.last.$2['args'], ['--standalone']);
+      expect(herdr.changes.last.$2, isNot(contains('args')));
       await untilGone(tester, find.byType(LinearProgressIndicator));
       await close(tester);
     });
