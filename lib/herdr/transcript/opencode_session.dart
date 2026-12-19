@@ -21,7 +21,8 @@
 /// a message read again replaces the one before. Scrolling up loads the
 /// pages before. A page that shares no message with those read, or lacks
 /// one that should be in its range (OpenCode's undo removes them), starts
-/// the chat over from the newest page. A read on its way when the agent
+/// the chat over from the newest page; a message the page left out, as it
+/// did not read, may be one of those, and up to that many stay as read. A read on its way when the agent
 /// stops, or when the chat leaves the screen (Android may freeze the app
 /// then), is dropped: one started after it counts.
 library;
@@ -569,7 +570,8 @@ class OpenCodeStream implements ChatFeed {
 
   /// Whether the newest [page] goes on from what was read: it
   /// shares a message with it, or brings all that is new; and it has each
-  /// message read that falls in its range.
+  /// message read that falls in its range, but as many as it left out:
+  /// those may be them, now unreadable, and stay as they were read.
   bool _fits(OpenCodePage page, int limit) {
     final messages = page.messages;
     final newest = _newest;
@@ -578,7 +580,10 @@ class OpenCodeStream implements ChatFeed {
     final shares = ids.any(_json.containsKey);
     if (!shares && page.sent >= limit) return false;
     final from = messages.last.id;
-    return _json.keys.every((id) => id.compareTo(from) < 0 || ids.contains(id));
+    final missing = _json.keys.where(
+      (id) => id.compareTo(from) >= 0 && !ids.contains(id),
+    );
+    return missing.length <= page.sent - messages.length;
   }
 
   void _startOver(OpenCodePage page, int limit) {
