@@ -2,7 +2,8 @@
 ///
 /// The agents to ask about are the link's table (agent_programs.dart):
 /// herdr's kinds, or the Herdr app's agents with the user's
-/// `programs.json` over them, read from the PC first ([sshKnownAgents]).
+/// `programs.json` over them, read from the PC beside the check of the
+/// built-in ones ([sshKnownAgents]).
 /// An agent counts as installed when the program its argv starts is.
 ///
 /// A port of the Herdr app's check (herdr-app src/remote_shell.rs `check`
@@ -117,7 +118,20 @@ Future<Set<AgentProgram>> sshInstalledAgents(
   List<AgentProgram> agents, {
   required Duration timeout,
 }) async {
-  final names = {for (final a in agents) a.program}.toList();
+  final found = await _sshInstalledPrograms(
+    ssh,
+    {for (final a in agents) a.program}.toList(),
+    timeout: timeout,
+  );
+  return agents.where((a) => found.contains(a.program)).toSet();
+}
+
+/// Which of the programs [names] the PC has (see [sshInstalledAgents]).
+Future<Set<String>> _sshInstalledPrograms(
+  SSHClient ssh,
+  List<String> names, {
+  required Duration timeout,
+}) async {
   final String out;
   final int? code;
   try {
@@ -135,8 +149,7 @@ Future<Set<AgentProgram>> sshInstalledAgents(
   } on SSHError catch (e) {
     throw InstalledAgentsException('the link to the PC failed: $e');
   }
-  final found = parseInstalledPrograms(names, out, code);
-  return agents.where((a) => found.contains(a.program)).toSet();
+  return parseInstalledPrograms(names, out, code);
 }
 
 /// The largest `programs.json` the phone reads; a bigger one counts as
@@ -186,24 +199,63 @@ Future<List<AgentProgram>?> sshHerdrAppAgents(
 }
 
 /// The agents of a link over [ssh] and which the PC can start: the Herdr
-/// app's with [herdrApp], else herdr's. A read of `programs.json` that
-/// failed fails the check, with the built-in agents, so that the cache
-/// keeps no table the PC did not give.
+/// app's with [herdrApp], else herdr's.
+///
+/// For the Herdr app, the read of `programs.json` and the check of the
+/// built-in agents' programs run at once, on two channels, so a menu costs
+/// one round trip; only the programs the user's file adds are checked
+/// after them. A read of `programs.json` that failed fails the check, with
+/// the built-in agents, so that the cache keeps no table the PC did not
+/// give.
 Future<KnownAgents> sshKnownAgents(
   SSHClient ssh, {
   required Duration timeout,
   required bool herdrApp,
 }) async {
-  final agents = herdrApp
-      ? await sshHerdrAppAgents(ssh, timeout: timeout)
-      : herdrAgents;
-  if (agents == null) return (agents: builtInAgents, installed: null);
-  try {
-    final installed = await sshInstalledAgents(ssh, agents, timeout: timeout);
-    return (agents: agents, installed: installed);
-  } on InstalledAgentsException {
-    return (agents: agents, installed: null);
+  if (!herdrApp) {
+    try {
+      final installed = await sshInstalledAgents(
+        ssh,
+        herdrAgents,
+        timeout: timeout,
+      );
+      return (agents: herdrAgents, installed: installed);
+    } on InstalledAgentsException {
+      return (agents: herdrAgents, installed: null);
+    }
   }
+  final builtIn = {for (final a in builtInAgents) a.program};
+  final tableRead = sshHerdrAppAgents(ssh, timeout: timeout);
+  final builtInCheck = _sshInstalledPrograms(
+    ssh,
+    builtIn.toList(),
+    timeout: timeout,
+  ).then<Set<String>?>((found) => found).catchError(
+    (Object _) => null,
+    test: (e) => e is InstalledAgentsException,
+  );
+  // Both run to their end; the first unexpected error is rethrown.
+  await Future.wait([tableRead, builtInCheck]);
+  final agents = await tableRead;
+  if (agents == null) return (agents: builtInAgents, installed: null);
+  var found = await builtInCheck;
+  final extra = {for (final a in agents) a.program}.difference(builtIn);
+  if (found != null && extra.isNotEmpty) {
+    try {
+      found = {
+        ...found,
+        ...await _sshInstalledPrograms(ssh, extra.toList(), timeout: timeout),
+      };
+    } on InstalledAgentsException {
+      found = null;
+    }
+  }
+  return (
+    agents: agents,
+    installed: found == null
+        ? null
+        : {for (final a in agents) if (found.contains(a.program)) a},
+  );
 }
 
 /// The check of a link over [ssh] (see [sshKnownAgents]), whose answers

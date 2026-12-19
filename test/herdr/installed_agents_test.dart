@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+// ignore: implementation_imports
+import 'package:dartssh2/src/ssh_channel.dart' show SSHChannel;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
@@ -401,7 +405,7 @@ void main() {
   });
 
   test("a read of programs.json the link does not answer fails the check: "
-      'no table is made up, and no probe runs', () async {
+      'no table is made up, and no probe of added programs runs', () async {
     final ssh = _SilentSsh();
     final known = await sshKnownAgents(
       ssh,
@@ -410,8 +414,124 @@ void main() {
     );
     expect(known.agents, builtInAgents);
     expect(known.installed, isNull);
-    expect(ssh.execs, 1);
+    expect(ssh.execs, 2);
   });
+
+  group("the Herdr app's agents in one round trip", () {
+    const mine = AgentProgram('mine', 'Mine', ['mine-agent', '--go']);
+    const table =
+        '{"programs": {"mine": {"name": "Mine", "run": ["mine-agent", "--go"]}}}';
+
+    Future<KnownAgents> known(_AnsweringSsh ssh) {
+      final known = sshKnownAgents(
+        ssh,
+        timeout: const Duration(seconds: 5),
+        herdrApp: true,
+      );
+      // Both execs open before either is answered.
+      expect(ssh.commands, hasLength(2));
+      expect(ssh.commands.where((c) => c.contains('programs.json')), hasLength(1));
+      return known;
+    }
+
+    test('the read and the check of the built-in programs start together; '
+        'with no file nothing more runs', () async {
+      final ssh = _AnsweringSsh(table: '', installed: {'codex', 'opencode'});
+      final k = await known(ssh);
+      expect(k.agents, builtInAgents);
+      expect(k.installed, {AgentProgram.codex, AgentProgram.opencode});
+      expect(ssh.commands, hasLength(2));
+    });
+
+    test('a program the file adds is checked after them, alone', () async {
+      final ssh = _AnsweringSsh(table: table, installed: {'codex', 'mine-agent'});
+      final k = await known(ssh);
+      expect(k.agents, contains(mine));
+      expect(k.installed, {AgentProgram.codex, mine});
+      expect(ssh.commands, hasLength(3));
+      expect(ssh.commands.last, contains("'mine-agent'"));
+      expect(ssh.commands.last, isNot(contains("'claude'")));
+    });
+
+    test('a failed check of the added programs fails the check', () async {
+      final ssh = _AnsweringSsh(
+        table: table,
+        installed: {'codex', 'mine-agent'},
+        failFrom: 3,
+      );
+      final k = await known(ssh);
+      expect(k.agents, contains(mine));
+      expect(k.installed, isNull);
+    });
+
+    test('a failed check of the built-in programs fails the check, with the '
+        "file's table and no more probes", () async {
+      final ssh = _AnsweringSsh(table: table, installed: {}, failFrom: 1);
+      final k = await known(ssh);
+      expect(k.agents, contains(mine));
+      expect(k.installed, isNull);
+      expect(ssh.commands, hasLength(2));
+    });
+  });
+}
+
+/// An SSH link that answers the read of programs.json with [table], and
+/// every installed check with the markers of [installed]; the check of the
+/// exec numbered [failFrom] or later (1-based, reads included) exits 1.
+class _AnsweringSsh extends Fake implements SSHClient {
+  _AnsweringSsh({required this.table, required this.installed, this.failFrom});
+
+  final String table;
+  final Set<String> installed;
+  final int? failFrom;
+  final commands = <String>[];
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) async {
+    commands.add(command);
+    final read = command.contains('programs.json');
+    final fails = !read && failFrom != null && commands.length >= failFrom!;
+    final out = read
+        ? table
+        : '${[for (final p in installed) 'herdr-has:$p\n'].join()}'
+              '\nherdr-check-complete\n';
+    // Answered later, so that the other exec opens first.
+    await Future<void>.value();
+    return _Session(utf8.encode(out), fails ? 1 : 0);
+  }
+}
+
+class _Session extends Fake implements SSHSession {
+  _Session(this._out, this.exitCode);
+
+  final List<int> _out;
+
+  @override
+  final int exitCode;
+
+  @override
+  Stream<Uint8List> get stdout => Stream.value(Uint8List.fromList(_out));
+
+  @override
+  // Drained, so that closing it completes.
+  StreamSink<Uint8List> get stdin =>
+      (StreamController<Uint8List>()..stream.listen(null)).sink;
+
+  @override
+  Future<void> get done => Future.value();
+
+  @override
+  SSHChannel get channel => _Channel();
+}
+
+class _Channel extends Fake implements SSHChannel {
+  @override
+  void destroy() {}
 }
 
 /// An SSH link whose execs never open.
