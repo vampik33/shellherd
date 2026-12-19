@@ -417,6 +417,34 @@ void main() {
       expect(texts(), ['m1', 'm2', 'm3']);
     });
 
+    test('an empty refresh clears chat history and the cursor', () async {
+      stream.running = true;
+      await until(() => stream.live.value, 'the first page');
+      expect(texts(), ['m2', 'm3', 'm4']);
+      expect(stream.view.value.startsCut, isTrue);
+
+      stream.running = false;
+      server.messages.clear();
+      stream.running = true;
+      await until(() => stream.live.value, 'the refreshed page');
+      expect(texts(), isEmpty);
+      expect(stream.view.value.startsCut, isFalse);
+      expect(stream.view.value.earlier, EarlierLoad.none);
+    });
+
+    test('a refresh with only unreadable records keeps the chat', () async {
+      stream.running = true;
+      await until(() => stream.live.value, 'the first page');
+      stream.running = false;
+      for (final message in server.messages) {
+        message.remove('id');
+      }
+      stream.running = true;
+      await until(() => stream.live.value, 'the refreshed page');
+      expect(texts(), ['m2', 'm3', 'm4']);
+      expect(stream.view.value.startsCut, isTrue);
+    });
+
     test('earlier pages go in front, the keys of those shown stay, until '
         'the start', () async {
       server.add('m5');

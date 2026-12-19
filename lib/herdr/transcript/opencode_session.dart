@@ -573,6 +573,9 @@ class OpenCodeStream implements ChatFeed {
   /// message read that falls in its range, but as many as it left out:
   /// those may be them, now unreadable, and stay as they were read.
   bool _fits(OpenCodePage page, int limit) {
+    // A genuinely empty newest page supersedes all cached history. A page
+    // of unreadable records is not evidence that the conversation vanished.
+    if (page.sent == 0) return false;
     final messages = page.messages;
     final newest = _newest;
     if (newest == null || messages.isEmpty) return messages.isEmpty;
