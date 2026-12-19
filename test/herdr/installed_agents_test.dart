@@ -412,7 +412,7 @@ void main() {
       timeout: const Duration(milliseconds: 50),
       herdrApp: true,
     );
-    expect(known.agents, builtInAgents);
+    expect(known.agents, isNull);
     expect(known.installed, isNull);
     expect(ssh.execs, 2);
   });

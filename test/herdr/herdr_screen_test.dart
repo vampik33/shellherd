@@ -1163,6 +1163,7 @@ void main() {
       Future<KnownAgents> codex() async => found({AgentProgram.codex});
       Future<KnownAgents> failed() async =>
           (agents: herdrAgents, installed: null);
+      Future<KnownAgents> unread() async => (agents: null, installed: null);
 
       Finder option(String label) => pickerOption(label);
 
@@ -1375,6 +1376,34 @@ void main() {
         await until(tester, () => herdr.changes.length == 2, 'two changes');
         expect(herdr.changes.last.$2['kind'], 'opencode');
         await untilGone(tester, find.byType(LinearProgressIndicator));
+        await close(tester);
+      });
+
+      testWidgets('with no list of agents, a new space says so, and starts '
+          'none unless one is chosen', (tester) async {
+        checks([unread]);
+        final herdr = await livePhone(tester);
+        await openNewSpace(tester);
+        await untilFound(tester, find.text('Could not read the agent list'));
+        expect(find.text('Could not check installed agents'), findsNothing);
+        expect(find.text('Claude Code'), findsNothing);
+        await tester.tap(find.text('Create'));
+        await until(tester, () => herdr.changes.isNotEmpty, 'a change');
+        await untilGone(tester, find.byType(LinearProgressIndicator));
+        expect(changed(herdr), ['workspace.create false']);
+        await close(tester);
+      });
+
+      testWidgets('with no list of agents, the picker offers the built-in '
+          'ones, and says so', (tester) async {
+        checks([unread]);
+        await livePhone(tester);
+        await openPicker(tester);
+        await untilFound(tester, find.text('Could not read the agent list'));
+        for (final a in builtInAgents) {
+          expect(option(a.label), findsOneWidget);
+        }
+        await dismiss(tester);
         await close(tester);
       });
     });

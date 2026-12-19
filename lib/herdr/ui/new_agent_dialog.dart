@@ -32,10 +32,18 @@ const AgentOffer checkingAgents = (
 /// What to offer once the check of which agents [pc] can start answered
 /// with [known]: each one it found; every agent of the link, with a note,
 /// when it failed, as starting a missing one fails visibly (with no answer
-/// at all, the Herdr app's).
+/// at all, or no list of the link's, the Herdr app's built-in ones).
 AgentOffer agentOffer(KnownAgents? known, String pc) {
-  final (agents: all, :installed) =
+  final (agents: listed, :installed) =
       known ?? (agents: builtInAgents, installed: null);
+  final all = listed ?? builtInAgents;
+  if (listed == null) {
+    return (
+      agents: all,
+      note: 'Could not read the agent list',
+      checking: false,
+    );
+  }
   if (installed == null) {
     return (
       agents: all,

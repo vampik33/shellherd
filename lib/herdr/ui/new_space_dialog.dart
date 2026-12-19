@@ -47,10 +47,12 @@ class _NewSpaceDialogState extends State<_NewSpaceDialog> {
     _offer = checkingAgents;
     installed.then((found) {
       if (!mounted) return;
-      // The first one offered is chosen, as Claude Code was before.
+      // The first one offered is chosen, as Claude Code was before; none
+      // when the link's list could not be read, as its first agent can
+      // start otherwise than the built-in one offered in its place.
       setState(() {
         _offer = agentOffer(found, widget.pc);
-        _agent = _offer.agents.firstOrNull;
+        _agent = found.agents == null ? null : _offer.agents.firstOrNull;
       });
     });
   }

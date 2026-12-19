@@ -33,9 +33,10 @@ import 'agent_kind.dart';
 import 'agent_programs.dart';
 import 'server_api.dart' show hcAgentArgv;
 
-/// The agents a link offers, in the order of its menus, and the ones of
-/// them the PC can start: null when the check failed.
-typedef KnownAgents = ({List<AgentProgram> agents, Set<AgentProgram>? installed});
+/// The agents a link offers, in the order of its menus (null when the
+/// list could not be read: the Herdr app's `programs.json`), and the ones
+/// of them the PC can start: null when the check failed.
+typedef KnownAgents = ({List<AgentProgram>? agents, Set<AgentProgram>? installed});
 
 /// Gives the [KnownAgents] of a link. A failed check is no error: a dialog
 /// that shows the answer listens a frame later, in another error zone,
@@ -205,8 +206,7 @@ Future<List<AgentProgram>?> sshHerdrAppAgents(
 /// built-in agents' programs run at once, on two channels, so a menu costs
 /// one round trip; only the programs the user's file adds are checked
 /// after them. A read of `programs.json` that failed fails the check, with
-/// the built-in agents, so that the cache keeps no table the PC did not
-/// give.
+/// no agents, so that the cache keeps no table the PC did not give.
 Future<KnownAgents> sshKnownAgents(
   SSHClient ssh, {
   required Duration timeout,
@@ -228,7 +228,7 @@ Future<KnownAgents> sshKnownAgents(
   // Both run to their end; the first unexpected error is rethrown.
   await Future.wait([tableRead, builtInCheck]);
   final agents = await tableRead;
-  if (agents == null) return (agents: builtInAgents, installed: null);
+  if (agents == null) return (agents: null, installed: null);
   var found = await builtInCheck;
   final extra = {for (final a in agents) a.program}.difference(builtIn);
   if (found != null && extra.isNotEmpty) {
