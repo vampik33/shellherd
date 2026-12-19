@@ -184,16 +184,21 @@ void main() {
       "missing'command;false",
     ];
 
-    /// Runs the check as the PC would, with [sh] as `sh` and [shell] as
-    /// the login shell, in a session of its own (no terminal).
-    Future<Set<String>> check(String? shell, {String sh = '/bin/sh'}) async {
+    /// Runs the check as the PC would: [outer], the shell SSH runs the
+    /// command in, with [sh] as `sh` and [shell] as the user's `$SHELL`,
+    /// in a session of its own (no terminal).
+    Future<Set<String>> check(
+      String? shell, {
+      String sh = '/bin/sh',
+      String outer = '/bin/sh',
+    }) async {
       final shims = await Directory('${home.path}/shims').create();
       final link = Link('${shims.path}/sh');
       if (link.existsSync()) link.deleteSync();
       link.createSync(sh);
       final r = await Process.run(
         'setsid',
-        ['/bin/sh', '-c', installedProgramsCommand(asked)],
+        [outer, '-c', installedProgramsCommand(asked)],
         environment: {
           'HOME': home.path,
           'ZDOTDIR': home.path,
@@ -241,6 +246,25 @@ void main() {
           0,
         ),
         {'sh'},
+      );
+    });
+
+    for (final outer in ['/usr/bin/fish', '/bin/dash', '/bin/bash']) {
+      test('the same answer when SSH runs the command in $outer', () async {
+        expect(
+          await check('/bin/bash', outer: outer),
+          {'fixture_agent', 'fixture_function'},
+        );
+      }, skip: which(outer) == null ? '$outer is missing' : null);
+    }
+
+    test('a greeting on stdout beyond the cap fails the check', () async {
+      File('${home.path}/.bashrc').writeAsStringSync(
+        'case \$- in *i*) head -c 70000 /dev/zero | tr "\\0" x;; esac\n',
+      );
+      await expectLater(
+        check('/bin/bash'),
+        throwsA(isA<InstalledAgentsException>()),
       );
     });
 

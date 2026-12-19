@@ -90,14 +90,6 @@ class _HerdrScreenState extends State<HerdrScreen> {
   /// A change of spaces or agents is on its way; no other starts.
   var _busy = false;
 
-  /// The agents the menus of the spaces offer: the ones the PC can start,
-  /// every one where that is not known, none while the check runs.
-  List<AgentProgram> _menuAgents = const [];
-
-  /// Identifies the latest check of [_checkInstalled]: an older one that
-  /// answers later changes nothing.
-  var _installedRun = 0;
-
   @override
   void initState() {
     super.initState();
@@ -105,49 +97,23 @@ class _HerdrScreenState extends State<HerdrScreen> {
     if (widget.snapshots case final store?) {
       _saver = SnapshotSaver(store, widget.host, _link);
     }
-    _link.state.addListener(_onLinkState);
     _link.connect();
     _pane = widget.openPane;
   }
 
-  /// A live link asks which agents the PC can start, for the menus.
-  void _onLinkState() {
-    if (_link.state.value is LinkLive) _checkInstalled();
-  }
-
-  /// Asks which agents the PC can start (the link keeps an answer for a
-  /// minute) and offers them in the menus once it answers. Gives null
-  /// where the link cannot tell (every agent); its answer is null when the
-  /// check failed, so that no error reaches a dialog that listens later.
-  Future<Set<AgentProgram>?>? _checkInstalled() {
-    final run = ++_installedRun;
-    final check = _link.installedAgents;
-    if (check == null) {
-      setState(() => _menuAgents = AgentProgram.values);
-      return null;
-    }
-    void offer(List<AgentProgram> agents) {
-      if (mounted && run == _installedRun) {
-        setState(() => _menuAgents = agents);
-      }
-    }
-
-    return check().then<Set<AgentProgram>?>(
-      (found) {
-        offer([
-          for (final a in AgentProgram.values)
-            if (found.contains(a)) a,
-        ]);
-        return found;
-      },
-      onError: (Object e) {
-        // dartssh2's errors are no Exceptions; an Error is a bug.
-        if (e is Error) throw e;
-        offer(AgentProgram.values);
-        return null;
-      },
-    );
-  }
+  /// Asks which agents the PC can start, for a dialog that is opening (the
+  /// link keeps an answer for a minute). Null where the link cannot tell
+  /// (every agent); its answer is null when the check failed, so that no
+  /// error reaches the dialog, which listens a frame later.
+  Future<Set<AgentProgram>?>? _checkInstalled() =>
+      _link.installedAgents?.call().then<Set<AgentProgram>?>(
+        (found) => found,
+        onError: (Object e) {
+          // dartssh2's errors are no Exceptions; an Error is a bug.
+          if (e is Error) throw e;
+          return null;
+        },
+      );
 
   @override
   void dispose() {
@@ -155,7 +121,6 @@ class _HerdrScreenState extends State<HerdrScreen> {
       draft.dispose();
     }
     _saver?.dispose();
-    _link.state.removeListener(_onLinkState);
     _link.dispose();
     super.dispose();
   }
@@ -373,11 +338,10 @@ class _HerdrScreenState extends State<HerdrScreen> {
     final spaces = control.canChangeSpaces;
     return ListActions(
       newSpace: spaces ? _newSpace : null,
-      newAgent: _newAgent,
+      newAgent: _newAgentIn,
       closeSpace: spaces ? _closeSpace : null,
       closeAgent: (a) => _closeAgent(a.paneId, a.displayName),
       pinAgent: control.canPin ? _pinAgent : null,
-      agents: _menuAgents,
     );
   }
 
@@ -430,6 +394,22 @@ class _HerdrScreenState extends State<HerdrScreen> {
     final space = await pickSpaceDialog(context, agent, spaces());
     if (space == null || !mounted) return;
     if (!spaces().any((w) => w.id == space.id)) {
+      _say('${space.label} is gone. ${agent.label} did not start.');
+      return;
+    }
+    await _newAgent(space, agent);
+  }
+
+  /// Asks for the agent and starts it in [space], from the space's menu.
+  Future<void> _newAgentIn(Workspace space) async {
+    final agent = await pickAgentDialog(
+      context,
+      installed: _checkInstalled(),
+      pc: widget.host.label,
+    );
+    if (agent == null || !mounted) return;
+    final spaces = _link.snapshot.value?.workspaces ?? const <Workspace>[];
+    if (!spaces.any((w) => w.id == space.id)) {
       _say('${space.label} is gone. ${agent.label} did not start.');
       return;
     }

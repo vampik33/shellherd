@@ -201,6 +201,17 @@ void main() {
     await tester.pump();
   }
 
+  /// Picks [agent] in the open new-agent picker, once it offers it.
+  Future<void> chooseInPicker(WidgetTester tester, String agent) async {
+    final option = find.descendant(
+      of: find.byType(SimpleDialog),
+      matching: find.text(agent),
+    );
+    await untilFound(tester, option);
+    await tester.tap(option);
+    await tester.pump();
+  }
+
   /// Presses [action] in the confirm dialog.
   Future<void> confirm(WidgetTester tester, String action) async {
     final button = find.widgetWithText(FilledButton, action);
@@ -1100,7 +1111,8 @@ void main() {
       final herdr = await livePhone(tester);
       await tester.tap(nav('spaces'));
       await tester.pump();
-      await pick(tester, 'notes', 'New Claude Code agent');
+      await pick(tester, 'notes', 'New agent…');
+      await chooseInPicker(tester, 'Claude Code');
       await until(tester, () => herdr.changes.length == 2, 'two changes');
       expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
       expect(herdr.changes.last.$2['kind'], 'claude');
@@ -1111,7 +1123,8 @@ void main() {
       final herdr = await livePhone(tester);
       await tester.tap(nav('spaces'));
       await tester.pump();
-      await pick(tester, 'notes', 'New Codex agent');
+      await pick(tester, 'notes', 'New agent…');
+      await chooseInPicker(tester, 'Codex');
       await until(tester, () => herdr.changes.length == 2, 'two changes');
       expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
       expect(herdr.changes.last.$2['kind'], 'codex');
@@ -1122,7 +1135,8 @@ void main() {
       final herdr = await livePhone(tester);
       await tester.tap(nav('spaces'));
       await tester.pump();
-      await pick(tester, 'notes', 'New OpenCode agent');
+      await pick(tester, 'notes', 'New agent…');
+      await chooseInPicker(tester, 'OpenCode');
       await until(tester, () => herdr.changes.length == 2, 'two changes');
       expect(changed(herdr), ['tab.create w2', 'agent.start w9:p1']);
       expect(herdr.changes.last.$2['kind'], 'opencode');
@@ -1214,12 +1228,6 @@ void main() {
           expect(option(a.label), findsOneWidget);
         }
         await dismiss(tester);
-        await tester.tap(nav('spaces'));
-        await tester.pump();
-        await tester.tap(find.byTooltip('Actions for notes'));
-        await untilFound(tester, find.text('New OpenCode agent'));
-        expect(find.text('New Claude Code agent'), findsOneWidget);
-        expect(find.text('New Codex agent'), findsOneWidget);
         await close(tester);
       });
 
@@ -1245,31 +1253,58 @@ void main() {
         final herdr = await livePhone(tester);
         await tester.tap(nav('spaces'));
         await tester.pump();
-        await pick(tester, 'notes', 'New Codex agent');
-        expect(find.text('New Claude Code agent'), findsNothing);
-        expect(find.text('New OpenCode agent'), findsNothing);
+        await pick(tester, 'notes', 'New agent…');
+        await untilFound(tester, option('Codex'));
+        expect(option('Claude Code'), findsNothing);
+        expect(option('OpenCode'), findsNothing);
+        await chooseInPicker(tester, 'Codex');
         await until(tester, () => herdr.changes.length == 2, 'two changes');
         expect(herdr.changes.last.$2['kind'], 'codex');
         await untilGone(tester, find.byType(LinearProgressIndicator));
         await close(tester);
       });
 
-      testWidgets('an older check that answers late changes no menu', (
+      testWidgets('the menu of a space asks again each time it is used', (
         tester,
       ) async {
-        final first = Completer<Set<AgentProgram>>();
-        checks([() => first.future, codex]);
+        checks([codex, () async => {AgentProgram.opencode}]);
         await livePhone(tester);
-        await openPicker(tester);
-        await untilFound(tester, option('Codex'));
-        await dismiss(tester);
-        first.complete({AgentProgram.claude});
-        await tester.pump();
         await tester.tap(nav('spaces'));
         await tester.pump();
-        await tester.tap(find.byTooltip('Actions for notes'));
-        await untilFound(tester, find.text('New Codex agent'));
-        expect(find.text('New Claude Code agent'), findsNothing);
+        await pick(tester, 'notes', 'New agent…');
+        await untilFound(tester, option('Codex'));
+        await dismiss(tester);
+        await pick(tester, 'notes', 'New agent…');
+        await untilFound(tester, option('OpenCode'));
+        expect(option('Codex'), findsNothing);
+        await dismiss(tester);
+        await close(tester);
+      });
+
+      testWidgets('a space gone while the user chose gets no agent', (
+        tester,
+      ) async {
+        final answer = Completer<Set<AgentProgram>>();
+        checks([() => answer.future]);
+        final herdr = await livePhone(tester);
+        await tester.tap(nav('spaces'));
+        await tester.pump();
+        await pick(tester, 'notes', 'New agent…');
+        await untilFound(tester, find.text('Checking installed agents…'));
+        // One snapshot without the space and without reviewer, whose row
+        // tells when the screen has it.
+        final session = busyWith('w1:p3');
+        session['workspaces'] = [
+          for (final w in session['workspaces']! as List<Map<String, Object?>>)
+            if (w['workspace_id'] != 'w2') w,
+        ];
+        herdr.snapshotJson = session;
+        herdr.push();
+        await untilGone(tester, find.byTooltip('Actions for reviewer'));
+        answer.complete({AgentProgram.codex});
+        await chooseInPicker(tester, 'Codex');
+        await untilFound(tester, find.text('notes is gone. Codex did not start.'));
+        expect(herdr.changes, isEmpty);
         await close(tester);
       });
 
@@ -1850,9 +1885,11 @@ void main() {
       await tester.pump();
       expect(find.byTooltip('New space'), findsNothing);
       await tester.tap(find.byTooltip('Actions for notes'));
-      await untilFound(tester, find.text('New Codex agent'));
+      await untilFound(tester, find.text('New agent…'));
       expect(find.text('Close space'), findsNothing);
-      await tester.tap(find.text('New Codex agent'));
+      await tester.tap(find.text('New agent…'));
+      await tester.pump();
+      await chooseInPicker(tester, 'Codex');
       await until(tester, () => control.starts.isNotEmpty, 'a start');
       expect(control.starts, [('w2', AgentProgram.codex)]);
       await close(tester);

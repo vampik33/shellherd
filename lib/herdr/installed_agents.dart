@@ -10,6 +10,11 @@
 /// line of its own: an interactive shell may print a greeting or prompt
 /// escapes around them. Without that last line, or with an exit code other
 /// than 0, the check failed: it says nothing about what is installed.
+///
+/// The script holds no backslash and no nested quoting: the login shell that
+/// runs the command can be fish, which reads `\'` and `\\` inside single
+/// quotes as escapes, so nested `'\''` quoting would reach `sh` broken. The PC drops the
+/// shells' stderr and caps stdout at [_maxBytes].
 library;
 
 import 'dart:async';
@@ -37,13 +42,15 @@ const _has = 'herdr-has:';
 const _complete = 'herdr-check-complete';
 
 /// What the login shell runs for each program given, in POSIX sh and in
-/// fish; the program names are arguments, never shell source.
+/// fish; the program names are arguments, never shell source. Neither
+/// holds a quote or a backslash, so each goes inside single quotes as is.
 const _posix =
-    r'''for c; do unalias -- "$c" 2>/dev/null; command -v "$c" >/dev/null 2>&1 && printf 'herdr-has:%s\n' "$c"; done; printf '\nherdr-check-complete\n';''';
+    r'''for c; do unalias -- "$c" 2>/dev/null; command -v "$c" >/dev/null 2>&1 && echo "herdr-has:$c"; done; echo; echo herdr-check-complete;''';
 const _fish =
-    r'''for c in $argv[2..]; command -v $c >/dev/null 2>&1; and printf 'herdr-has:%s\n' $c; end; printf '\nherdr-check-complete\n';''';
+    r'''for c in $argv[2..]; command -v $c >/dev/null 2>&1; and echo herdr-has:$c; end; echo; echo herdr-check-complete;''';
 
-String _q(String s) => s.replaceAll("'", r"'\''");
+/// How much of the check's output the PC sends, and the phone reads.
+const _maxBytes = 64 * 1024;
 
 final _script =
     r'''shell=${SHELL:-/bin/sh}
@@ -52,17 +59,19 @@ case "${shell##*/}" in
   sh|bash|zsh|dash|ksh) exec "$shell" -lic '@POSIX' "$shell" "$@" ;;
   *) exec sh -c '@POSIX' sh "$@" ;;
 esac'''
-        .replaceAll('@FISH', _q(_fish))
-        .replaceAll('@POSIX', _q(_posix));
+        .replaceAll('@FISH', _fish)
+        .replaceAll('@POSIX', _posix);
 
 /// The command that checks which of [programs] the PC can start: `sh -c`,
-/// since the login shell that runs it can be fish. The names are
-/// arguments, never shell source.
+/// since the login shell that runs it can be fish, with its stderr dropped
+/// and its stdout capped on the PC. The names are arguments, never shell
+/// source.
 String installedProgramsCommand(Iterable<String> programs) => [
   'sh -c',
   shQuote(_script),
   'sh',
   for (final p in programs) shQuote(p),
+  '2>/dev/null | head -c $_maxBytes',
 ].join(' ');
 
 /// The ones of [programs] that the output [out] of
@@ -103,7 +112,7 @@ Future<Set<AgentProgram>> sshInstalledAgents(
       ssh,
       installedProgramsCommand(names),
       timeout,
-      maxBytes: 64 * 1024,
+      maxBytes: _maxBytes,
       allowMalformed: true,
     );
   } on TimeoutException {
