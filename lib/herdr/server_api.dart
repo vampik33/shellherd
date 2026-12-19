@@ -572,13 +572,13 @@ HcLaunch hcAgentLaunch(HcTerminal t, {required List<String> run}) {
 
 /// Whether [argv] is [run] as it was started, or the end of it: the same
 /// args, and the same program by its last path segment.
-bool _isRun(List<String>? argv, List<String> run) =>
-    argv != null &&
-    argv.isNotEmpty &&
-    argv.length <= run.length &&
-    argv.first.split('/').last ==
-        run[run.length - argv.length].split('/').last &&
-    listEquals(argv.sublist(1), run.sublist(run.length - argv.length + 1));
+bool _isRun(List<String>? argv, List<String> run) {
+  if (argv == null || argv.isEmpty || argv.length > run.length) return false;
+  final tail = run.sublist(run.length - argv.length);
+  String name(String path) => path.split('/').last;
+  return name(argv.first) == name(tail.first) &&
+      listEquals(argv.sublist(1), tail.sublist(1));
+}
 
 /// Keeps a copy of the session current over one link.
 abstract interface class SnapshotCache {

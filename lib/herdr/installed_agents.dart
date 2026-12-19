@@ -213,26 +213,17 @@ Future<KnownAgents> sshKnownAgents(
   required bool herdrApp,
 }) async {
   if (!herdrApp) {
-    try {
-      final installed = await sshInstalledAgents(
-        ssh,
-        herdrAgents,
-        timeout: timeout,
-      );
-      return (agents: herdrAgents, installed: installed);
-    } on InstalledAgentsException {
-      return (agents: herdrAgents, installed: null);
-    }
+    return (
+      agents: herdrAgents,
+      installed: await _orNull(
+        sshInstalledAgents(ssh, herdrAgents, timeout: timeout),
+      ),
+    );
   }
   final builtIn = {for (final a in builtInAgents) a.program};
   final tableRead = sshHerdrAppAgents(ssh, timeout: timeout);
-  final builtInCheck = _sshInstalledPrograms(
-    ssh,
-    builtIn.toList(),
-    timeout: timeout,
-  ).then<Set<String>?>((found) => found).catchError(
-    (Object _) => null,
-    test: (e) => e is InstalledAgentsException,
+  final builtInCheck = _orNull(
+    _sshInstalledPrograms(ssh, builtIn.toList(), timeout: timeout),
   );
   // Both run to their end; the first unexpected error is rethrown.
   await Future.wait([tableRead, builtInCheck]);
@@ -241,14 +232,10 @@ Future<KnownAgents> sshKnownAgents(
   var found = await builtInCheck;
   final extra = {for (final a in agents) a.program}.difference(builtIn);
   if (found != null && extra.isNotEmpty) {
-    try {
-      found = {
-        ...found,
-        ...await _sshInstalledPrograms(ssh, extra.toList(), timeout: timeout),
-      };
-    } on InstalledAgentsException {
-      found = null;
-    }
+    final more = await _orNull(
+      _sshInstalledPrograms(ssh, extra.toList(), timeout: timeout),
+    );
+    found = more == null ? null : {...found, ...more};
   }
   return (
     agents: agents,
@@ -256,6 +243,15 @@ Future<KnownAgents> sshKnownAgents(
         ? null
         : {for (final a in agents) if (found.contains(a.program)) a},
   );
+}
+
+/// What [check] found; null when it failed.
+Future<T?> _orNull<T extends Object>(Future<T> check) async {
+  try {
+    return await check;
+  } on InstalledAgentsException {
+    return null;
+  }
 }
 
 /// The check of a link over [ssh] (see [sshKnownAgents]), whose answers
