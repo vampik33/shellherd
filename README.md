@@ -39,12 +39,20 @@ shellherd is an independent project and is not affiliated with herdr.
   Codex's `config.toml` and a trusted project's `.codex/config.toml`:
   skills they turn off are left out, and plugins count where they turn
   them on.
-- Spaces and agents from the phone: make or close a space, start Claude Code,
-  Codex or OpenCode in a new tab of a space (from the space's menu, or the +
-  button of the agents list), and close an agent. Only the agents the
+- Spaces and agents from the phone: make or close a space, start an agent
+  in a new tab of a space (from the space's menu, or the +
+  button of the agents list), and close an agent. The agents are those
+  the Herdr app's menus offer (Claude Code, Codex, OpenCode, Cursor,
+  Gemini and more). In the Herdr app, the phone also reads your
+  `programs.json` in the app's folder on the computer (`$HERDR_APP_HOME`,
+  else `$XDG_CONFIG_HOME/herdr-app`, else `~/.config/herdr-app`, as SSH
+  commands see them): its `run` and `name` change an agent or add your
+  own, as in the app; a file the app would refuse counts for nothing. In
+  herdr, the agents are those of them that herdr has a kind of, and herdr
+  picks the program. Only the agents the
   computer has are offered, as its login shell finds them (programs and
   functions, not aliases; an answer is kept for a minute); when that check
-  fails, all three are, with a note. In the Herdr app, making or
+  fails, all of them are, with a note. In the Herdr app, making or
   closing a space needs its window open on the computer, and the host on
   the default herdr-core session. Starting an agent needs no window: a
   Herdr window that shows the space, also one on another computer that
@@ -73,7 +81,8 @@ shellherd is an independent project and is not affiliated with herdr.
   path instead.
 - For Codex's chat, Codex must run without its background server, which
   holds the sessions of all its terminals. The app starts it as
-  `codex --no-daemon`, which needs Codex 0.156.0 or newer; one you start
+  `codex --no-daemon` (also a `run` of yours for Codex in the Herdr app's
+  `programs.json` needs the flag), which needs Codex 0.156.0 or newer; one you start
   yourself needs that flag too, or
   `daemon_auto_start = false` under `[features]` in Codex's
   `config.toml` (it takes effect once no Codex server runs).

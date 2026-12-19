@@ -10,6 +10,7 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/agent_programs.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
 import 'package:shellherd/herdr/installed_agents.dart';
@@ -1156,8 +1157,12 @@ void main() {
                   (answers.length > 1 ? answers.removeAt(0) : answers.single)(),
           );
 
-      Future<Set<AgentProgram>> codex() async => {AgentProgram.codex};
-      Future<Set<AgentProgram>?> failed() async => null;
+      /// An answer of herdr's link that found [installed].
+      KnownAgents found(Set<AgentProgram> installed) =>
+          (agents: herdrAgents, installed: installed);
+      Future<KnownAgents> codex() async => found({AgentProgram.codex});
+      Future<KnownAgents> failed() async =>
+          (agents: herdrAgents, installed: null);
 
       Finder option(String label) => pickerOption(label);
 
@@ -1202,13 +1207,13 @@ void main() {
       });
 
       testWidgets('while the check runs, the picker says so', (tester) async {
-        final answer = Completer<Set<AgentProgram>>();
+        final answer = Completer<KnownAgents>();
         checks([() => answer.future]);
         await livePhone(tester);
         await openPicker(tester);
         await untilFound(tester, find.text('Checking installed agents…'));
         expect(option('Claude Code'), findsNothing);
-        answer.complete({AgentProgram.opencode});
+        answer.complete(found({AgentProgram.opencode}));
         await untilFound(tester, option('OpenCode'));
         expect(find.text('Checking installed agents…'), findsNothing);
         expect(option('Claude Code'), findsNothing);
@@ -1223,7 +1228,7 @@ void main() {
         await livePhone(tester);
         await openPicker(tester);
         await untilFound(tester, find.text('Could not check installed agents'));
-        for (final a in AgentProgram.values) {
+        for (final a in herdrAgents) {
           expect(option(a.label), findsOneWidget);
         }
         await dismiss(tester);
@@ -1231,14 +1236,14 @@ void main() {
       });
 
       testWidgets('with none installed, the picker says so', (tester) async {
-        checks([() async => <AgentProgram>{}]);
+        checks([() async => found({})]);
         await livePhone(tester);
         await openPicker(tester);
         await untilFound(
           tester,
           find.text('No agent installed on ${host.label}'),
         );
-        for (final a in AgentProgram.values) {
+        for (final a in herdrAgents) {
           expect(option(a.label), findsNothing);
         }
         await dismiss(tester);
@@ -1266,7 +1271,7 @@ void main() {
       testWidgets('the menu of a space asks again each time it is used', (
         tester,
       ) async {
-        checks([codex, () async => {AgentProgram.opencode}]);
+        checks([codex, () async => found({AgentProgram.opencode})]);
         await livePhone(tester);
         await tester.tap(nav('spaces'));
         await tester.pump();
@@ -1283,7 +1288,7 @@ void main() {
       testWidgets('a space gone while the user chose gets no agent', (
         tester,
       ) async {
-        final answer = Completer<Set<AgentProgram>>();
+        final answer = Completer<KnownAgents>();
         checks([() => answer.future]);
         final herdr = await livePhone(tester);
         await tester.tap(nav('spaces'));
@@ -1300,7 +1305,7 @@ void main() {
         herdr.snapshotJson = session;
         herdr.push();
         await untilGone(tester, find.byTooltip('Actions for reviewer'));
-        answer.complete({AgentProgram.codex});
+        answer.complete(found({AgentProgram.codex}));
         await chooseInPicker(tester, 'Codex');
         await untilFound(tester, find.text('notes is gone. Codex did not start.'));
         expect(herdr.changes, isEmpty);
@@ -1310,7 +1315,9 @@ void main() {
       testWidgets('a new space starts with the first installed agent', (
         tester,
       ) async {
-        checks([() async => {AgentProgram.codex, AgentProgram.opencode}]);
+        checks([
+          () async => found({AgentProgram.codex, AgentProgram.opencode}),
+        ]);
         final herdr = await livePhone(tester);
         await openNewSpace(tester);
         await untilFound(tester, find.text('Codex'));
@@ -1323,13 +1330,13 @@ void main() {
       });
 
       testWidgets('a new space waits for the check', (tester) async {
-        final answer = Completer<Set<AgentProgram>>();
+        final answer = Completer<KnownAgents>();
         checks([() => answer.future]);
         final herdr = await livePhone(tester);
         await openNewSpace(tester);
         await untilFound(tester, find.text('Checking installed agents…'));
         expect(create(tester).onPressed, isNull);
-        answer.complete({AgentProgram.opencode});
+        answer.complete(found({AgentProgram.opencode}));
         await untilFound(tester, find.text('OpenCode'));
         expect(create(tester).onPressed, isNotNull);
         await tester.tap(find.text('Create'));
@@ -1342,7 +1349,7 @@ void main() {
       testWidgets('with none installed, a new space starts no agent', (
         tester,
       ) async {
-        checks([() async => <AgentProgram>{}]);
+        checks([() async => found({})]);
         final herdr = await livePhone(tester);
         await openNewSpace(tester);
         await untilFound(

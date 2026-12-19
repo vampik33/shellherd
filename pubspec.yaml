@@ -41,6 +41,8 @@ flutter:
   licenses:
     - assets/fonts/OFL-Geist.txt
     - assets/fonts/OFL-JetBrainsMono.txt
+    # The tables of agents in lib/herdr/agent_programs.dart (Apache-2.0).
+    - assets/licenses/Apache-2.0-herdr.txt
   fonts:
     - family: Geist
       fonts:

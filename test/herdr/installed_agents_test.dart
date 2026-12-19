@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/agent_programs.dart';
 import 'package:shellherd/herdr/installed_agents.dart';
 
 void main() {
@@ -108,15 +109,19 @@ void main() {
       cache = InstalledAgentsCache(now: () => now);
     });
 
-    Future<Set<AgentProgram>> found() async {
+    final KnownAgents codex = (
+      agents: [AgentProgram.claude, AgentProgram.codex],
+      installed: {AgentProgram.codex},
+    );
+    Future<KnownAgents> found() async {
       checks++;
-      return {AgentProgram.codex};
+      return codex;
     }
 
     test('keeps an answer for a minute, then asks again', () async {
-      expect(await cache.get(found), {AgentProgram.codex});
+      expect(await cache.get(found), codex);
       now = now.add(const Duration(seconds: 59));
-      expect(await cache.get(found), {AgentProgram.codex});
+      expect(await cache.get(found), codex);
       expect(checks, 1);
       now = now.add(const Duration(seconds: 1));
       await cache.get(found);
@@ -128,7 +133,9 @@ void main() {
         cache.get(() async => throw const InstalledAgentsException('x')),
         throwsA(isA<InstalledAgentsException>()),
       );
-      expect(await cache.get(found), {AgentProgram.codex});
+      const KnownAgents failed = (agents: [AgentProgram.claude], installed: null);
+      expect(await cache.get(() async => failed), failed);
+      expect(await cache.get(found), codex);
       expect(checks, 1);
     });
 
@@ -277,5 +284,116 @@ void main() {
         );
       }, skip: which(sh) == null ? '$sh is missing' : null);
     }
+  });
+
+  group("the read of the Herdr app's programs.json in a shell", () {
+    late Directory home;
+    setUp(() async {
+      home = await Directory.systemTemp.createTemp("shellherd-table 'home");
+    });
+    tearDown(() => home.delete(recursive: true));
+
+    /// What [herdrAppProgramsCommand] prints, run by [outer] with [env],
+    /// with [sh] as `sh`.
+    Future<(String, int)> read(
+      Map<String, String> env, {
+      String outer = '/bin/sh',
+      String sh = '/bin/sh',
+    }) async {
+      final shims = await Directory('${home.path}/shims').create();
+      final link = Link('${shims.path}/sh');
+      if (link.existsSync()) link.deleteSync();
+      link.createSync(sh);
+      final r = await Process.run(
+        outer,
+        ['-c', herdrAppProgramsCommand],
+        environment: {
+          'HOME': home.path,
+          'PATH': '${shims.path}:/usr/bin:/bin',
+          ...env,
+        },
+        includeParentEnvironment: false,
+      );
+      return (r.stdout as String, r.exitCode);
+    }
+
+    File table(String dir) =>
+        File('$dir/programs.json')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('{"in": "$dir"}');
+
+    test('none is nothing, and no error', () async {
+      expect(await read({}), ('', 0));
+    });
+
+    test("the Herdr app's folder: HERDR_APP_HOME, else XDG_CONFIG_HOME's, "
+        'else ~/.config, an empty variable counting as none', () async {
+      final config = table('${home.path}/.config/herdr-app');
+      final xdg = table('${home.path}/x dg/herdr-app');
+      final own = table('${home.path}/o\'wn');
+      expect((await read({})).$1, config.readAsStringSync());
+      expect(
+        (await read({'XDG_CONFIG_HOME': '', 'HERDR_APP_HOME': ''})).$1,
+        config.readAsStringSync(),
+      );
+      expect(
+        (await read({'XDG_CONFIG_HOME': '${home.path}/x dg'})).$1,
+        xdg.readAsStringSync(),
+      );
+      expect(
+        (await read({
+          'XDG_CONFIG_HOME': '${home.path}/x dg',
+          'HERDR_APP_HOME': own.parent.path,
+        })).$1,
+        own.readAsStringSync(),
+      );
+    });
+
+    test('a folder named programs.json is none', () async {
+      Directory('${home.path}/.config/herdr-app/programs.json')
+          .createSync(recursive: true);
+      expect(await read({}), ('', 0));
+    });
+
+    test('reads at most one byte over 64 KiB', () async {
+      File('${home.path}/.config/herdr-app/programs.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('x' * 100000);
+      expect((await read({})).$1, hasLength(64 * 1024 + 1));
+    });
+
+    for (final sh in ['/bin/dash', '/bin/bash', '/usr/bin/busybox']) {
+      test('the same with $sh as sh', () async {
+        final config = table('${home.path}/.config/herdr-app');
+        final xdg = table('${home.path}/x dg/herdr-app');
+        expect((await read({}, sh: sh)).$1, config.readAsStringSync());
+        expect(
+          (await read({'XDG_CONFIG_HOME': '${home.path}/x dg'}, sh: sh)).$1,
+          xdg.readAsStringSync(),
+        );
+        expect(
+          await read({'HERDR_APP_HOME': '${home.path}/none'}, sh: sh),
+          ('', 0),
+        );
+      }, skip: File(sh).existsSync() ? null : '$sh is missing');
+    }
+
+    test('the same when SSH runs the command in fish', () async {
+      final config = table('${home.path}/.config/herdr-app');
+      expect(
+        (await read({}, outer: '/usr/bin/fish')).$1,
+        config.readAsStringSync(),
+      );
+    }, skip: File('/usr/bin/fish').existsSync() ? null : 'fish is missing');
+
+    test("what it reads is the table's agents", () async {
+      File('${home.path}/.config/herdr-app/programs.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"programs": {"mine": {"run": ["mine"]}}}');
+      expect(
+        herdrAppAgents((await read({})).$1),
+        contains(const AgentProgram('mine', 'mine', ['mine'])),
+      );
+    });
   });
 }

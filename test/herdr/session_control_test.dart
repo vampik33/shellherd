@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
+import 'package:shellherd/herdr/agent_programs.dart';
 import 'package:shellherd/herdr/api/hc_client.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_app.dart';
@@ -45,7 +46,7 @@ void main() {
         final id = String.fromCharCodes([
           for (var j = 0; j < random.nextInt(60); j++) random.nextInt(0x250),
         ]);
-        for (final kind in AgentProgram.values) {
+        for (final kind in herdrAgents) {
           expect(herdrAgentName(id, kind), matches(_herdrName), reason: id);
         }
       }
@@ -141,6 +142,39 @@ void main() {
             'name': 'codex-w1-p7',
             'kind': 'codex',
             'args': ['--no-daemon'],
+            'timeout_ms': 30000,
+          },
+        ),
+      ]);
+    });
+
+    test("starts each of herdr's agents by herdr's kind, with no program of its "
+        'own', () async {
+      await control.createSpace(
+        name: 'api',
+        agent: herdrAgents.firstWhere((a) => a.label == 'Antigravity'),
+      );
+      herdr.newPane = 'w1:p7';
+      await control.startAgent(
+        'w1',
+        herdrAgents.firstWhere((a) => a.label == 'Cursor'),
+      );
+      expectChanges(herdr.changes.where((c) => c.$1 == 'agent.start').toList(), [
+        (
+          'agent.start',
+          {
+            'pane_id': 'w9:p1',
+            'name': 'agy-w9-p1',
+            'kind': 'agy',
+            'timeout_ms': 30000,
+          },
+        ),
+        (
+          'agent.start',
+          {
+            'pane_id': 'w1:p7',
+            'name': 'cursor-w1-p7',
+            'kind': 'cursor',
             'timeout_ms': 30000,
           },
         ),
@@ -669,11 +703,11 @@ void main() {
 
     test('the agent runs in the login shell, as the Herdr app starts one on '
         'another machine', () {
-      for (final kind in AgentProgram.values) {
+      for (final kind in builtInAgents) {
         final argv = hcAgentArgv(kind);
         expect(argv.take(2), ['sh', '-c']);
         expect(argv[3], 'sh');
-        expect(argv.skip(4), agentArgv(kind));
+        expect(argv.skip(4), kind.run);
         // Its own wrapper is no agent yet.
         expect(
           hcAgentLaunch(HcTerminal.fromJson(hcTerminal('t9', foreground: argv))),
@@ -714,6 +748,26 @@ void main() {
         ),
       ]);
       expect((runs().single['argv']! as List).skip(4), ['opencode']);
+    });
+
+    test("starts an agent of the user's programs.json by its run", () async {
+      final mine = herdrAppAgents(
+        '{"programs": {"mine": {"name": "Mine", "run": ["my-agent", "--x y"]}}}',
+      ).firstWhere((a) => a.key == 'mine');
+      agentRuns(['my-agent', '--x y']);
+      await withApp().createSpace(name: 'api', agent: mine);
+      await withApp().startAgent('s1', mine);
+      expectChanges(commands, [
+        (
+          'space.new',
+          {
+            'name': 'api',
+            'argv': ['my-agent', '--x y'],
+            'focus': false,
+          },
+        ),
+      ]);
+      expect((runs().single['argv']! as List).skip(4), ['my-agent', '--x y']);
     });
 
     test("the window's refusal reaches the caller", () async {
