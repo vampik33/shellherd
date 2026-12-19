@@ -16,6 +16,7 @@ import 'hc_screen.dart';
 import 'herdr_app.dart';
 import 'herdr_cache.dart';
 import 'herdr_link.dart';
+import 'installed_agents.dart';
 import 'pane_stream.dart';
 import 'server_api.dart';
 import 'snapshot_store.dart';
@@ -100,6 +101,7 @@ class OpenLink {
     this.transcriptTails,
     this.slashCommands,
     this.openCode,
+    this.installedAgents,
   });
 
   /// A link to herdr.
@@ -113,6 +115,7 @@ class OpenLink {
     TranscriptTailReader? transcriptTails,
     SlashCommandLookup? slashCommands,
     OpenCodeReader? openCode,
+    InstalledAgentsCheck? installedAgents,
   }) => OpenLink(
     api: HerdrPaneApi(client),
     control: HerdrSessionControl(client),
@@ -122,6 +125,7 @@ class OpenLink {
     transcriptTails: transcriptTails,
     slashCommands: slashCommands,
     openCode: openCode,
+    installedAgents: installedAgents,
     cache: (onSnapshot, {required debounce, required refreshEvery}) =>
         HerdrCache(
           client,
@@ -153,6 +157,7 @@ class OpenLink {
     OpenCodeReader? openCode,
     OpenCodeSessions? openCodeSessions,
     ValueListenable<bool>? paused,
+    InstalledAgentsCheck? installedAgents,
   }) => OpenLink(
     api: HcPaneApi(client),
     control: HcSessionControl(client, herdrApp: herdrApp),
@@ -162,6 +167,7 @@ class OpenLink {
     transcriptTails: transcriptTails,
     slashCommands: slashCommands,
     openCode: openCode,
+    installedAgents: installedAgents,
     cache: (onSnapshot, {required debounce, required refreshEvery}) => HcCache(
       client,
       onSnapshot: onSnapshot,
@@ -201,6 +207,9 @@ class OpenLink {
   /// Reads OpenCode sessions on the host; null where the link cannot.
   final OpenCodeReader? openCode;
 
+  /// Which agents the PC can start; null where the link cannot tell.
+  final InstalledAgentsCheck? installedAgents;
+
   final CacheFactory cache;
 
   /// Completes, with or without an error, when the link ends.
@@ -233,6 +242,8 @@ LinkOpener sshLinkOpener(
   // names an idle session nowhere, so a new link after a lost one would not
   // know it.
   final openCodeSessions = <String, OpenCodeSessions>{};
+  // Which agents the PC can start, kept across this host's links.
+  final installed = InstalledAgentsCache();
   return () => _openSshLink(
     connector,
     host,
@@ -241,6 +252,7 @@ LinkOpener sshLinkOpener(
     socketPaths: socketPaths,
     pool: pool,
     openCodeSessions: openCodeSessions,
+    installed: installed,
   );
 }
 
@@ -252,11 +264,17 @@ Future<OpenLink> _openSshLink(
   required SocketPaths? socketPaths,
   required SshPool? pool,
   required Map<String, OpenCodeSessions> openCodeSessions,
+  required InstalledAgentsCache installed,
 }) async {
   final lease = pool != null
       ? await pool.lease(host)
       : SshLease.owned(await connector.open(host));
   final ssh = lease.client;
+  final installedAgents = sshInstalledAgentsCheck(
+    ssh,
+    timeout: timeout,
+    cache: installed,
+  );
   /// What [connect] gives at the socket path of [host]: set by hand, kept
   /// in [socketPaths], or found by [lookup].
   Future<T> atSocket<T>(
@@ -291,6 +309,7 @@ Future<OpenLink> _openSshLink(
           transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
           openCode: sshOpenCodeReader(ssh, timeout: timeout),
+          installedAgents: installedAgents,
           done: ssh.done,
           close: ({broken = false}) => lease.release(broken: broken),
         );
@@ -323,6 +342,7 @@ Future<OpenLink> _openSshLink(
               : null,
           herdrApp: herdrAppDrives(host, socket) ? sshHerdrApp(ssh) : null,
           paused: connector.linksPaused,
+          installedAgents: installedAgents,
           done: ssh.done,
           close: ({broken = false}) {
             // The connection can serve on: its channels go with the link,
@@ -434,6 +454,10 @@ class HerdrConnection {
   /// The OpenCode reads of the live link, for the open screen; null while
   /// there is none.
   OpenCodeReader? get openCode => _live?.openCode;
+
+  /// Which agents the PC can start, over the live link; null while there
+  /// is none, or where it cannot tell.
+  InstalledAgentsCheck? get installedAgents => _live?.installedAgents;
 
   /// Identifies the current run of [_run]. An older run sees that it is
   /// over and stops without touching the state.

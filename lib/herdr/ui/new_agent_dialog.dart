@@ -1,13 +1,86 @@
 import 'package:flutter/material.dart';
 
+import '../../ui/palette.dart';
 import '../agent_kind.dart';
 import '../api/models.dart';
 
-/// Asks which agent to start; null when the user cancels.
-Future<AgentProgram?> pickAgentDialog(BuildContext context) => _pick(
-  context,
-  title: 'New agent',
-  options: [for (final kind in AgentProgram.values) (kind.label, kind)],
+/// What a picker of agents offers: the [agents] to choose from, a [note]
+/// under them, and whether the check of the installed ones still runs.
+typedef AgentOffer = ({
+  List<AgentProgram> agents,
+  String? note,
+  bool checking,
+});
+
+/// Every agent, where the link cannot tell which ones the PC can start.
+const AgentOffer everyAgent = (
+  agents: AgentProgram.values,
+  note: null,
+  checking: false,
+);
+
+/// Nothing yet, while the check runs.
+const AgentOffer checkingAgents = (
+  agents: [],
+  note: 'Checking installed agents…',
+  checking: true,
+);
+
+/// What to offer once the check of which agents [pc] can start answered
+/// with [found]: each one it found; every agent, with a note, when it
+/// failed (null), as starting a missing one fails visibly.
+AgentOffer agentOffer(Set<AgentProgram>? found, String pc) {
+  if (found == null) {
+    return (
+      agents: AgentProgram.values,
+      note: 'Could not check installed agents',
+      checking: false,
+    );
+  }
+  final agents = [
+    for (final a in AgentProgram.values)
+      if (found.contains(a)) a,
+  ];
+  return (
+    agents: agents,
+    note: agents.isEmpty ? 'No agent installed on $pc' : null,
+    checking: false,
+  );
+}
+
+/// Asks which agent to start, of the ones that [installed] finds on [pc]
+/// (see [agentOffer]; null: every agent); null when the user cancels.
+Future<AgentProgram?> pickAgentDialog(
+  BuildContext context, {
+  required Future<Set<AgentProgram>?>? installed,
+  required String pc,
+}) => showDialog<AgentProgram>(
+  context: context,
+  builder: (context) => FutureBuilder(
+    future: installed,
+    builder: (context, check) {
+      final offer = installed == null
+          ? everyAgent
+          : check.connectionState == ConnectionState.done
+          ? agentOffer(check.data, pc)
+          : checkingAgents;
+      return SimpleDialog(
+        title: const Text('New agent'),
+        children: [
+          for (final a in offer.agents)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, a),
+              child: Text(a.label),
+            ),
+          if (offer.note case final note?)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(note, style: const TextStyle(color: Graphite.dim)),
+            ),
+        ],
+      );
+    },
+  ),
 );
 
 /// Asks which of [spaces] to start [agent] in; null when the user cancels.

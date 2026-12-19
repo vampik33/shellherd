@@ -32,6 +32,8 @@ The full `flutter test` takes about two minutes.
   backends; seen_marker.dart (marks a pane's agent seen on the server
   while it is on screen); socket_paths.dart (in-memory cache of the
   herdr/hc socket path per host and session, skips the lookup exec);
+  installed_agents.dart (which agents the PC can start, asked of its
+  login shell as the Herdr app does);
   pane_history.dart (loading older pane lines: read sizes and lining a
   deeper read up with the shown one) and earlier_load.dart (state of
   loading older lines or messages); snapshot_store.dart (the lists of each host's last herdr
