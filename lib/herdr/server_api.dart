@@ -335,8 +335,9 @@ class HerdrSessionControl implements SessionControl {
 /// [herdrApp]; without that runner (a host on another hc session than the
 /// window's) they are not offered. An agent starts without the window:
 /// herdr-core runs it in a terminal labeled `herdr.space=<space>` (and
-/// `herdr.seen=0`, as the window's own starts), in the space's folder (a
-/// space that only live terminals bring yet: its first one's), and only
+/// `herdr.seen=0`, as the window's own starts), where the space's first
+/// live terminal is now, else in the folder the space was made in
+/// ([hcStartFolder]), and only
 /// in a space the layout or those terminals still have. A
 /// Herdr window that shows the space adopts such a terminal as a new tab
 /// (its SKILL.md; window.rs `reconcile`, `adopt_layout`), also a window on
@@ -431,7 +432,7 @@ class HcSessionControl implements SessionControl {
         nothingRan: true,
       );
     }
-    final folder = space.folder;
+    final folder = hcStartFolder(space, live);
     final terminal = await _client.start(
       hcAgentArgv(agent),
       cwd: folder.isEmpty ? null : folder,
@@ -779,4 +780,27 @@ class HcPaneApi implements PaneApi {
     await _client.label(paneId, {HcTerminal.seenLabel: '$turn'});
     return turn;
   }
+}
+
+/// The folder an agent started in [space] runs in: where the space's first
+/// live terminal of [live] is now, in layout order (the Herdr app names the
+/// space after its first terminal); else the folder the space was made in,
+/// which can be
+/// another space's (the window makes a space in the focused pane's folder)
+/// or one its terminals have since left. The window itself starts a new tab
+/// where the focused pane of its shown tab is (window.rs `folder_for`,
+/// herdr-app 0.1.21), which only that window knows. A folder deleted under
+/// its shell is skipped: herdr-core 0.1.23 reports it as Linux names it,
+/// with " (deleted)" after it, and fails a start there (`spawn_failed`).
+String hcStartFolder(HcSpace space, Iterable<HcTerminal> live) {
+  final cwds = {for (final t in live) t.address: t.cwd};
+  for (final tab in space.tabs) {
+    for (final address in tab.terminals) {
+      if (cwds[address] case final cwd?
+          when cwd.isNotEmpty && !cwd.endsWith(' (deleted)')) {
+        return cwd;
+      }
+    }
+  }
+  return space.folder;
 }
