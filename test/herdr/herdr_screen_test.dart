@@ -201,12 +201,15 @@ void main() {
     await tester.pump();
   }
 
+  /// The option [label] of the open picker.
+  Finder pickerOption(String label) => find.descendant(
+    of: find.byType(SimpleDialog),
+    matching: find.text(label),
+  );
+
   /// Picks [agent] in the open new-agent picker, once it offers it.
   Future<void> chooseInPicker(WidgetTester tester, String agent) async {
-    final option = find.descendant(
-      of: find.byType(SimpleDialog),
-      matching: find.text(agent),
-    );
+    final option = pickerOption(agent);
     await untilFound(tester, option);
     await tester.tap(option);
     await tester.pump();
@@ -1146,7 +1149,7 @@ void main() {
     group('only the agents the PC can start', () {
       /// The next link checks with [answers], one per check in turn; the
       /// last one answers every later check.
-      void checks(List<Future<Set<AgentProgram>> Function()> answers) =>
+      void checks(List<InstalledAgentsCheck> answers) =>
           script.add(
             () => FakeLink(_busySession())
               ..installedAgents = () =>
@@ -1154,13 +1157,9 @@ void main() {
           );
 
       Future<Set<AgentProgram>> codex() async => {AgentProgram.codex};
-      Future<Set<AgentProgram>> failed() async =>
-          throw const InstalledAgentsException('no answer');
+      Future<Set<AgentProgram>?> failed() async => null;
 
-      Finder option(String label) => find.descendant(
-        of: find.byType(SimpleDialog),
-        matching: find.text(label),
-      );
+      Finder option(String label) => pickerOption(label);
 
       Future<void> openPicker(WidgetTester tester) async {
         await untilFound(tester, find.byTooltip('new agent').hitTestable());

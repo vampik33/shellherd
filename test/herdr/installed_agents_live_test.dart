@@ -54,9 +54,11 @@ void main() {
 
   test('finds programs and functions from the login and interactive '
       'profiles, not aliases', skip: skip, () async {
-    expect(
-      await sshInstalledAgents(ssh!, timeout: const Duration(seconds: 15)),
-      {AgentProgram.codex, AgentProgram.opencode},
+    final check = sshInstalledAgentsCheck(
+      ssh!,
+      timeout: const Duration(seconds: 15),
+      cache: InstalledAgentsCache(),
     );
+    expect(await check(), {AgentProgram.codex, AgentProgram.opencode});
   });
 }

@@ -25,8 +25,10 @@ import '../ssh/ssh_exec.dart';
 import 'agent_kind.dart';
 import 'server_api.dart' show hcAgentArgv;
 
-/// Gives the agents the PC can start, or throws when it cannot tell.
-typedef InstalledAgentsCheck = Future<Set<AgentProgram>> Function();
+/// Gives the agents the PC can start; null when the check failed. Not an
+/// error: a dialog that shows the answer listens a frame later, in another
+/// error zone, where an error would count as uncaught.
+typedef InstalledAgentsCheck = Future<Set<AgentProgram>?> Function();
 
 /// The check could not run or did not finish.
 class InstalledAgentsException implements Exception {
@@ -38,8 +40,9 @@ class InstalledAgentsException implements Exception {
   String toString() => message;
 }
 
-const _has = 'herdr-has:';
 const _complete = 'herdr-check-complete';
+final _marker = RegExp(r'herdr-has:(\S+)');
+final _lineBreak = RegExp(r'\r?\n');
 
 /// What the login shell runs for each program given, in POSIX sh and in
 /// fish; the program names are arguments, never shell source. Neither
@@ -84,14 +87,12 @@ Set<String> parseInstalledPrograms(
   String out,
   int? code,
 ) {
-  if (code != 0 || !out.split(RegExp(r'\r?\n')).contains(_complete)) {
+  if (code != 0 || !out.split(_lineBreak).contains(_complete)) {
     throw InstalledAgentsException(
       'could not check installed agents (exit ${code ?? 'unknown'})',
     );
   }
-  final found = {
-    for (final s in out.split(_has).skip(1)) ?RegExp(r'^\S+').stringMatch(s),
-  };
+  final found = {for (final m in _marker.allMatches(out)) m[1]};
   return {
     for (final p in programs)
       if (found.contains(p)) p,
@@ -123,11 +124,22 @@ Future<Set<AgentProgram>> sshInstalledAgents(
     throw InstalledAgentsException('the link to the PC failed: $e');
   }
   final found = parseInstalledPrograms(names, out, code);
-  return {
-    for (final a in AgentProgram.values)
-      if (found.contains(a.name)) a,
-  };
+  return AgentProgram.values.where((a) => found.contains(a.name)).toSet();
 }
+
+/// The check of a link over [ssh], whose answers [cache] keeps: null when
+/// it failed (see [InstalledAgentsCheck]).
+InstalledAgentsCheck sshInstalledAgentsCheck(
+  SSHClient ssh, {
+  required Duration timeout,
+  required InstalledAgentsCache cache,
+}) => () => cache
+    .get(() => sshInstalledAgents(ssh, timeout: timeout))
+    .then<Set<AgentProgram>?>((found) => found)
+    .catchError(
+      (Object _) => null,
+      test: (e) => e is InstalledAgentsException,
+    );
 
 /// Keeps the last answer of a check for [maxAge], as the Herdr app does,
 /// so that each menu does not cost a login shell. A failed check is not
@@ -146,7 +158,7 @@ class InstalledAgentsCache {
 
   /// The kept answer while it is younger than [maxAge], else the answer of
   /// [check], which is kept if it comes.
-  Future<Set<AgentProgram>> get(InstalledAgentsCheck check) {
+  Future<Set<AgentProgram>> get(Future<Set<AgentProgram>> Function() check) {
     if (_kept case (final at, final agents)
         when _now().difference(at) < maxAge) {
       return Future.value(agents);

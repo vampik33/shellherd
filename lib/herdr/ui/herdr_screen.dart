@@ -101,19 +101,22 @@ class _HerdrScreenState extends State<HerdrScreen> {
     _pane = widget.openPane;
   }
 
-  /// Asks which agents the PC can start, for a dialog that is opening (the
-  /// link keeps an answer for a minute). Null where the link cannot tell
-  /// (every agent); its answer is null when the check failed, so that no
-  /// error reaches the dialog, which listens a frame later.
-  Future<Set<AgentProgram>?>? _checkInstalled() =>
-      _link.installedAgents?.call().then<Set<AgentProgram>?>(
-        (found) => found,
-        onError: (Object e) {
-          // dartssh2's errors are no Exceptions; an Error is a bug.
-          if (e is Error) throw e;
-          return null;
-        },
-      );
+  /// Asks which agent to start, of the ones the PC can start.
+  Future<AgentProgram?> _pickAgent() => pickAgentDialog(
+    context,
+    installed: _link.installedAgents?.call(),
+    pc: widget.host.label,
+  );
+
+  /// Starts [agent] in [space], unless the space went while the user chose.
+  Future<void> _startIfThere(Workspace space, AgentProgram agent) async {
+    final spaces = _link.snapshot.value?.workspaces ?? const <Workspace>[];
+    if (!spaces.any((w) => w.id == space.id)) {
+      _say('${space.label} is gone. ${agent.label} did not start.');
+      return;
+    }
+    await _newAgent(space, agent);
+  }
 
   @override
   void dispose() {
@@ -363,7 +366,7 @@ class _HerdrScreenState extends State<HerdrScreen> {
   Future<void> _newSpace() async {
     final space = await newSpaceDialog(
       context,
-      installed: _checkInstalled(),
+      installed: _link.installedAgents?.call(),
       pc: widget.host.label,
     );
     if (space == null) return;
@@ -384,36 +387,19 @@ class _HerdrScreenState extends State<HerdrScreen> {
     void noSpace() =>
         _say('No space to start an agent in. Make one under spaces.');
     if (spaces().isEmpty) return noSpace();
-    final agent = await pickAgentDialog(
-      context,
-      installed: _checkInstalled(),
-      pc: widget.host.label,
-    );
+    final agent = await _pickAgent();
     if (agent == null || !mounted) return;
     if (spaces().isEmpty) return noSpace();
     final space = await pickSpaceDialog(context, agent, spaces());
     if (space == null || !mounted) return;
-    if (!spaces().any((w) => w.id == space.id)) {
-      _say('${space.label} is gone. ${agent.label} did not start.');
-      return;
-    }
-    await _newAgent(space, agent);
+    await _startIfThere(space, agent);
   }
 
   /// Asks for the agent and starts it in [space], from the space's menu.
   Future<void> _newAgentIn(Workspace space) async {
-    final agent = await pickAgentDialog(
-      context,
-      installed: _checkInstalled(),
-      pc: widget.host.label,
-    );
+    final agent = await _pickAgent();
     if (agent == null || !mounted) return;
-    final spaces = _link.snapshot.value?.workspaces ?? const <Workspace>[];
-    if (!spaces.any((w) => w.id == space.id)) {
-      _say('${space.label} is gone. ${agent.label} did not start.');
-      return;
-    }
-    await _newAgent(space, agent);
+    await _startIfThere(space, agent);
   }
 
   Future<void> _newAgent(Workspace space, AgentProgram agent) => _change(

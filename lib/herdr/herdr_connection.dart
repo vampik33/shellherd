@@ -8,7 +8,6 @@ import '../ssh/host.dart';
 import '../ssh/ssh_connector.dart';
 import '../ssh/ssh_pool.dart';
 import '../timing.dart';
-import 'agent_kind.dart';
 import 'api/herdr_client.dart';
 import 'api/hc_client.dart';
 import 'hc_cache.dart';
@@ -271,8 +270,11 @@ Future<OpenLink> _openSshLink(
       ? await pool.lease(host)
       : SshLease.owned(await connector.open(host));
   final ssh = lease.client;
-  Future<Set<AgentProgram>> installedAgents() =>
-      installed.get(() => sshInstalledAgents(ssh, timeout: timeout));
+  final installedAgents = sshInstalledAgentsCheck(
+    ssh,
+    timeout: timeout,
+    cache: installed,
+  );
   /// What [connect] gives at the socket path of [host]: set by hand, kept
   /// in [socketPaths], or found by [lookup].
   Future<T> atSocket<T>(
