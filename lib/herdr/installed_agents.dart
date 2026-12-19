@@ -184,10 +184,10 @@ Future<List<AgentProgram>?> sshHerdrAppAgents(
       timeout,
       maxBytes: _maxTableBytes + 1,
     );
+    // A file over the cap is cut, so the read has no exit code.
+    if (bytes.length > _maxTableBytes) return builtInAgents;
     if (code == null) return null;
-    if (code != 0 || bytes.isEmpty || bytes.length > _maxTableBytes) {
-      return builtInAgents;
-    }
+    if (code != 0 || bytes.isEmpty) return builtInAgents;
     return herdrAppAgents(utf8.decode(bytes));
   } on TimeoutException {
     return null;

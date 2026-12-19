@@ -553,7 +553,9 @@ enum HcLaunch { starting, running, ended }
 /// other shells, the wrapper stays in front while the agent runs, so there
 /// only a status or the deadline tells. The agent's own argv [run] in
 /// front is the agent whatever its shape, such as a `programs.json` entry
-/// of `[python3, -i]` (its program found on PATH or by a path).
+/// of `[python3, -i]` (its program found on PATH or by a path), and so is
+/// the end of it, which a launcher such as `[env, python3, -i]` leaves in
+/// front once it replaced itself.
 HcLaunch hcAgentLaunch(HcTerminal t, {required List<String> run}) {
   if (!t.live) return HcLaunch.ended;
   if (t.status != null) return HcLaunch.running;
@@ -568,13 +570,15 @@ HcLaunch hcAgentLaunch(HcTerminal t, {required List<String> run}) {
   };
 }
 
-/// Whether [argv] is [run] as it was started: the same args, and the same
-/// program by its last path segment.
+/// Whether [argv] is [run] as it was started, or the end of it: the same
+/// args, and the same program by its last path segment.
 bool _isRun(List<String>? argv, List<String> run) =>
     argv != null &&
-    argv.length == run.length &&
-    argv.first.split('/').last == run.first.split('/').last &&
-    listEquals(argv.sublist(1), run.sublist(1));
+    argv.isNotEmpty &&
+    argv.length <= run.length &&
+    argv.first.split('/').last ==
+        run[run.length - argv.length].split('/').last &&
+    listEquals(argv.sublist(1), run.sublist(run.length - argv.length + 1));
 
 /// Keeps a copy of the session current over one link.
 abstract interface class SnapshotCache {

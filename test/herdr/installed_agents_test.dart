@@ -453,6 +453,17 @@ void main() {
       expect(ssh.commands.last, isNot(contains("'claude'")));
     });
 
+    test('a file over 64 KiB counts as none, and the check stands', () async {
+      final ssh = _AnsweringSsh(
+        table: 'x' * (64 * 1024 + 1),
+        installed: {'codex'},
+      );
+      final k = await known(ssh);
+      expect(k.agents, builtInAgents);
+      expect(k.installed, {AgentProgram.codex});
+      expect(ssh.commands, hasLength(2));
+    });
+
     test('a failed check of the added programs fails the check', () async {
       final ssh = _AnsweringSsh(
         table: table,

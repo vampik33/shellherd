@@ -950,6 +950,14 @@ void main() {
         expect(kills(), isEmpty);
       });
 
+      test('an agent of the user\'s that a launcher starts runs once the '
+          'launcher replaced itself, and is not killed', () async {
+        const python = AgentProgram('py', 'Python', ['env', 'python3', '-i']);
+        hc.gets.add(t9(foreground: ['python3', '-i']));
+        await started().startAgent('s1', python);
+        expect(kills(), isEmpty);
+      });
+
       test("the shell back in front of such an agent still ends it", () async {
         const python = AgentProgram('py', 'Python', ['python3', '-i']);
         hc.gets.add(t9(foreground: shellAgain));
