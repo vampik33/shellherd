@@ -787,13 +787,18 @@ class HcPaneApi implements PaneApi {
 /// the space after it; else the folder the space was made in, which can be
 /// another space's (the window makes a space in the focused pane's folder)
 /// or one its terminals have since left. The window itself starts a new tab
-/// where the focused pane of its shown tab is (window.rs `folder_for`),
-/// which only that window knows.
+/// where the focused pane of its shown tab is (window.rs `folder_for`,
+/// herdr-app 0.1.21), which only that window knows. A folder deleted under
+/// its shell is skipped: herdr-core 0.1.23 reports it as Linux names it,
+/// with " (deleted)" after it, and fails a start there (`spawn_failed`).
 String hcStartFolder(HcSpace space, Iterable<HcTerminal> live) {
   final cwds = {for (final t in live) t.address: t.cwd};
   for (final tab in space.tabs) {
     for (final address in tab.terminals) {
-      if (cwds[address] case final cwd? when cwd.isNotEmpty) return cwd;
+      if (cwds[address] case final cwd?
+          when cwd.isNotEmpty && !cwd.endsWith(' (deleted)')) {
+        return cwd;
+      }
     }
   }
   return space.folder;

@@ -641,24 +641,30 @@ void main() {
           hcSpace('s2', [hcTab('b4', ['t4'])], folder: '/srv/made-in'),
         ],
       };
+      // Listed in another order than the layout's, and t1's shell has left
+      // the folder it was started in.
       hc.terminals = [
-        hcTerminal('t1', labels: {'herdr.space': 's1'}, cwd: '/srv/proj'),
-        hcTerminal('t2', labels: {'herdr.space': 's1'}, cwd: '/srv/proj/sub'),
-        hcTerminal('t3', labels: {'herdr.space': 's1'}, cwd: '/tmp'),
         hcTerminal('t4', labels: {'herdr.space': 's2'}, cwd: '/srv/s2-now'),
+        hcTerminal('t3', labels: {'herdr.space': 's1'}, cwd: '/tmp'),
+        hcTerminal('t2', labels: {'herdr.space': 's1'}, cwd: '/srv/proj/sub'),
+        {
+          ...hcTerminal('t1', labels: {'herdr.space': 's1'}, cwd: '/srv/proj'),
+          'cwd': '/srv/started-in',
+        },
       ];
       await withApp().startAgent('s1', AgentProgram.claude);
       expect(runs().single['cwd'], '/srv/proj');
     });
 
-    test('skips terminals that ended or have no folder, and falls back to '
-        'the folder the space was made in without a live one', () async {
+    test('skips terminals that ended, have no folder or whose folder was '
+        'deleted, and falls back to the folder the space was made in '
+        'without a live one', () async {
       agentRuns(['claude']);
       hc.layout = {
         'spaces': [
           hcSpace('s1', [
             hcTab('b1', ['t1']),
-            hcTab('b2', ['t2', 't3']),
+            hcTab('b2', ['t2', 't5', 't3']),
           ], folder: '/srv/made-in'),
           hcSpace('s2', [hcTab('b4', ['t4'])], folder: '/srv/s2-made-in'),
         ],
@@ -666,6 +672,7 @@ void main() {
       hc.terminals = [
         hcTerminal('t1', labels: {'herdr.space': 's1'}, cwd: '/old', state: 'finished'),
         hcTerminal('t2', labels: {'herdr.space': 's1'}, cwd: ''),
+        hcTerminal('t5', labels: {'herdr.space': 's1'}, cwd: '/srv/gone (deleted)'),
         hcTerminal('t3', labels: {'herdr.space': 's1'}, cwd: '/srv/b2'),
         hcTerminal('t4', labels: {'herdr.space': 's2'}, cwd: '/old', state: 'finished'),
       ];
