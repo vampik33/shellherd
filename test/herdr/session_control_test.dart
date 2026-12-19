@@ -629,6 +629,51 @@ void main() {
       expect(runs(), hasLength(1));
     });
 
+    test('starts where the space\'s first live terminal is now, not in the '
+        'folder the space was made in', () async {
+      agentRuns(['claude']);
+      hc.layout = {
+        'spaces': [
+          hcSpace('s1', [
+            hcTab('b1', ['t1', 't2']),
+            hcTab('b2', ['t3']),
+          ], folder: '/home/u/other-space'),
+          hcSpace('s2', [hcTab('b4', ['t4'])], folder: '/srv/made-in'),
+        ],
+      };
+      hc.terminals = [
+        hcTerminal('t1', labels: {'herdr.space': 's1'}, cwd: '/srv/proj'),
+        hcTerminal('t2', labels: {'herdr.space': 's1'}, cwd: '/srv/proj/sub'),
+        hcTerminal('t3', labels: {'herdr.space': 's1'}, cwd: '/tmp'),
+        hcTerminal('t4', labels: {'herdr.space': 's2'}, cwd: '/srv/s2-now'),
+      ];
+      await withApp().startAgent('s1', AgentProgram.claude);
+      expect(runs().single['cwd'], '/srv/proj');
+    });
+
+    test('skips terminals that ended or have no folder, and falls back to '
+        'the folder the space was made in without a live one', () async {
+      agentRuns(['claude']);
+      hc.layout = {
+        'spaces': [
+          hcSpace('s1', [
+            hcTab('b1', ['t1']),
+            hcTab('b2', ['t2', 't3']),
+          ], folder: '/srv/made-in'),
+          hcSpace('s2', [hcTab('b4', ['t4'])], folder: '/srv/s2-made-in'),
+        ],
+      };
+      hc.terminals = [
+        hcTerminal('t1', labels: {'herdr.space': 's1'}, cwd: '/old', state: 'finished'),
+        hcTerminal('t2', labels: {'herdr.space': 's1'}, cwd: ''),
+        hcTerminal('t3', labels: {'herdr.space': 's1'}, cwd: '/srv/b2'),
+        hcTerminal('t4', labels: {'herdr.space': 's2'}, cwd: '/old', state: 'finished'),
+      ];
+      await withApp().startAgent('s1', AgentProgram.claude);
+      await withApp().startAgent('s2', AgentProgram.claude);
+      expect([for (final r in runs()) r['cwd']], ['/srv/b2', '/srv/s2-made-in']);
+    });
+
     test("a space without a folder starts in the core's folder; one that "
         'only a live terminal brings yet, in that terminal\'s', () async {
       agentRuns(['claude']);
