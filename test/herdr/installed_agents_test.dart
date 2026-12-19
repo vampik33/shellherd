@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+
+import 'package:dartssh2/dartssh2.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/agent_kind.dart';
@@ -396,4 +399,33 @@ void main() {
       );
     });
   });
+
+  test("a read of programs.json the link does not answer fails the check: "
+      'no table is made up, and no probe runs', () async {
+    final ssh = _SilentSsh();
+    final known = await sshKnownAgents(
+      ssh,
+      timeout: const Duration(milliseconds: 50),
+      herdrApp: true,
+    );
+    expect(known.agents, builtInAgents);
+    expect(known.installed, isNull);
+    expect(ssh.execs, 1);
+  });
+}
+
+/// An SSH link whose execs never open.
+class _SilentSsh extends Fake implements SSHClient {
+  var execs = 0;
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) {
+    execs++;
+    return Completer<SSHSession>().future;
+  }
 }

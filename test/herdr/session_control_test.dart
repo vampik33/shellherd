@@ -936,6 +936,28 @@ void main() {
         expect(commands, isEmpty);
       });
 
+      test("an agent of the user's whose argv looks like a shell's runs, and "
+          'is not killed', () async {
+        const python = AgentProgram('py', 'Python', ['python3', '-i']);
+        hc.gets.addAll([
+          t9(foreground: [bash, '-ic', r'"$@"; exec "$0" -i', bash, 'python3', '-i']),
+          t9(foreground: ['/usr/bin/python3', '-i']),
+        ]);
+        await started().startAgent('s1', python);
+        expect(kills(), isEmpty);
+      });
+
+      test("the shell back in front of such an agent still ends it", () async {
+        const python = AgentProgram('py', 'Python', ['python3', '-i']);
+        hc.gets.add(t9(foreground: shellAgain));
+        hc.text = 'python3: not found';
+        await expectLater(
+          started().startAgent('s1', python),
+          endedAtOnce('Python ended at once:\npython3: not found'),
+        );
+        expect(kills(), ['t9']);
+      });
+
       test('in a new space, its shell is killed, not the space', () async {
         hc.gets.add(t9(foreground: [bash, '-li']));
         hc.text = 'codex: not found';

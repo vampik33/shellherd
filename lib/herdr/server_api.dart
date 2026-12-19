@@ -465,7 +465,7 @@ class HcSessionControl implements SessionControl {
   /// kills that terminal, the shell left in it, and throws.
   Future<void> _follow(Map<String, Object?> reply, AgentProgram agent) async {
     if (reply['terminal'] case final String terminal) {
-      final ended = await _ended(terminal, agent.program);
+      final ended = await _ended(terminal, agent);
       if (ended == null) return;
       try {
         await _client.kill(terminal);
@@ -481,15 +481,18 @@ class HcSessionControl implements SessionControl {
   }
 
   /// Reads [terminal] until its agent runs. Returns null when it runs, or
-  /// when no verdict came; else what the terminal says of [program] (see
+  /// when no verdict came; else what the terminal says of [agent]'s program (see
   /// [_said]), which can be nothing.
-  Future<String?> _ended(String terminal, String program) async {
+  Future<String?> _ended(String terminal, AgentProgram agent) async {
     final waited = Stopwatch()..start();
     var failures = 0;
     while (true) {
       HcLaunch launch;
       try {
-        launch = hcAgentLaunch(await _client.terminal(terminal));
+        launch = hcAgentLaunch(
+          await _client.terminal(terminal),
+          run: agent.run,
+        );
         failures = 0;
       } on HerdrException catch (e) {
         // A gone terminal has ended; another failure says nothing.
@@ -504,7 +507,7 @@ class HcSessionControl implements SessionControl {
         case HcLaunch.running:
           return null;
         case HcLaunch.ended:
-          return _said(terminal, program);
+          return _said(terminal, agent.program);
         case HcLaunch.starting:
           if (waited.elapsed >= startDeadline) return null;
           await Future<void>.delayed(startPoll);
@@ -547,10 +550,13 @@ enum HcLaunch { starting, running, ended }
 /// never ran. Anything else in front, or a status the program reported,
 /// is the agent. Under fish, and in the plain `sh -c` the app runs for
 /// other shells, the wrapper stays in front while the agent runs, so there
-/// only a status or the deadline tells.
-HcLaunch hcAgentLaunch(HcTerminal t) {
+/// only a status or the deadline tells. The agent's own argv [run] in
+/// front is the agent whatever its shape, such as a `programs.json` entry
+/// of `[python3, -i]` (its program found on PATH or by a path).
+HcLaunch hcAgentLaunch(HcTerminal t, {List<String>? run}) {
   if (!t.live) return HcLaunch.ended;
   if (t.status != null) return HcLaunch.running;
+  if (run != null && _isRun(t.foregroundArgv, run)) return HcLaunch.running;
   return switch (t.foregroundArgv) {
     null || [] => HcLaunch.starting,
     [_, '-i' || '-li'] => HcLaunch.ended,
@@ -559,6 +565,18 @@ HcLaunch hcAgentLaunch(HcTerminal t) {
       HcLaunch.starting,
     _ => HcLaunch.running,
   };
+}
+
+/// Whether [argv] is [run] as it was started: the same args, and the same
+/// program by its last path segment.
+bool _isRun(List<String>? argv, List<String> run) {
+  if (argv == null || argv.length != run.length || run.isEmpty) return false;
+  String name(String p) => p.split('/').last;
+  if (name(argv.first) != name(run.first)) return false;
+  for (var i = 1; i < run.length; i++) {
+    if (argv[i] != run[i]) return false;
+  }
+  return true;
 }
 
 /// Keeps a copy of the session current over one link.

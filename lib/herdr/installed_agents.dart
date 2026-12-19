@@ -158,9 +158,9 @@ final herdrAppProgramsCommand = [
 
 /// The Herdr app's agents on the PC over [ssh] ([herdrAppAgents]). A file
 /// that cannot be read, is too big or is not UTF-8 counts as none, as in
-/// the Herdr app; so does one the link fails to read, whose check fails
-/// anyway.
-Future<List<AgentProgram>> sshHerdrAppAgents(
+/// the Herdr app. Null when the link did not answer: what the file holds
+/// is not known.
+Future<List<AgentProgram>?> sshHerdrAppAgents(
   SSHClient ssh, {
   required Duration timeout,
 }) async {
@@ -171,21 +171,24 @@ Future<List<AgentProgram>> sshHerdrAppAgents(
       timeout,
       maxBytes: _maxTableBytes + 1,
     );
+    if (code == null) return null;
     if (code != 0 || bytes.isEmpty || bytes.length > _maxTableBytes) {
       return builtInAgents;
     }
     return herdrAppAgents(utf8.decode(bytes));
   } on TimeoutException {
-    return builtInAgents;
+    return null;
   } on SSHError {
-    return builtInAgents;
+    return null;
   } on FormatException {
     return builtInAgents;
   }
 }
 
 /// The agents of a link over [ssh] and which the PC can start: the Herdr
-/// app's with [herdrApp], else herdr's.
+/// app's with [herdrApp], else herdr's. A read of `programs.json` that
+/// failed fails the check, with the built-in agents, so that the cache
+/// keeps no table the PC did not give.
 Future<KnownAgents> sshKnownAgents(
   SSHClient ssh, {
   required Duration timeout,
@@ -194,6 +197,7 @@ Future<KnownAgents> sshKnownAgents(
   final agents = herdrApp
       ? await sshHerdrAppAgents(ssh, timeout: timeout)
       : herdrAgents;
+  if (agents == null) return (agents: builtInAgents, installed: null);
   try {
     final installed = await sshInstalledAgents(ssh, agents, timeout: timeout);
     return (agents: agents, installed: installed);
