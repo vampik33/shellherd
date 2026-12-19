@@ -47,7 +47,10 @@ shellherd is an independent project and is not affiliated with herdr.
   `programs.json` in the app's folder on the computer (`$HERDR_APP_HOME`,
   else `$XDG_CONFIG_HOME/herdr-app`, else `~/.config/herdr-app`, as SSH
   commands see them): its `run` and `name` change an agent or add your
-  own, as in the app; a file the app would refuse counts for nothing. In
+  own, as in the app; a file the app would refuse counts for nothing. One
+  the phone cannot read, or over 64 KiB, leaves the app's list unknown:
+  the menus offer its built-in agents with a note, and a new space starts
+  with none chosen. In
   herdr, the agents are those of them that herdr has a kind of, and herdr
   picks the program. Only the agents the
   computer has are offered, as its login shell finds them (programs and

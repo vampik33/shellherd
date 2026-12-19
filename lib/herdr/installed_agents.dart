@@ -171,9 +171,10 @@ final herdrAppProgramsCommand = [
 ].join(' ');
 
 /// The Herdr app's agents on the PC over [ssh] ([herdrAppAgents]). A file
-/// that cannot be read, is too big or is not UTF-8 counts as none, as in
-/// the Herdr app. Null when the link did not answer: what the file holds
-/// is not known.
+/// that is not UTF-8 counts as none, as in the Herdr app. Null when what
+/// the file holds is not known: the link did not answer, or the file could
+/// not be read or is too big (where the Herdr app would use none of it),
+/// so that a list without the user's own agents is not offered as theirs.
 Future<List<AgentProgram>?> sshHerdrAppAgents(
   SSHClient ssh, {
   required Duration timeout,
@@ -186,9 +187,8 @@ Future<List<AgentProgram>?> sshHerdrAppAgents(
       maxBytes: _maxTableBytes + 1,
     );
     // A file over the cap is cut, so the read has no exit code.
-    if (bytes.length > _maxTableBytes) return builtInAgents;
-    if (code == null) return null;
-    if (code != 0 || bytes.isEmpty) return builtInAgents;
+    if (code != 0 || bytes.length > _maxTableBytes) return null;
+    if (bytes.isEmpty) return builtInAgents;
     return herdrAppAgents(utf8.decode(bytes));
   } on TimeoutException {
     return null;

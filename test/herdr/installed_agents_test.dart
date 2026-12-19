@@ -362,6 +362,17 @@ void main() {
       expect(await read({}), ('', 0));
     });
 
+    test('a file it cannot read exits non-zero', () async {
+      final f = File('${home.path}/.config/herdr-app/programs.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{}');
+      await Process.run('chmod', ['000', f.path]);
+      final (_, code) = await read({});
+      expect(code, isNot(0));
+    }, skip: Process.runSync('id', ['-u']).stdout.toString().trim() == '0'
+        ? 'root reads any file'
+        : null);
+
     test('reads at most one byte over 64 KiB', () async {
       File('${home.path}/.config/herdr-app/programs.json')
         ..createSync(recursive: true)
@@ -453,15 +464,36 @@ void main() {
       expect(ssh.commands.last, isNot(contains("'claude'")));
     });
 
-    test('a file over 64 KiB counts as none, and the check stands', () async {
+    test('a file over 64 KiB leaves the list unread, and fails the check',
+        () async {
       final ssh = _AnsweringSsh(
         table: 'x' * (64 * 1024 + 1),
         installed: {'codex'},
       );
       final k = await known(ssh);
+      expect(k.agents, isNull);
+      expect(k.installed, isNull);
+      expect(ssh.commands, hasLength(2));
+    });
+
+    test('a read that exits non-zero leaves the list unread, and fails the '
+        'check', () async {
+      final ssh = _AnsweringSsh(table: '', installed: {'codex'}, readCode: 1);
+      final k = await known(ssh);
+      expect(k.agents, isNull);
+      expect(k.installed, isNull);
+      expect(ssh.commands, hasLength(2));
+    });
+
+    test('a file of exactly 64 KiB is read', () async {
+      final json = '{"programs": {}}';
+      final ssh = _AnsweringSsh(
+        table: json + ' ' * (64 * 1024 - json.length),
+        installed: {'codex'},
+      );
+      final k = await known(ssh);
       expect(k.agents, builtInAgents);
       expect(k.installed, {AgentProgram.codex});
-      expect(ssh.commands, hasLength(2));
     });
 
     test('a failed check of the added programs fails the check', () async {
@@ -490,9 +522,17 @@ void main() {
 /// every installed check with the markers of [installed]; the check of the
 /// exec numbered [failFrom] or later (1-based, reads included) exits 1.
 class _AnsweringSsh extends Fake implements SSHClient {
-  _AnsweringSsh({required this.table, required this.installed, this.failFrom});
+  _AnsweringSsh({
+    required this.table,
+    required this.installed,
+    this.failFrom,
+    this.readCode = 0,
+  });
 
   final String table;
+
+  /// The exit code of the read of programs.json.
+  final int readCode;
   final Set<String> installed;
   final int? failFrom;
   final commands = <String>[];
@@ -513,7 +553,7 @@ class _AnsweringSsh extends Fake implements SSHClient {
               '\nherdr-check-complete\n';
     // Answered later, so that the other exec opens first.
     await Future<void>.value();
-    return _Session(utf8.encode(out), fails ? 1 : 0);
+    return _Session(utf8.encode(out), read ? readCode : (fails ? 1 : 0));
   }
 }
 
