@@ -61,7 +61,8 @@ abstract interface class PaneApi {
   });
 }
 
-/// What the lists ask of the server: spaces and agents, made and ended. Nothing moves the focus on the PC.
+/// What the lists ask of the server: spaces and agents, made and ended.
+/// Nothing moves the focus on the PC.
 ///
 /// Errors are [HerdrException]s, and [HerdrAppException]s from the Herdr
 /// app's window.
@@ -553,10 +554,10 @@ enum HcLaunch { starting, running, ended }
 /// only a status or the deadline tells. The agent's own argv [run] in
 /// front is the agent whatever its shape, such as a `programs.json` entry
 /// of `[python3, -i]` (its program found on PATH or by a path).
-HcLaunch hcAgentLaunch(HcTerminal t, {List<String>? run}) {
+HcLaunch hcAgentLaunch(HcTerminal t, {required List<String> run}) {
   if (!t.live) return HcLaunch.ended;
   if (t.status != null) return HcLaunch.running;
-  if (run != null && _isRun(t.foregroundArgv, run)) return HcLaunch.running;
+  if (_isRun(t.foregroundArgv, run)) return HcLaunch.running;
   return switch (t.foregroundArgv) {
     null || [] => HcLaunch.starting,
     [_, '-i' || '-li'] => HcLaunch.ended,
@@ -569,15 +570,11 @@ HcLaunch hcAgentLaunch(HcTerminal t, {List<String>? run}) {
 
 /// Whether [argv] is [run] as it was started: the same args, and the same
 /// program by its last path segment.
-bool _isRun(List<String>? argv, List<String> run) {
-  if (argv == null || argv.length != run.length || run.isEmpty) return false;
-  String name(String p) => p.split('/').last;
-  if (name(argv.first) != name(run.first)) return false;
-  for (var i = 1; i < run.length; i++) {
-    if (argv[i] != run[i]) return false;
-  }
-  return true;
-}
+bool _isRun(List<String>? argv, List<String> run) =>
+    argv != null &&
+    argv.length == run.length &&
+    argv.first.split('/').last == run.first.split('/').last &&
+    listEquals(argv.sublist(1), run.sublist(1));
 
 /// Keeps a copy of the session current over one link.
 abstract interface class SnapshotCache {

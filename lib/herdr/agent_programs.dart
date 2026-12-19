@@ -115,14 +115,12 @@ List<AgentProgram> herdrAppAgents(String? mine) {
       run: value.run.isNotEmpty ? value.run : base?.run ?? const [],
     );
   }
-  final keys = [
+  final agents = [
     for (final MapEntry(:key, :value) in table.entries)
-      if (value.run.isNotEmpty) key,
-  ]..sort(_inMenuOrder);
-  return [
-    for (final key in keys)
-      AgentProgram(key, table[key]!.name ?? key, List.unmodifiable(table[key]!.run)),
-  ];
+      if (value.run.isNotEmpty)
+        AgentProgram(key, value.name ?? key, List.unmodifiable(value.run)),
+  ]..sort((a, b) => _inMenuOrder(a.key, b.key));
+  return agents;
 }
 
 int _inMenuOrder(String a, String b) {

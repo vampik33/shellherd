@@ -34,17 +34,18 @@ const AgentOffer checkingAgents = (
 /// when it failed, as starting a missing one fails visibly (with no answer
 /// at all, the Herdr app's).
 AgentOffer agentOffer(KnownAgents? known, String pc) {
-  final found = known?.installed;
-  if (found == null) {
+  final (agents: all, :installed) =
+      known ?? (agents: builtInAgents, installed: null);
+  if (installed == null) {
     return (
-      agents: known?.agents ?? builtInAgents,
+      agents: all,
       note: 'Could not check installed agents',
       checking: false,
     );
   }
   final agents = [
-    for (final a in known!.agents)
-      if (found.contains(a)) a,
+    for (final a in all)
+      if (installed.contains(a)) a,
   ];
   return (
     agents: agents,

@@ -710,7 +710,10 @@ void main() {
         expect(argv.skip(4), kind.run);
         // Its own wrapper is no agent yet.
         expect(
-          hcAgentLaunch(HcTerminal.fromJson(hcTerminal('t9', foreground: argv))),
+          hcAgentLaunch(
+            HcTerminal.fromJson(hcTerminal('t9', foreground: argv)),
+            run: kind.run,
+          ),
           HcLaunch.starting,
         );
       }
@@ -1080,7 +1083,10 @@ void main() {
 
       test('the shapes in front of an agent\'s terminal', () {
         HcLaunch launch(List<String>? argv) =>
-            hcAgentLaunch(HcTerminal.fromJson(t9(foreground: argv)));
+            hcAgentLaunch(
+              HcTerminal.fromJson(t9(foreground: argv)),
+              run: AgentProgram.claude.run,
+            );
         const posix = r'"$@"; exec "$0" -i';
         for (final argv in [
           wrapper,
@@ -1131,6 +1137,7 @@ void main() {
         expect(
           hcAgentLaunch(
             HcTerminal.fromJson(t9(state: 'finished', foreground: null)),
+            run: AgentProgram.claude.run,
           ),
           HcLaunch.ended,
         );
@@ -1139,6 +1146,7 @@ void main() {
             HcTerminal.fromJson(
               t9(foreground: shellAgain, status: {'state': 'done'}),
             ),
+            run: AgentProgram.claude.run,
           ),
           HcLaunch.running,
         );
@@ -1157,7 +1165,11 @@ void main() {
           });
           expect(t.foregroundArgv, isNull, reason: '$argv');
           expect(t.foregroundPid, 1);
-          expect(hcAgentLaunch(t), HcLaunch.starting, reason: '$argv');
+          expect(
+            hcAgentLaunch(t, run: AgentProgram.claude.run),
+            HcLaunch.starting,
+            reason: '$argv',
+          );
         }
       });
 
