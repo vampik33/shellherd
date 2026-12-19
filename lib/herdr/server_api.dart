@@ -336,8 +336,8 @@ class HerdrSessionControl implements SessionControl {
 /// window's) they are not offered. An agent starts without the window:
 /// herdr-core runs it in a terminal labeled `herdr.space=<space>` (and
 /// `herdr.seen=0`, as the window's own starts), where the space's first
-/// live terminal is now, the one the app names the space after, else in
-/// the folder the space was made in ([hcStartFolder]), and only
+/// live terminal is now, else in the folder the space was made in
+/// ([hcStartFolder]), and only
 /// in a space the layout or those terminals still have. A
 /// Herdr window that shows the space adopts such a terminal as a new tab
 /// (its SKILL.md; window.rs `reconcile`, `adopt_layout`), also a window on
@@ -783,8 +783,9 @@ class HcPaneApi implements PaneApi {
 }
 
 /// The folder an agent started in [space] runs in: where the space's first
-/// live terminal of [live] is now, in layout order, as the Herdr app names
-/// the space after it; else the folder the space was made in, which can be
+/// live terminal of [live] is now, in layout order (the Herdr app names the
+/// space after its first terminal); else the folder the space was made in,
+/// which can be
 /// another space's (the window makes a space in the focused pane's folder)
 /// or one its terminals have since left. The window itself starts a new tab
 /// where the focused pane of its shown tab is (window.rs `folder_for`,
