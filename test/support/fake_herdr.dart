@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_connection.dart';
+import 'package:shellherd/herdr/installed_agents.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
 import 'package:shellherd/herdr/server_api.dart';
 import 'package:shellherd/herdr/transcript/opencode_session.dart';
@@ -337,6 +338,10 @@ class FakeLink {
 
   /// The OpenCode reads of the link; null for none.
   final OpenCodeReader? openCode;
+
+  /// Which agents the PC can start; null where the link cannot tell. Set
+  /// before the link opens.
+  InstalledAgentsCheck? installedAgents;
   final done = Completer<void>();
   var closed = false;
 
@@ -351,6 +356,7 @@ class FakeLink {
       transcriptRanges: transcriptRanges,
       slashCommands: slashCommands,
       openCode: openCode,
+      installedAgents: installedAgents,
       done: done.future,
       close: ({broken = false}) {
         closed = true;
@@ -374,6 +380,7 @@ class FakeLink {
       transcriptTails: link.transcriptTails,
       slashCommands: link.slashCommands,
       openCode: link.openCode,
+      installedAgents: link.installedAgents,
     ),
   };
 }

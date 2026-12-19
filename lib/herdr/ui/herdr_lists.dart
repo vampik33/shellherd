@@ -46,6 +46,7 @@ class ListActions {
     this.closeSpace,
     this.closeAgent,
     this.pinAgent,
+    this.agents = AgentProgram.values,
   });
 
   static const none = ListActions();
@@ -59,6 +60,10 @@ class ListActions {
 
   /// Pins the agent, or unpins it with false.
   final void Function(Agent agent, bool pinned)? pinAgent;
+
+  /// The agents [newAgent] offers: the ones the PC can start, as far as
+  /// known.
+  final List<AgentProgram> agents;
 }
 
 /// All agents of the session, the ones that need attention first, and
@@ -198,7 +203,7 @@ List<Widget> _spaceRows(
       aside: '${w.paneCount} pane${w.paneCount == 1 ? '' : 's'}',
       menu: [
         if (actions.newAgent case final start?)
-          for (final kind in AgentProgram.values)
+          for (final kind in actions.agents)
             ('New ${kind.label} agent', () => start(w, kind)),
         if (actions.closeSpace case final close?)
           ('Close space', () => close(w)),
