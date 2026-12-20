@@ -279,6 +279,18 @@ pick() {
   fi
 }
 
+# Stdin with the global git email masked, so that nothing verify.sh prints shows it.
+mask_global() {
+  awk -v g="$({ git config --global user.email 2>/dev/null || true; } | tr '[:upper:]' '[:lower:]')" '{
+    s = $0; out = ""
+    while (g != "" && (i = index(tolower(s), g)) > 0) {
+      out = out substr(s, 1, i - 1) "<the global git email>"
+      s = substr(s, i + length(g))
+    }
+    print out s
+  }'
+}
+
 # Added lines on stdin; prints each rule an added line breaks, with the line (never the
 # global git email itself). Exit 1 when one does. 10.0.0.2 is the one fixture address
 # (test/ssh/stores_test.dart); loopback and the documentation ranges are allowed.
@@ -289,14 +301,7 @@ hygiene_lines() {
   global=$(git config --global user.email 2>/dev/null || true)
   # The rules below read the lines with the global git email masked, so that none prints it.
   masked=$(mktemp)
-  awk -v g="$(tr '[:upper:]' '[:lower:]' <<<"$global")" '{
-    s = $0; out = ""
-    while (g != "" && (i = index(tolower(s), g)) > 0) {
-      out = out substr(s, 1, i - 1) "<the global git email>"
-      s = substr(s, i + length(g))
-    }
-    print out s
-  }' "$tmp" >"$masked"
+  mask_global <"$tmp" >"$masked"
   grep -nE '/(home|Users)/[A-Za-z0-9._-]{2,}/' "$masked" | cut -c1-200 | sed 's/^/home path: line /' | grep . && bad=1
   # Each run of digit groups joined by dots, so that one address cannot hide the next.
   grep -noE '[0-9]+(\.[0-9]+)*' "$masked" | grep -E '^[0-9]+:([0-9]{1,3}\.){3}[0-9]{1,3}$' | sed 's/:/ /' |
@@ -402,7 +407,7 @@ untracked=$(git ls-files --others --exclude-standard) || fail setup /dev/null "g
 changed=$(printf '%s\n' "$diffed" "$untracked" | sed '/^$/d' | sort -u)
 echo "changed since ${base:0:12}: $(grep -c . <<<"$changed") files"
 both=$(comm -12 <(git diff --name-only --cached | sort) <(git diff --name-only | sort))
-[ -n "$both" ] && echo "NOTE staged and unstaged changes in: $(tr '\n' ' ' <<<"$both")(the working tree is what gets checked)"
+[ -n "$both" ] && echo "NOTE staged and unstaged changes in: $(tr '\n' ' ' <<<"$both")(the working tree is what gets checked)" | mask_global
 
 version_only=""
 if grep -qx pubspec.yaml <<<"$changed"; then
@@ -437,7 +442,7 @@ while IFS= read -r f; do
     cat "$f"
   else
     git diff -U0 --no-color "$base" -- "$f" | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2-
-  fi | hygiene_lines | sed "s|^|$f: |" >>"$out/hygiene.log"
+  fi | hygiene_lines | F="$f" awk '{ print ENVIRON["F"] ": " $0 }' | mask_global >>"$out/hygiene.log"
 done <<<"$changed"
 [ ! -s "$out/hygiene.log" ] ||
   fail hygiene "$out/hygiene.log" "an added line breaks the public-repo rules (README, Contributing)"

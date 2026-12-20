@@ -25,7 +25,7 @@ From the repo root:
 - **full** for `lib/`, `test/support/`, a test file whose `@Tags` holds herdr, hc, sshd, docker or opencode, `dart_test.yaml`, `pubspec.*` or this skill's other files; otherwise **quick**.
 - Plus **run** for `lib/`, `linux/`, `assets/`, `pubspec.*`, `integration_test/` or this skill's other files; plus **apk** for `android/` or `pubspec.*`; plus **self-test** (`tests/pick_test.sh`) for this skill's other files.
 
-Every run starts with `setup` (lock, base) and `hygiene` (repo-local identity on every commit since the base; no added home path, IPv4 outside loopback and the documentation ranges, email, or your global git email, which no rule prints), also for a docs-only change, which stops there; then `deps` (per tier) and `pub` (`--enforce-lockfile`); when **self-test** is picked, it runs between `deps` and `pub`.
+Every run starts with `setup` (lock, base) and `hygiene` (repo-local identity on every commit since the base; no added home path, IPv4 outside loopback and the documentation ranges, email, or your global git email, which verify.sh never prints, not even in a file name), also for a docs-only change, which stops there; then `deps` (per tier) and `pub` (`--enforce-lockfile`); when **self-test** is picked, it runs between `deps` and `pub`.
 
 ## What runs
 
