@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
+import 'package:shellherd/herdr/hc_link.dart';
 import 'package:shellherd/herdr/socket_paths.dart';
 import 'package:shellherd/ssh/host.dart';
 
@@ -159,6 +160,26 @@ void main() {
     expect(lookups, hasLength(6));
   });
 
+  test('a kept herdr-core socket keeps whether HC_SOCKET named it', () async {
+    final host = _host();
+    const named = (path: '/run/a.sock', named: true);
+    final got = <HcSocket>[];
+    Future<HcSocket> hcLookup() async {
+      lookups.add(named.path);
+      return named;
+    }
+
+    Future<String> hcConnect(HcSocket socket) async {
+      got.add(socket);
+      return connect(socket.path);
+    }
+
+    await paths.connect(host, hcLookup, hcConnect);
+    await paths.connect(host, hcLookup, hcConnect);
+    expect(lookups, hasLength(1));
+    expect(got, [named, named]);
+  });
+
   group('of links that look the path up at once', () {
     /// Starts a link to [host] whose lookup and connect end when the test
     /// completes them; its connect is the second completer.
@@ -273,7 +294,7 @@ void main() {
           await Future<void>.delayed(Duration.zero);
         }
         await Future.wait(settled);
-        final kept = paths[host];
+        final kept = paths[host] as String?;
         final reason = 'seed $seed: lookups $lookups, connected $overtaken';
         if (lookups.isNotEmpty && overtaken.containsKey(lookups.last)) {
           expect(kept, '/run/${lookups.last}.sock', reason: reason);

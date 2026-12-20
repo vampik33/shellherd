@@ -44,6 +44,8 @@ List<int> encodeNdjson(Map<String, Object?> message) =>
 /// herdr ends every line with one, so that is a connection cut off in the
 /// middle of a line, and the stream just ends. Invalid UTF-8, invalid JSON or
 /// a non-object value is reported as an [NdjsonFormatException] stream error.
+/// So is a line over [maxLine] bytes, which also ends the stream: the bytes
+/// after it cannot be told from the rest of that line.
 ///
 /// Built from a transformer, not `async*`: an `async*` body cannot be
 /// cancelled while it waits for input, so a timed-out read could not
@@ -51,26 +53,55 @@ List<int> encodeNdjson(Map<String, Object?> message) =>
 ///
 /// Sockets and SSH channels are `Stream<Uint8List>` at runtime even when
 /// typed as `Stream<List<int>>`; the cast keeps the handler type-safe.
-Stream<Map<String, Object?>> decodeNdjson(Stream<List<int>> input) {
+Stream<Map<String, Object?>> decodeNdjson(
+  Stream<List<int>> input, {
+  int maxLine = ndjsonMaxLine,
+}) {
   final pending = BytesBuilder(copy: false);
+  var over = false;
   return input.cast<List<int>>().transform(
     StreamTransformer<List<int>, Map<String, Object?>>.fromHandlers(
       handleData: (chunk, sink) {
+        if (over) return;
+        // Whether [more] bytes still fit the line; else it ends the stream.
+        bool fits(int more) {
+          if (pending.length + more <= maxLine) return true;
+          over = true;
+          pending.clear();
+          sink
+            ..addError(NdjsonFormatException('a line over $maxLine bytes'))
+            ..close();
+          return false;
+        }
+
         var start = 0;
         for (
           var end = chunk.indexOf(_newline);
           end >= 0;
           end = chunk.indexOf(_newline, start)
         ) {
+          if (!fits(end - start)) return;
           pending.add(chunk.sublist(start, end));
           _decodeLine(pending.takeBytes(), sink);
           start = end + 1;
         }
-        if (start < chunk.length) pending.add(chunk.sublist(start));
+        if (start < chunk.length) {
+          if (!fits(chunk.length - start)) return;
+          pending.add(chunk.sublist(start));
+        }
+      },
+      handleError: (error, trace, sink) {
+        if (!over) sink.addError(error, trace);
       },
     ),
   );
 }
+
+/// The longest line the app takes from herdr or herdr-core: 64 MiB, as
+/// much as herdr-core keeps of replies for one client (`MAX_CONTROL` in
+/// its wire.rs), and four times the largest frame it sends
+/// (`hcMaxPayload`), far above any reply the app asks for.
+const ndjsonMaxLine = 64 * 1024 * 1024;
 
 const _newline = 0x0A;
 

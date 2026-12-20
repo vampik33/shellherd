@@ -6,11 +6,12 @@ import '../ssh/host.dart';
 import 'api/herdr_client.dart';
 
 /// The socket paths that the links of this isolate found, by host and
-/// session, so that a new link skips the lookup exec, one round trip and a
-/// shell start. Held in memory only: a path found again after a restart
+/// session (for herdr-core an `HcSocket`, with where it came from), so
+/// that a new link skips the lookup exec, one round trip and a shell
+/// start. Held in memory only: a path found again after a restart
 /// costs one exec. A host whose socket is set by hand has nothing to keep.
 class SocketPaths {
-  final _paths = <String, String>{};
+  final _paths = <String, Object>{};
 
   /// How many lookups have started for each key: only the latest keeps
   /// the path it found.
@@ -27,11 +28,11 @@ class SocketPaths {
   ]);
 
   /// The path kept for [host]; null while there is none.
-  String? operator [](Host host) => _paths[keyOf(host)];
+  Object? operator [](Host host) => _paths[keyOf(host)];
 
   /// Keeps [path] for [host], as a link that connected there does.
   @visibleForTesting
-  void operator []=(Host host, String path) => _paths[keyOf(host)] = path;
+  void operator []=(Host host, Object path) => _paths[keyOf(host)] = path;
 
   /// What [connect] gives for the socket of [host]: at the path kept for
   /// it, else at the one [lookup] finds, which is then kept.
@@ -46,16 +47,16 @@ class SocketPaths {
   /// one that found it: a later lookup saw the server more recently. An
   /// attempt that ends after a newer one, such as one its link gave up on,
   /// keeps nothing.
-  Future<T> connect<T>(
+  Future<T> connect<P extends Object, T>(
     Host host,
-    Future<String> Function() lookup,
-    Future<T> Function(String path) connect,
+    Future<P> Function() lookup,
+    Future<T> Function(P path) connect,
   ) async {
     final key = keyOf(host);
     final kept = _paths[key];
     HerdrNoSocketException? stale;
     StackTrace? staleTrace;
-    if (kept != null) {
+    if (kept is P) {
       try {
         return await connect(kept);
       } on HerdrNoSocketException catch (e, trace) {

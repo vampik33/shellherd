@@ -181,8 +181,9 @@ class _PaneScreenState extends State<PaneScreen> {
 
   late final SeenMarker _seen;
 
-  /// The chat is on the screen and current, for [_seen].
-  final _chatCurrent = ValueNotifier(false);
+  /// The chat or the exact screen is on the screen and current, for
+  /// [_seen].
+  final _current = ValueNotifier(false);
 
   late final _details = widget.chatDetails ?? ChatDetails();
 
@@ -202,7 +203,7 @@ class _PaneScreenState extends State<PaneScreen> {
       widget.connection.snapshot,
     ]);
     // Before the seen marker: on the snapshot where its agent stops, the
-    // OpenCode chat stops being current before the marker reads [_chatCurrent].
+    // OpenCode chat stops being current before the marker reads [_current].
     _openCode = OpenCodeStream(
       () => widget.connection.openCode,
       () => _openCodeSession,
@@ -213,7 +214,7 @@ class _PaneScreenState extends State<PaneScreen> {
       widget.connection,
       widget.paneId,
       _poller,
-      current: _chatCurrent,
+      current: _current,
     );
     _stream = PaneStream(
       () => widget.connection.screens,
@@ -233,6 +234,7 @@ class _PaneScreenState extends State<PaneScreen> {
       _poller.view,
       _stream.view,
       _stream.unavailable,
+      _stream.live,
       _transcript.view,
       _transcript.unavailable,
       _transcript.live,
@@ -402,7 +404,9 @@ class _PaneScreenState extends State<PaneScreen> {
     final chat = _chatFeed;
     _transcript.running = _shown && _chatting && chat == _transcript;
     _openCode.running = _shown && _chatting && chat == _openCode;
-    _chatCurrent.value = feed == _Feed.chat && chat.live.value;
+    _current.value =
+        (feed == _Feed.chat && chat.live.value) ||
+        (feed == _Feed.stream && _stream.live.value);
     final polling = _shown && feed == _Feed.reads;
     if (polling == _polling) return;
     _polling = polling;
@@ -433,7 +437,7 @@ class _PaneScreenState extends State<PaneScreen> {
     _route?.removeStatusListener(_followRoute);
     _lifecycle.dispose();
     _seen.dispose();
-    _chatCurrent.dispose();
+    _current.dispose();
     if (widget.chatDetails == null) _details.dispose();
     if (_shown) widget.onShown?.call(false);
     _sender.cancel();

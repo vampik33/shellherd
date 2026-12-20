@@ -76,6 +76,22 @@ void main() {
     });
   });
 
+  group('hcSocket', () {
+    test('says whether HC_SOCKET named the socket, also at the default '
+        'session\'s path', () {
+      expect(hcSocket('socket /tmp/x/herdr-core/default.sock', 'default'), (
+        path: '/tmp/x/herdr-core/default.sock',
+        named: true,
+      ));
+      expect(hcSocket('run /run/user/1000', 'default'), (
+        path: '/run/user/1000/herdr-core/default.sock',
+        named: false,
+      ));
+      expect(hcSocket('state /s', 'w'), (path: '/s/herdr-core/w/w.sock', named: false));
+      expect(hcSocket('socket core.sock', 'default'), isNull);
+    });
+  });
+
   group('hcSocketBase in sh', () {
     Future<String> base(
       Map<String, String?> env, {

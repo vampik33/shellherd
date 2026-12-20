@@ -103,6 +103,49 @@ void main() {
     );
   });
 
+  group('a line over maxLine', () {
+    Matcher over() => emitsError(
+      isA<NdjsonFormatException>().having((e) => e.message, 'message', contains('over 8 bytes')),
+    );
+
+    test('in one chunk is a format error that ends the stream', () async {
+      await expectLater(
+        decodeNdjson(chunks([utf8.encode('{"a":1}\n{"b":222}\n{"c":3}\n')]), maxLine: 8),
+        emitsInOrder([{'a': 1}, over(), emitsDone]),
+      );
+    });
+
+    test('split across chunks, with no newline yet, is one too', () async {
+      await expectLater(
+        decodeNdjson(chunks([utf8.encode('{"a":1}\n{"b":'), utf8.encode('2'), utf8.encode('222')]), maxLine: 8),
+        emitsInOrder([{'a': 1}, over(), emitsDone]),
+      );
+    });
+
+    test('a line of exactly maxLine bytes is taken', () async {
+      final line = utf8.encode('{"b":22}');
+      expect(line, hasLength(8));
+      expect(
+        await decodeNdjson(chunks([line.sublist(0, 3), [...line.sublist(3), 0x0A]]), maxLine: 8).toList(),
+        [{'b': 22}],
+      );
+    });
+
+    test('an error of the input after it is not passed on', () async {
+      final input = StreamController<List<int>>();
+      final got = <Object>[];
+      final done = Completer<void>();
+      decodeNdjson(input.stream, maxLine: 8).listen(got.add, onError: got.add, onDone: done.complete);
+      input
+        ..add(utf8.encode('{"b":2222}\n'))
+        ..addError(StateError('channel'))
+        ..add(utf8.encode('{"a":1}\n'));
+      await input.close();
+      await done.future;
+      expect(got, [isA<NdjsonFormatException>()]);
+    });
+  });
+
   test('invalid UTF-8 is a format error', () async {
     await expectLater(
       decodeNdjson(chunks([[0x7B, 0xFF, 0xFE, 0x7D, 0x0A]])),

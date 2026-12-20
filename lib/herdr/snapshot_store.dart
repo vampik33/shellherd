@@ -241,13 +241,16 @@ Map<String, Object?> savedSnapshotToJson(HerdrSnapshot s) => {
 
 /// Shows a saved snapshot on [connection] until its link is live, and
 /// saves each snapshot of the link to [store], [quiet] after the last
-/// change, and once more as of then when [dispose] comes while live.
+/// change, but no later than [longest] after the first unsaved one, so
+/// that busy agents cannot hold the save back; and once more as of then
+/// when [dispose] comes while live.
 class SnapshotSaver {
   SnapshotSaver(
     this._store,
     this._host,
     this._connection, {
     this.quiet = const Duration(seconds: 5),
+    this.longest = const Duration(seconds: 30),
   }) {
     _connection.snapshot.addListener(_changed);
     unawaited(_load());
@@ -257,7 +260,11 @@ class SnapshotSaver {
   final Host _host;
   final HerdrConnection _connection;
   final Duration quiet;
+  final Duration longest;
   Timer? _timer;
+
+  /// Set by the first change after a save; not restarted by later ones.
+  Timer? _deadline;
   var _stopped = false;
 
   Future<void> _load() async {
@@ -272,10 +279,16 @@ class SnapshotSaver {
   void _changed() {
     if (_stopped || _connection.snapshot.value == null) return;
     _timer?.cancel();
-    _timer = Timer(quiet, () {
-      _timer = null;
-      _save(_asOf());
-    });
+    _timer = Timer(quiet, _saveDue);
+    _deadline ??= Timer(longest, _saveDue);
+  }
+
+  void _saveDue() {
+    _timer?.cancel();
+    _timer = null;
+    _deadline?.cancel();
+    _deadline = null;
+    _save(_asOf());
   }
 
   /// When the snapshot was last known current: now while the link is live.
@@ -294,6 +307,8 @@ class SnapshotSaver {
     _stopped = true;
     _timer?.cancel();
     _timer = null;
+    _deadline?.cancel();
+    _deadline = null;
     _connection.snapshot.removeListener(_changed);
   }
 

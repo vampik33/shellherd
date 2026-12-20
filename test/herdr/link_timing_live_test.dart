@@ -211,7 +211,7 @@ Future<void> main() async {
       final paths = SocketPaths();
       final target = host(HerdrKind.herdrApp, core.name);
       expect(looksUp(await linkOnce(target, paths), 'socket dir lookup'), isTrue);
-      expect(paths[target], core.socketPath);
+      expect(paths[target], (path: core.socketPath, named: false));
       expect(looksUp(await linkOnce(target, paths), 'socket dir lookup'), isFalse);
     });
 
@@ -219,11 +219,11 @@ Future<void> main() async {
         'attempt', () async {
       final paths = SocketPaths();
       final target = host(HerdrKind.herdrApp, core.name);
-      paths[target] = '${dir.path}/moved.sock';
+      paths[target] = (path: '${dir.path}/moved.sock', named: false);
       final made = await linkOnce(target, paths);
       expect(looksUp(made, 'socket dir lookup'), isTrue);
       expect(made.where((l) => l.startsWith('slowbox: link attempt')), isEmpty);
-      expect(paths[target], core.socketPath);
+      expect(paths[target], (path: core.socketPath, named: false));
     });
 
     test('a socket set by hand is not kept', () async {

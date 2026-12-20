@@ -178,6 +178,10 @@ class PaneStream {
   /// frame.
   final unavailable = ValueNotifier(false);
 
+  /// True while a running observer has drawn [view]: the screen is the
+  /// pane's as it is now, not one an ended observer left.
+  final live = ValueNotifier(false);
+
   /// Why the observer failed, while [unavailable]: the first line of the
   /// error, for the user.
   String? get whyUnavailable => _why;
@@ -216,6 +220,7 @@ class PaneStream {
     _stop();
     view.dispose();
     unavailable.dispose();
+    live.dispose();
   }
 
   void _follow() {
@@ -247,12 +252,14 @@ class PaneStream {
     _channel?.close();
     _channel = null;
     _runSize = null;
+    live.value = false;
   }
 
   void _draw() {
     _publish = null;
     final text = screenText(_terminal);
     if (text != view.value.text) view.value = PaneView(text: text);
+    if (_channel != null) live.value = true;
   }
 
   /// Whether an observer can start: the link has an opener, the pane a

@@ -299,6 +299,37 @@ void main() {
       ]);
     });
 
+    test('two tabs with one id keep their own panes when a terminal is '
+        'adopted, and a label finds the first, as the app does', () {
+      final s = _snapshot(
+        [
+          hcTerminal('t1'),
+          hcTerminal('t2'),
+          hcTerminal('t3', labels: {'herdr.space': 's2', 'herdr.tab': 'b1'}),
+          hcTerminal('t4', labels: {'herdr.space': 's2'}),
+        ],
+        [
+          hcSpace('s1', [
+            hcTab('b1', ['t1'], name: 'one'),
+          ]),
+          hcSpace('s2', [
+            hcTab('b1', ['t2'], name: 'two'),
+          ]),
+        ],
+      );
+      expect(s.panes.map((p) => (p.id, p.workspaceId, p.tabId)), [
+        ('t1', 's1', 'b1'),
+        ('t3', 's1', 'b1'),
+        ('t2', 's2', 'b1'),
+        ('t4', 's2', 'adopt:tb:t4'),
+      ]);
+      expect(s.tabs.map((t) => (t.workspaceId, t.id, t.label, t.paneCount)), [
+        ('s1', 'b1', 'one', 2),
+        ('s2', 'b1', 'two', 1),
+        ('s2', 'adopt:tb:t4', '2', 1),
+      ]);
+    });
+
     test("a new tab's id does not take one the layout has", () {
       final s = _snapshot(
         [
@@ -460,6 +491,61 @@ void main() {
             '$space/$tab:${terminals.join(',')}',
         ].join(' ');
         expect(flat(withAdopted(adopted, live)), flat(adopted), reason: reason);
+      }
+    });
+
+    test('property: where tabs share an id, each keeps its place and its '
+        'own terminals first, and each terminal is in one tab', () {
+      for (var seed = 0; seed < 300; seed++) {
+        final random = Random(seed);
+        T pick<T>(List<T> from) => from[random.nextInt(from.length)];
+        final addresses = [for (var i = 1; i <= 8; i++) 't$i'];
+        final free = [...addresses]..shuffle(random);
+        final layout = HcLayout([
+          for (final space in ['s1', 's2', 's3'].take(1 + random.nextInt(3)))
+            HcSpace(
+              id: space,
+              name: '',
+              folder: '/w',
+              tabs: [
+                for (var i = random.nextInt(3); i > 0; i--)
+                  HcTab(
+                    id: pick(['b1', 'b2']),
+                    name: '',
+                    terminals: [
+                      for (var j = random.nextInt(3); j > 0 && free.isNotEmpty; j--)
+                        free.removeLast(),
+                    ],
+                  ),
+              ],
+            ),
+        ]);
+        final live = [
+          for (final address in addresses)
+            HcTerminal.fromJson(
+              hcTerminal(
+                address,
+                labels: {
+                  'herdr.space': pick(['s1', 's2', 's3', 's4']),
+                  if (random.nextBool()) 'herdr.tab': pick(['b1', 'b2', 'b3']),
+                },
+              ),
+            ),
+        ];
+        final adopted = withAdopted(layout, live);
+        final reason = 'seed $seed';
+        for (final space in layout.spaces) {
+          final now = adopted.spaces.firstWhere((s) => s.id == space.id);
+          for (final (i, tab) in space.tabs.indexed) {
+            expect(now.tabs[i].id, tab.id, reason: reason);
+            expect(now.tabs[i].terminals.take(tab.terminals.length), tab.terminals, reason: reason);
+          }
+        }
+        final all = [
+          for (final s in adopted.spaces)
+            for (final t in s.tabs) ...t.terminals,
+        ];
+        expect(all..sort(), [...addresses]..sort(), reason: reason);
       }
     });
 
