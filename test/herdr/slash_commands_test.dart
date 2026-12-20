@@ -2310,7 +2310,23 @@ name = "mine"
           '{"data": [{"name": "review", "description": "review changes"}]}',
         );
       });
-      tearDown(() => dir.delete(recursive: true));
+      tearDown(() async {
+        // A stand-in server outlives the command for a moment and still
+        // writes to the log as it ends, which would race the deletion.
+        final log = File('${dir.path}/log');
+        final pids = [
+          if (log.existsSync())
+            for (final l in log.readAsLinesSync())
+              if (l.startsWith('pid ')) l.substring(4),
+        ];
+        await eventually(
+          () async => pids.every(
+            (pid) => Process.runSync('kill', ['-0', pid]).exitCode != 0,
+          ),
+          'the stand-in servers to end',
+        );
+        await dir.delete(recursive: true);
+      });
 
       String? find(String program) {
         final r = Process.runSync('sh', ['-c', 'command -v $program']);
