@@ -85,12 +85,19 @@ hygiene 1 "cd /ho""me/someone/project"
 hygiene 1 "open /Us""ers/someone/Library"
 hygiene 1 "ssh dev@10.1.2"".3"
 hygiene 1 "server 8.8.8"".8"
+hygiene 1 "allowed 10.0.0"".2 8.8.4"".4"
+hygiene 1 "allowed 127.0.0"".1,8.8.4"".4"
+hygiene 1 "at the end of a sentence 8.8.8"".8."
 hygiene 1 "mail someone@gmail"".com"
 global=$(git config --global user.email 2>/dev/null || true)
 if [ -n "$global" ]; then
   # The line is built here and never printed.
   "$v" --hygiene-lines <<<"author $global" >/dev/null
   check "hygiene: the global git email" 1 "$?"
+  # Beside a home path and in an address of its own, it is still not printed.
+  shown=$("$v" --hygiene-lines <<<"author $global at /ho""me/someone/x, mail x$global")
+  check "hygiene: the global git email fails" 1 "$?"
+  check "hygiene: the global git email is never printed" "" "$(grep -ciF "$global" <<<"$shown" | grep -v '^0$')"
 fi
 
 applog() { # $1 = expected exit code, $2 = the app log's text ("-" no log, "-dir" a directory,
