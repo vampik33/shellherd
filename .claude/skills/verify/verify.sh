@@ -279,9 +279,12 @@ pick() {
   fi
 }
 
-# Stdin with the global git email masked, so that nothing verify.sh prints shows it.
+# The global git email, read once: nothing verify.sh prints may show it.
+global_email=$(git config --global user.email 2>/dev/null || true)
+
+# Stdin with the global git email masked.
 mask_global() {
-  awk -v g="$({ git config --global user.email 2>/dev/null || true; } | tr '[:upper:]' '[:lower:]')" '{
+  awk -v g="$(tr '[:upper:]' '[:lower:]' <<<"$global_email")" '{
     s = $0; out = ""
     while (g != "" && (i = index(tolower(s), g)) > 0) {
       out = out substr(s, 1, i - 1) "<the global git email>"
@@ -295,10 +298,9 @@ mask_global() {
 # global git email itself). Exit 1 when one does. 10.0.0.2 is the one fixture address
 # (test/ssh/stores_test.dart); loopback and the documentation ranges are allowed.
 hygiene_lines() {
-  local tmp masked global bad=0
+  local tmp masked global="$global_email" bad=0
   tmp=$(mktemp)
   cat >"$tmp"
-  global=$(git config --global user.email 2>/dev/null || true)
   # The rules below read the lines with the global git email masked, so that none prints it.
   masked=$(mktemp)
   mask_global <"$tmp" >"$masked"
@@ -442,7 +444,7 @@ while IFS= read -r f; do
     cat "$f"
   else
     git diff -U0 --no-color "$base" -- "$f" | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2-
-  fi | hygiene_lines | F="$f" awk '{ print ENVIRON["F"] ": " $0 }' | mask_global >>"$out/hygiene.log"
+  fi | hygiene_lines | F="$(mask_global <<<"$f")" awk '{ print ENVIRON["F"] ": " $0 }' >>"$out/hygiene.log"
 done <<<"$changed"
 [ ! -s "$out/hygiene.log" ] ||
   fail hygiene "$out/hygiene.log" "an added line breaks the public-repo rules (README, Contributing)"
