@@ -54,16 +54,17 @@ class InstalledAgentsException implements Exception {
 }
 
 const _complete = 'herdr-check-complete';
-final _marker = RegExp(r'herdr-has:(\S+)');
+final _marker = RegExp(r'herdr-has:([0-9]+)$');
 final _lineBreak = RegExp(r'\r?\n');
 
 /// What the login shell runs for each program given, in POSIX sh and in
 /// fish; the program names are arguments, never shell source. Neither
 /// holds a quote or a backslash, so each goes inside single quotes as is.
+/// Markers carry argument positions, not program names (which can have spaces).
 const _posix =
-    r'''for c; do unalias -- "$c" 2>/dev/null; command -v "$c" >/dev/null 2>&1 && echo "herdr-has:$c"; done; echo; echo herdr-check-complete;''';
+    r'''i=0; for c; do i=$((i + 1)); unalias -- "$c" 2>/dev/null; command -v "$c" >/dev/null 2>&1 && echo "herdr-has:$i"; done; echo; echo herdr-check-complete;''';
 const _fish =
-    r'''for c in $argv[2..]; command -v $c >/dev/null 2>&1; and echo herdr-has:$c; end; echo; echo herdr-check-complete;''';
+    r'''set -l i 0; for c in $argv[2..]; set i (math $i + 1); command -v $c >/dev/null 2>&1; and echo herdr-has:$i; end; echo; echo herdr-check-complete;''';
 
 /// How much of the check's output the PC sends, and the phone reads.
 const _maxBytes = 64 * 1024;
@@ -100,15 +101,16 @@ Set<String> parseInstalledPrograms(
   String out,
   int? code,
 ) {
-  if (code != 0 || !out.split(_lineBreak).contains(_complete)) {
+  final lines = out.split(_lineBreak);
+  if (code != 0 || !lines.contains(_complete)) {
     throw InstalledAgentsException(
       'could not check installed agents (exit ${code ?? 'unknown'})',
     );
   }
-  final found = {for (final m in _marker.allMatches(out)) m[1]};
+  final found = {for (final line in lines) _marker.firstMatch(line)?[1]};
   return {
-    for (final p in programs)
-      if (found.contains(p)) p,
+    for (final (i, p) in programs.indexed)
+      if (found.contains('${i + 1}')) p,
   };
 }
 

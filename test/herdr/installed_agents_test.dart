@@ -19,8 +19,8 @@ void main() {
   group('parseInstalledPrograms', () {
     test('finds the marked programs, in a greeting and prompt escapes', () {
       const out =
-          'Welcome!\n\x1b]0;title\x07rc greeting herdr-has:claude\n'
-          'herdr-has:opencode\r\n\nherdr-check-complete\n\x1b[?2004l';
+          'Welcome!\n\x1b]0;title\x07rc greeting herdr-has:1\n'
+          'herdr-has:3\r\n\nherdr-check-complete\n\x1b[?2004l';
       expect(parseInstalledPrograms(programs, out, 0), {'claude', 'opencode'});
     });
 
@@ -32,17 +32,18 @@ void main() {
     });
 
     test('a marker of a program not asked about counts for nothing', () {
-      const out = 'herdr-has:claudex\nherdr-has:vim\n\nherdr-check-complete\n';
+      const out =
+          'herdr-has:0\nherdr-has:4\nherdr-has:1x\n\nherdr-check-complete\n';
       expect(parseInstalledPrograms(programs, out, 0), isEmpty);
     });
 
     test('a check that did not complete is an error, not nothing', () {
       for (final (out, code) in [
-        ('herdr-has:claude\n', 0), // no completion line
+        ('herdr-has:1\n', 0), // no completion line
         ('', 0),
-        ('herdr-has:claude\n\nherdr-check-complete\n', 1),
-        ('herdr-has:claude\n\nherdr-check-complete\n', null), // cut
-        ('herdr-has:claude herdr-check-complete\n', 0), // not its own line
+        ('herdr-has:1\n\nherdr-check-complete\n', 1),
+        ('herdr-has:1\n\nherdr-check-complete\n', null), // cut
+        ('herdr-has:1 herdr-check-complete\n', 0), // not its own line
       ]) {
         expect(
           () => parseInstalledPrograms(programs, out, code),
@@ -77,8 +78,8 @@ void main() {
             if (rnd.nextBool()) p,
         };
         final lines = [
-          for (final p in marked..toList().shuffle(rnd))
-            '${junk()}herdr-has:$p',
+          for (final (i, p) in programs.indexed)
+            if (marked.contains(p)) '${junk()}herdr-has:${i + 1}',
           junk(),
         ]..shuffle(rnd);
         final complete = rnd.nextInt(4) > 0;
@@ -226,6 +227,34 @@ void main() {
     }
 
     String? which(String path) => File(path).existsSync() ? path : null;
+
+    for (final shell in ['/bin/bash', '/usr/bin/fish']) {
+      test(
+        '$shell finds an executable with spaces in its name or path',
+        () async {
+          final file = File('${bin.path}/fixture spaced');
+          File('${bin.path}/fixture_agent').copySync(file.path);
+          await Process.run('chmod', ['755', file.path]);
+          final asked = ['fixture', 'fixture spaced', file.path];
+          final r = await Process.run(
+            'setsid',
+            ['/bin/sh', '-c', installedProgramsCommand(asked)],
+            environment: {
+              'HOME': home.path,
+              'PATH': '/usr/bin:/bin',
+              'TERM': 'dumb',
+              'SHELL': shell,
+            },
+            includeParentEnvironment: false,
+          );
+          expect(
+            parseInstalledPrograms(asked, r.stdout as String, r.exitCode),
+            {'fixture spaced', file.path},
+          );
+        },
+        skip: which(shell) == null ? '$shell is missing' : null,
+      );
+    }
 
     for (final shell in ['/bin/bash', '/bin/dash', '/bin/zsh', '/bin/ksh']) {
       test('$shell finds programs and functions from its profiles, '
@@ -547,10 +576,18 @@ class _AnsweringSsh extends Fake implements SSHClient {
     commands.add(command);
     final read = command.contains('programs.json');
     final fails = !read && failFrom != null && commands.length >= failFrom!;
+    final builtIn = {for (final a in builtInAgents) a.program};
+    final names = command.contains("'claude'")
+        ? builtIn
+        : {for (final a in herdrAppAgents(table)) a.program}
+              .difference(builtIn);
     final out = read
         ? table
-        : '${[for (final p in installed) 'herdr-has:$p\n'].join()}'
-              '\nherdr-check-complete\n';
+        : [
+            for (final (i, p) in names.indexed)
+              if (installed.contains(p)) 'herdr-has:${i + 1}\n',
+            '\nherdr-check-complete\n',
+          ].join();
     // Answered later, so that the other exec opens first.
     await Future<void>.value();
     return _Session(utf8.encode(out), read ? readCode : (fails ? 1 : 0));
