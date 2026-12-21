@@ -51,6 +51,9 @@ final agentSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 /// session is another file (a rewound Codex session writes a new one) or
 /// there is none: the next read starts over.
 ///
+/// Its stderr, from finding and opening the file as from the read, is
+/// capped on the PC ([untilStdinEnds]).
+///
 /// Through `sh`, because the login shell can be fish. Throws
 /// [ArgumentError] for an id or a mark it does not take.
 String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
@@ -64,7 +67,9 @@ String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
     throw ArgumentError.value(from, 'from', 'not a transcript mark');
   }
   const cut = transcriptTail + 1;
-  final inner = [
+  // Under the read's stderr cap too: the exit-66 message names the
+  // directory, as long as CLAUDE_CONFIG_DIR or CODEX_HOME make it.
+  final setup = [
     ..._findTranscript(session),
     ..._openTranscript,
     'start=0',
@@ -81,15 +86,16 @@ String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
     'else',
     '  echo "${transcriptHeader}0 0 -"',
     'fi',
-    ...untilStdinEnds(
-      '{ if [ -z "\$f" ]; then while [ -z "\$f" ]; do sleep 1; find_f; open_f; done; '
-      '${_sizeAndInode(4).first}; [ "\$size" -gt $cut ] && exit 0; fi; '
-      'tail -c +\$((start + 1)) -f /dev/fd/4 & t=\$!; '
-      'trap \'kill \$t 2>/dev/null; exit 143\' TERM; '
-      'while kill -0 \$t 2>/dev/null; do sleep 2; '
-      'find_f; [ "\$f" -ef /dev/fd/4 ] || { kill \$t; exit 0; }; done; }',
-    ),
-  ].join('\n');
+  ];
+  final inner = untilStdinEnds(
+    '{ if [ -z "\$f" ]; then while [ -z "\$f" ]; do sleep 1; find_f; open_f; done; '
+    '${_sizeAndInode(4).first}; [ "\$size" -gt $cut ] && exit 0; fi; '
+    'tail -c +\$((start + 1)) -f /dev/fd/4 & t=\$!; '
+    'trap \'kill \$t 2>/dev/null; exit 143\' TERM; '
+    'while kill -0 \$t 2>/dev/null; do sleep 2; '
+    'find_f; [ "\$f" -ef /dev/fd/4 ] || { kill \$t; exit 0; }; done; }',
+    first: setup,
+  ).join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
 
@@ -339,7 +345,8 @@ Future<TranscriptTail?> _tailBodyOffIsolate(List<int> out) =>
 /// 66 without the directory of its transcripts.
 ///
 /// Unlike [transcriptCommand] it ends there: a gzip can only end. The
-/// chat goes on with a [transcriptCommand] read from the last line.
+/// chat goes on with a [transcriptCommand] read from the last line. Its
+/// stderr is capped on the PC ([cappedStderr]).
 ///
 /// Throws [ArgumentError] for an id it does not take.
 String transcriptTailCommand(TranscriptSession session) {
@@ -347,7 +354,7 @@ String transcriptTailCommand(TranscriptSession session) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
   const cut = transcriptFirstTail + 1;
-  final inner = [
+  final inner = cappedStderr([
     ..._findTranscript(session),
     'none() { echo "${transcriptHeader}0 0 -"; exit 0; }',
     '[ -n "\$f" ] || none',
@@ -360,7 +367,7 @@ String transcriptTailCommand(TranscriptSession session) {
     'if [ "\$size" -gt $cut ]; then start=\$((size - $cut)); fi',
     'echo "$transcriptHeader\$size \$start \$ino"',
     ..._body(r'start', r'size - start'),
-  ].join('\n');
+  ]).join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
 
@@ -407,7 +414,8 @@ TranscriptTail? transcriptTailBody(List<int> output) {
 /// [transcriptBody]); [transcriptRangeBody] checks. The file is
 /// the one a [transcriptCommand] read, even where another of the session
 /// is newer now, and the bytes are those of the file checked, opened once.
-/// Exits 65 without one, 66 without the directory of its transcripts.
+/// Exits 65 without one, 66 without the directory of its transcripts. Its
+/// stderr is capped on the PC ([cappedStderr]).
 ///
 /// Throws [ArgumentError] for an id or a range it does not take.
 String transcriptRangeCommand(
@@ -423,7 +431,7 @@ String transcriptRangeCommand(
     throw ArgumentError.value(range, 'range', 'not a transcript range');
   }
   final (:dir, :files) = _transcripts(session);
-  final inner = [
+  final inner = cappedStderr([
     ...dir,
     'f=',
     'for g in $files; do',
@@ -440,7 +448,7 @@ String transcriptRangeCommand(
     'echo "$transcriptHeader\$size ${range.from} \${ino:--}"',
     '[ "\$ino" = ${range.inode} ] && [ "\$size" -ge ${range.to} ] || exit 0',
     ..._body('${range.from}', '${range.to - range.from}'),
-  ].join('\n');
+  ]).join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
 

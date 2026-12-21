@@ -1124,6 +1124,39 @@ void main() {
       expect('${r.stderr}', contains('no Codex transcripts in'));
     });
 
+    test('of an exit-66 message over the stderr cap, sends the first '
+        'execStderrMax + 1 bytes, and still exits 66', () async {
+      final codexHome = '${home.path}/${'d' * 8000}';
+      final r = await runRead(
+        transcriptCommand(codexSession(id)),
+        env: {'CODEX_HOME': codexHome},
+      );
+      final message = 'no Codex transcripts in $codexHome/sessions\n';
+      expect(
+        (r.exitCode, '${r.stderr}'),
+        (66, message.substring(0, execStderrMax + 1)),
+      );
+    });
+
+    test('a tail or range read sends the first execStderrMax + 1 bytes of '
+        'an exit-66 message over the stderr cap, and still exits 66', () async {
+      final codexHome = '${home.path}/${'d' * 8000}';
+      final message = 'no Codex transcripts in $codexHome/sessions\n';
+      for (final command in [
+        transcriptTailCommand(codexSession(id)),
+        transcriptRangeCommand(
+          codexSession(id),
+          (inode: '7', from: 0, to: 4),
+        ),
+      ]) {
+        final r = await runRead(command, env: {'CODEX_HOME': codexHome});
+        expect(
+          (r.exitCode, '${r.stderr}'),
+          (66, message.substring(0, execStderrMax + 1)),
+        );
+      }
+    });
+
     test('a range of its rollout', () async {
       final file = await rollout('{"a":1}\n{"b":2}\n');
       final inode = await inodeOf(file);
