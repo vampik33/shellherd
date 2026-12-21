@@ -112,13 +112,11 @@ List<Widget> _agentRows(
   DateTime? asOf,
 }) {
   final workspaces = {for (final w in snapshot.workspaces) w.id: w.label};
-  // By space too: two spaces of the Herdr app can have a tab id each.
-  final tabs = {for (final t in snapshot.tabs) (t.workspaceId, t.id): t.label};
 
   Widget row(Agent a) => _Row(
     status: a.status,
     title: a.displayName,
-    aside: '${workspaces[a.workspaceId]} › ${tabs[(a.workspaceId, a.tabId)]}',
+    aside: '${workspaces[a.workspaceId]} › ${snapshot.tab(a.workspaceId, a.tabId)?.label}',
     detail: a.title ?? _statusLine(a.status),
     detailColor: a.status == AgentStatus.blocked ? Graphite.blocked : null,
     since: a.since,

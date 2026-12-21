@@ -917,7 +917,7 @@ class _Header extends StatelessWidget {
     final place = [
       if (pane != null) ...[
         ?snapshot?.workspace(pane.workspaceId)?.label,
-        ?snapshot?.tab(pane.tabId)?.label,
+        ?snapshot?.tab(pane.workspaceId, pane.tabId)?.label,
       ],
       paneId,
     ].join(' › ');
