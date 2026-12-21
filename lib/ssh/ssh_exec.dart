@@ -104,10 +104,7 @@ class ExecFailed implements Exception {
 /// An [ExecChannel] on [session], an exec of the command [what] names.
 class SshExecChannel implements ExecChannel {
   SshExecChannel(this._session, this._what) {
-    _stderr = utf8.decoder
-        .bind(_session.stderr)
-        .join()
-        .catchError((Object _) => '');
+    _stderr = stderrExcerpt(_session.stderr);
   }
 
   final SSHSession _session;
@@ -135,6 +132,32 @@ class SshExecChannel implements ExecChannel {
     unawaited(_session.stdin.close().catchError((Object _) {}));
     _session.channel.destroy();
   }
+}
+
+/// The most of a command's stderr that [SshExecChannel] keeps for its
+/// [ExecFailed]: an observer can run for hours, and what it writes to
+/// stderr past this is read and dropped.
+const execStderrMax = 4 * 1024;
+
+/// The first [maxBytes] of [stderr], which it reads to the end; "…" marks
+/// a cut, and a character cut there, or bad UTF-8, is U+FFFD. A read that
+/// fails keeps what came before.
+Future<String> stderrExcerpt(
+  Stream<List<int>> stderr, {
+  int maxBytes = execStderrMax,
+}) async {
+  final kept = BytesBuilder();
+  var cut = false;
+  try {
+    await for (final chunk in stderr) {
+      final room = maxBytes - kept.length;
+      if (chunk.length > room) cut = true;
+      if (room > 0) kept.add(cut ? chunk.sublist(0, room) : chunk);
+    }
+  } on Object {
+    // The channel failed: what came is the excerpt.
+  }
+  return '${utf8.decode(kept.takeBytes(), allowMalformed: true)}${cut ? '…' : ''}';
 }
 
 /// Lines of `sh` that run [command] in the background and stop it when
