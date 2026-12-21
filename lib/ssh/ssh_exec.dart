@@ -161,18 +161,32 @@ Future<String> stderrExcerpt(
   return total > maxBytes ? '$text…' : text;
 }
 
-/// Lines of `sh` that run [command] in the background and stop it when
-/// stdin ends, then exit with its status. A program that loses its reader
-/// can keep running until it next prints, maybe never; stdin ends when the
-/// app closes the channel or the SSH connection goes.
+/// Lines of `sh` that run [lines] in a subshell, then exit with its status.
 ///
 /// Its stderr is capped on the PC, at one byte more than [execStderrMax]
 /// so that [stderrExcerpt] still marks the cut, by `dd`: `head -c` is not
 /// POSIX, and BusyBox can be built without it. The rest is read and
 /// dropped, so a program that goes on writing to stderr does not die of
 /// SIGPIPE. Its stdout goes straight out on fd 6; fd 7 carries its status
-/// out of the pipe. Neither stays open in [command] or the stdin watcher:
-/// the command substitution ends when the pipe's writers do.
+/// out of the pipe. Neither stays open in [lines]: the command
+/// substitution ends when the pipe's writers do.
+List<String> cappedStderr(List<String> lines) => [
+  'exec 6>&1',
+  'rc=\$( { {',
+  '  (',
+  for (final line in lines) '    $line',
+  '  ) 2>&1 >&6 6>&- 7>&-',
+  '  echo \$? >&7',
+  '} | { dd bs=1 count=${execStderrMax + 1} 2>/dev/null; cat >/dev/null; } >&2 6>&- 7>&-; } 7>&1 )',
+  'exit "\$rc"',
+];
+
+/// Lines of `sh` that run [command] in the background and stop it when
+/// stdin ends, then exit with its status. A program that loses its reader
+/// can keep running until it next prints, maybe never; stdin ends when the
+/// app closes the channel or the SSH connection goes. Its stderr is capped
+/// on the PC ([cappedStderr]); neither fd 6 nor fd 7 stays open in the
+/// stdin watcher.
 ///
 /// The lines [first] run before it, in the same subshell and under the
 /// same cap: what they set, [command] sees, and when they exit, with a
@@ -180,22 +194,15 @@ Future<String> stderrExcerpt(
 List<String> untilStdinEnds(
   String command, {
   List<String> first = const [],
-}) => [
-  'exec 6>&1',
-  'rc=\$( { {',
-  '  (',
-  for (final line in first) '    $line',
-  '    exec 3<&0',
-  '    $command </dev/null 3<&- &',
-  '    p=\$!',
-  '    { cat <&3 >/dev/null 2>&1; kill \$p 2>/dev/null; } >/dev/null 2>&1 &',
-  '    w=\$!',
-  '    exec 3<&-',
-  '    wait \$p; s=\$?',
-  '    kill \$w 2>/dev/null',
-  '    exit \$s',
-  '  ) 2>&1 >&6 6>&- 7>&-',
-  '  echo \$? >&7',
-  '} | { dd bs=1 count=${execStderrMax + 1} 2>/dev/null; cat >/dev/null; } >&2 6>&- 7>&-; } 7>&1 )',
-  'exit "\$rc"',
-];
+}) => cappedStderr([
+  ...first,
+  'exec 3<&0',
+  '$command </dev/null 3<&- &',
+  'p=\$!',
+  '{ cat <&3 >/dev/null 2>&1; kill \$p 2>/dev/null; } >/dev/null 2>&1 &',
+  'w=\$!',
+  'exec 3<&-',
+  'wait \$p; s=\$?',
+  'kill \$w 2>/dev/null',
+  'exit \$s',
+]);

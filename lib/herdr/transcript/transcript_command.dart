@@ -341,7 +341,8 @@ Future<TranscriptTail?> _tailBodyOffIsolate(List<int> out) =>
 /// 66 without the directory of its transcripts.
 ///
 /// Unlike [transcriptCommand] it ends there: a gzip can only end. The
-/// chat goes on with a [transcriptCommand] read from the last line.
+/// chat goes on with a [transcriptCommand] read from the last line. Its
+/// stderr is capped on the PC ([cappedStderr]).
 ///
 /// Throws [ArgumentError] for an id it does not take.
 String transcriptTailCommand(TranscriptSession session) {
@@ -349,7 +350,7 @@ String transcriptTailCommand(TranscriptSession session) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
   const cut = transcriptFirstTail + 1;
-  final inner = [
+  final inner = cappedStderr([
     ..._findTranscript(session),
     'none() { echo "${transcriptHeader}0 0 -"; exit 0; }',
     '[ -n "\$f" ] || none',
@@ -362,7 +363,7 @@ String transcriptTailCommand(TranscriptSession session) {
     'if [ "\$size" -gt $cut ]; then start=\$((size - $cut)); fi',
     'echo "$transcriptHeader\$size \$start \$ino"',
     ..._body(r'start', r'size - start'),
-  ].join('\n');
+  ]).join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
 
@@ -409,7 +410,8 @@ TranscriptTail? transcriptTailBody(List<int> output) {
 /// [transcriptBody]); [transcriptRangeBody] checks. The file is
 /// the one a [transcriptCommand] read, even where another of the session
 /// is newer now, and the bytes are those of the file checked, opened once.
-/// Exits 65 without one, 66 without the directory of its transcripts.
+/// Exits 65 without one, 66 without the directory of its transcripts. Its
+/// stderr is capped on the PC ([cappedStderr]).
 ///
 /// Throws [ArgumentError] for an id or a range it does not take.
 String transcriptRangeCommand(
@@ -425,7 +427,7 @@ String transcriptRangeCommand(
     throw ArgumentError.value(range, 'range', 'not a transcript range');
   }
   final (:dir, :files) = _transcripts(session);
-  final inner = [
+  final inner = cappedStderr([
     ...dir,
     'f=',
     'for g in $files; do',
@@ -442,7 +444,7 @@ String transcriptRangeCommand(
     'echo "$transcriptHeader\$size ${range.from} \${ino:--}"',
     '[ "\$ino" = ${range.inode} ] && [ "\$size" -ge ${range.to} ] || exit 0',
     ..._body('${range.from}', '${range.to - range.from}'),
-  ].join('\n');
+  ]).join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
 
