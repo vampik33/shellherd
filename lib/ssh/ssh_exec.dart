@@ -175,7 +175,7 @@ Future<String> stderrExcerpt(
 /// the command substitution ends when the pipe's writers do.
 List<String> untilStdinEnds(String command) => [
   'exec 6>&1',
-  's=\$( { {',
+  'rc=\$( { {',
   '  (',
   '    exec 3<&0',
   '    $command </dev/null 3<&- &',
@@ -189,5 +189,5 @@ List<String> untilStdinEnds(String command) => [
   '  ) 2>&1 >&6 6>&- 7>&-',
   '  echo \$? >&7',
   '} | { dd bs=1 count=${execStderrMax + 1} 2>/dev/null; cat >/dev/null; } >&2 6>&- 7>&-; } 7>&1 )',
-  'exit "\$s"',
+  'exit "\$rc"',
 ];
