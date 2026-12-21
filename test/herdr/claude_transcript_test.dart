@@ -621,7 +621,7 @@ void main() {
       'and skips a huge line that is not a header', () {
     const h = transcriptHeader;
     // At most maxHeaderFields bytes after the marker, spaces too.
-    final fields = '12 0 3';
+    const fields = '12 0 3';
     final most = '$h$fields${' ' * (maxHeaderFields - fields.length)}';
     expect(start(most), (size: 12, start: 0, inode: '3'));
     expect(start('$most '), isNull);
@@ -647,7 +647,10 @@ void main() {
       transcriptStart(buffer, from, from + h.length + fields.length),
       (size: 12, start: 0, inode: '3'),
     );
-    expect(transcriptStart(buffer, from + 1, from + h.length + fields.length), isNull);
+    expect(
+      transcriptStart(buffer, from + 1, from + h.length + fields.length),
+      isNull,
+    );
   });
 
   test('property: transcriptStart equals the old string parse for lines '

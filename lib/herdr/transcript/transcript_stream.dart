@@ -85,16 +85,8 @@ const maxHeaderFields = 64;
 TranscriptStart? transcriptStart(List<int> line, [int from = 0, int? to]) {
   final end = to ?? line.length;
   final marker = _headerBytes;
-  var at = from;
-  search:
-  for (; at <= end - marker.length; at++) {
-    for (var i = 0; i < marker.length; i++) {
-      if (line[at + i] != marker[i]) continue search;
-    }
-    break;
-  }
-  if (at > end - marker.length) return null;
-  if (end - at - marker.length > maxHeaderFields) return null;
+  final at = _indexOfBytes(line, marker, from, end);
+  if (at < 0 || end - at - marker.length > maxHeaderFields) return null;
   final words = utf8
       .decode(line.sublist(at + marker.length, end), allowMalformed: true)
       .trim()
@@ -109,6 +101,21 @@ TranscriptStart? transcriptStart(List<int> line, [int from = 0, int? to]) {
     start: start,
     inode: transcriptInode.hasMatch(inode) ? inode : null,
   );
+}
+
+/// Where [needle] first starts in [bytes] from [from] to [to], or -1.
+int _indexOfBytes(List<int> bytes, List<int> needle, int from, int to) {
+  final last = to - needle.length;
+  for (var at = bytes.indexOf(needle[0], from);
+      at >= 0 && at <= last;
+      at = bytes.indexOf(needle[0], at + 1)) {
+    var i = 1;
+    while (i < needle.length && bytes[at + i] == needle[i]) {
+      i++;
+    }
+    if (i == needle.length) return at;
+  }
+  return -1;
 }
 
 /// The wait before the next read after [failures] reads in a row that
