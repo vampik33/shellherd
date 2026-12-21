@@ -390,11 +390,12 @@ String transcriptTailCommand(
 /// header is missing or the bytes are not all there (see
 /// [transcriptBody]).
 TranscriptTail? transcriptTailBody(List<int> output, String readId) {
+  final marker = transcriptMarker(readId);
   var lineStart = 0;
   while (lineStart < output.length) {
     var end = output.indexOf(0x0a, lineStart);
     if (end < 0) end = output.length;
-    final at = transcriptStart(output, readId, lineStart, end);
+    final at = transcriptStart(output, marker, lineStart, end);
     lineStart = end + 1;
     if (at == null) continue;
     final inode = at.inode;
@@ -474,11 +475,12 @@ List<int> transcriptRangeBody(
   TranscriptRange range,
   String readId,
 ) {
+  final marker = transcriptMarker(readId);
   var lineStart = 0;
   while (lineStart < output.length) {
     var end = output.indexOf(0x0a, lineStart);
     if (end < 0) end = output.length;
-    final at = transcriptStart(output, readId, lineStart, end);
+    final at = transcriptStart(output, marker, lineStart, end);
     lineStart = end + 1;
     if (at == null) continue;
     if (at.inode != range.inode || at.size < range.to) {

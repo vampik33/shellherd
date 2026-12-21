@@ -593,7 +593,7 @@ void main() {
 
   /// [transcriptStart] of [line]'s bytes.
   TranscriptStart? start(String line) =>
-      transcriptStart(utf8.encode(line), _readId);
+      transcriptStart(utf8.encode(line), transcriptMarker(_readId));
 
   test('transcriptStart reads only a header', () {
     const h = _marker;
@@ -637,7 +637,7 @@ void main() {
     final huge = utf8.encode('$h${'1 ' * (2 * 1024 * 1024)}');
     final watch = Stopwatch()..start();
     for (var i = 0; i < 20; i++) {
-      expect(transcriptStart(huge, _readId), isNull);
+      expect(transcriptStart(huge, transcriptMarker(_readId)), isNull);
     }
     expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
     expect(start('${'x' * (4 * 1024 * 1024)}$h'), isNull);
@@ -649,11 +649,11 @@ void main() {
     final buffer = utf8.encode('before\n$h$fields\nafter');
     final from = 'before\n'.length;
     expect(
-      transcriptStart(buffer, _readId, from, from + h.length + fields.length),
+      transcriptStart(buffer, transcriptMarker(_readId), from, from + h.length + fields.length),
       (size: 12, start: 0, inode: '3'),
     );
     expect(
-      transcriptStart(buffer, _readId, from + 1, from + h.length + fields.length),
+      transcriptStart(buffer, transcriptMarker(_readId), from + 1, from + h.length + fields.length),
       isNull,
     );
   });
@@ -662,10 +662,16 @@ void main() {
     List<int> b(String s) => utf8.encode(s);
     // No id, as before: startup text that prints one.
     expect(start('${transcriptHeader}12 0 3'), isNull);
-    expect(transcriptStart(b('${transcriptHeader}43 12 0 3'), _readId), isNull);
-    expect(transcriptStart(b('${transcriptHeader}42 12 0 3'), '4'), isNull);
     expect(
-      transcriptStart(b('${transcriptHeader}42 12 0 3'), _readId),
+      transcriptStart(b('${transcriptHeader}43 12 0 3'), transcriptMarker(_readId)),
+      isNull,
+    );
+    expect(
+      transcriptStart(b('${transcriptHeader}42 12 0 3'), transcriptMarker('4')),
+      isNull,
+    );
+    expect(
+      transcriptStart(b('${transcriptHeader}42 12 0 3'), transcriptMarker(_readId)),
       (size: 12, start: 0, inode: '3'),
     );
   });
@@ -730,7 +736,7 @@ void main() {
       final want = after > maxHeaderFields ? null : old(line);
       if (want != null) headers++;
       expect(
-        transcriptStart(bytes, _readId),
+        transcriptStart(bytes, transcriptMarker(_readId)),
         want,
         reason: 'seed $seed: $line',
       );

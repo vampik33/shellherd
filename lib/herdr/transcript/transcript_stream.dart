@@ -65,6 +65,11 @@ const transcriptHeader = 'shellherd-transcript ';
 /// The ids of reads that a command takes: digits, so they need no quoting.
 final transcriptReadId = RegExp(r'^[0-9]{1,20}$');
 
+/// What the header line of the read [readId] starts with, in bytes: it is
+/// all ASCII. A reader makes it once, for each line it looks at.
+List<int> transcriptMarker(String readId) =>
+    ascii.encode('$transcriptHeader$readId ');
+
 final _secureRandom = Random.secure();
 
 /// A new read's id: 18 random digits, which a startup file cannot guess.
@@ -86,8 +91,9 @@ final _spaces = RegExp(r'\s+');
 /// of at most 20 digits and the spaces between them, with room to spare.
 const maxHeaderFields = 64;
 
-/// What the header of the read [readId] in the bytes of [line] from [from]
-/// to [to] says; null for any other line, also a header of another id. A startup file can print text without a newline: it
+/// What the header that starts with [marker] ([transcriptMarker]) says, in
+/// the bytes of [line] from [from] to [to]; null for any other line, also
+/// a header of another read. A startup file can print text without a newline: it
 /// then stands before the marker.
 ///
 /// The output is untrusted, and a line before the header can be megabytes.
@@ -98,12 +104,11 @@ const maxHeaderFields = 64;
 /// prints one cannot pass for the header that way.
 TranscriptStart? transcriptStart(
   List<int> line,
-  String readId, [
+  List<int> marker, [
   int from = 0,
   int? to,
 ]) {
   final end = to ?? line.length;
-  final marker = ascii.encode('$transcriptHeader$readId ');
   final at = _indexOfBytes(line, marker, from, end);
   if (at < 0 || end - at - marker.length > maxHeaderFields) return null;
   final words = utf8
@@ -896,6 +901,7 @@ class TranscriptStream implements ChatFeed {
         }
       }
       final readId = newTranscriptReadId();
+      final marker = transcriptMarker(readId);
       final channel = await openWithin(
         opener(session, from, readId),
         openTimeout,
@@ -917,7 +923,7 @@ class TranscriptStream implements ChatFeed {
         for (final (:bytes, size: length) in splitter.add(chunk)) {
           if (!header) {
             if (bytes == null) continue;
-            final at = transcriptStart(bytes, readId);
+            final at = transcriptStart(bytes, marker);
             if (at == null) continue;
             header = true;
             logTiming('transcript header', watch);
