@@ -147,17 +147,18 @@ Future<String> stderrExcerpt(
   int maxBytes = execStderrMax,
 }) async {
   final kept = BytesBuilder();
-  var cut = false;
+  var total = 0;
   try {
     await for (final chunk in stderr) {
       final room = maxBytes - kept.length;
-      if (chunk.length > room) cut = true;
-      if (room > 0) kept.add(cut ? chunk.sublist(0, room) : chunk);
+      total += chunk.length;
+      if (room > 0) kept.add(chunk.length > room ? chunk.sublist(0, room) : chunk);
     }
   } on Object {
     // The channel failed: what came is the excerpt.
   }
-  return '${utf8.decode(kept.takeBytes(), allowMalformed: true)}${cut ? '…' : ''}';
+  final text = utf8.decode(kept.takeBytes(), allowMalformed: true);
+  return total > maxBytes ? '$text…' : text;
 }
 
 /// Lines of `sh` that run [command] in the background and stop it when
