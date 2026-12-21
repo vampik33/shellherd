@@ -105,9 +105,10 @@ void main() {
       /// open, as the SSH channel's does, until the test closes it. SIGPIPE
       /// is back to its default, as sshd leaves it: the Dart VM ignores it,
       /// and a child inherits that.
-      Future<Process> start(String command) async {
+      Future<Process> start(String command, {String? path}) async {
         final process = await Process.start('env', [
           '--default-signal=PIPE',
+          if (path != null) 'PATH=$path',
           shell,
           if (shell.endsWith('busybox')) 'sh',
           '-c',
@@ -160,6 +161,22 @@ void main() {
         expect((utf8.decode(out), err.length, code), ('out\n', sent, 3));
       });
 
+      test('needs no head -c, which BusyBox can be built without ($shell)',
+          // busybox sh runs its own head, not the one on the PATH.
+          skip: shell.endsWith('busybox') ? 'busybox ignores the stub' : missing,
+          () async {
+        final bin = await Directory('${dir.path}/bin').create();
+        final head = File('${bin.path}/head')
+          ..writeAsStringSync('#!/bin/sh\necho "head: invalid option" >&2\nexit 1\n');
+        await Process.run('chmod', ['+x', head.path]);
+        final (out, err, code) = await outcome(await start(
+          r'{ i=0; while [ $i -lt 16 ]; do printf %01024d 0 >&2; '
+          r'i=$((i + 1)); done; echo out; exit 3; }',
+          path: '${bin.path}:/usr/bin:/bin',
+        ));
+        expect((utf8.decode(out), utf8.decode(err), code), ('out\n', '0' * sent, 3));
+      });
+
       test('leaves neither fd 6 nor fd 7 open in the program ($shell)',
           skip: missing, () async {
         final (out, _, code) = await outcome(await start(
@@ -181,8 +198,10 @@ void main() {
         expect(await lines.moveNext(), isTrue);
         expect(lines.current, 'ready');
         final pid = int.parse((await File(pidFile).readAsString()).trim());
-        // A failed check must not leave the sleep running.
-        addTearDown(() => Process.killPid(pid));
+        // A failed check must not leave the sleep running; once it has
+        // stopped, its pid may be another process's.
+        var stopped = false;
+        addTearDown(() => stopped || Process.killPid(pid));
         final err = process.stderr.expand((b) => b).toList();
         await process.stdin.close();
         expect(
@@ -195,6 +214,7 @@ void main() {
           'the program stopped',
           within: const Duration(seconds: 5),
         );
+        stopped = true;
         await lines.cancel();
       });
     }

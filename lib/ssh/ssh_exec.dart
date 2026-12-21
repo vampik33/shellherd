@@ -167,7 +167,8 @@ Future<String> stderrExcerpt(
 /// app closes the channel or the SSH connection goes.
 ///
 /// Its stderr is capped on the PC, at one byte more than [execStderrMax]
-/// so that [stderrExcerpt] still marks the cut; the rest is read and
+/// so that [stderrExcerpt] still marks the cut, by `dd`: `head -c` is not
+/// POSIX, and BusyBox can be built without it. The rest is read and
 /// dropped, so a program that goes on writing to stderr does not die of
 /// SIGPIPE. Its stdout goes straight out on fd 6; fd 7 carries its status
 /// out of the pipe. Neither stays open in [command] or the stdin watcher:
@@ -187,6 +188,6 @@ List<String> untilStdinEnds(String command) => [
   '    exit \$s',
   '  ) 2>&1 >&6 6>&- 7>&-',
   '  echo \$? >&7',
-  '} | { head -c ${execStderrMax + 1}; cat >/dev/null; } >&2 6>&- 7>&-; } 7>&1 )',
+  '} | { dd bs=1 count=${execStderrMax + 1} 2>/dev/null; cat >/dev/null; } >&2 6>&- 7>&-; } 7>&1 )',
   'exit "\$s"',
 ];

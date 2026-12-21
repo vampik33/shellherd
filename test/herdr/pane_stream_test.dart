@@ -473,8 +473,10 @@ void main() {
       expect(await first.moveNext(), isTrue);
       expect(first.current, 'ready');
       final herdrPid = int.parse((await File(pidFile).readAsString()).trim());
-      // A failed check must not leave the fake herdr running.
-      addTearDown(() => Process.killPid(herdrPid));
+      // A failed check must not leave the fake herdr running; once it has
+      // stopped, its pid may be another process's.
+      var stopped = false;
+      addTearDown(() => stopped || Process.killPid(herdrPid));
       await process.stdin.close();
       expect(
         await process.exitCode.timeout(const Duration(seconds: 5)),
@@ -486,6 +488,7 @@ void main() {
         'herdr stopped',
         within: const Duration(seconds: 5),
       );
+      stopped = true;
       await first.cancel();
     });
 
