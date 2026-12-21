@@ -31,9 +31,9 @@ abstract interface class ScreenChannel {
 }
 
 /// One running `herdr terminal session observe`: its output is one JSON
-/// record per line, each ended with a newline (herdr's
-/// src/client/terminal_sessions.rs, 2026-12-21), and no line over
-/// [ndjsonMaxLine] bytes.
+/// record per line, each ended with a newline (herdr 0.9.5,
+/// src/client/terminal_sessions.rs at 87e5c13c6028), and no line over
+/// [ndjsonMaxLine] bytes. The remote shell's startup text can come first.
 class ObserveChannel implements ScreenChannel {
   ObserveChannel(this._exec);
 
@@ -41,12 +41,24 @@ class ObserveChannel implements ScreenChannel {
 
   @override
   late final Stream<ScreenRecord> records = ndjsonLines(_exec.output)
-      .map((line) => ScreenRecord.parse(utf8.decode(line)))
+      .map((line) => ScreenRecord.parse(_afterLastReturn(line)))
       .where((r) => r != null)
       .cast<ScreenRecord>();
 
   @override
   void close() => _exec.close();
+
+  /// The text of [line] after its last carriage return, but for one that
+  /// ends it: startup text ending in one is no part of the record after it
+  /// (a record holds none, as JSON escapes it).
+  static String _afterLastReturn(Uint8List line) {
+    var end = line.length;
+    if (end > 0 && line[end - 1] == _return) end--;
+    final start = end == 0 ? 0 : line.lastIndexOf(_return, end - 1) + 1;
+    return utf8.decode(Uint8List.sublistView(line, start, end));
+  }
+
+  static const _return = 0x0D;
 }
 
 /// Starts an observer of [paneId] that draws it at [size].

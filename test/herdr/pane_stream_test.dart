@@ -111,6 +111,18 @@ void main() {
       expect(got.every((r) => r is ScreenFrame), isTrue);
     });
 
+    test('startup text that ends in a bare carriage return, split anywhere, '
+        'leaves the record after it', () async {
+      final records = channel.records.toList();
+      final bytes = [...utf8.encode('Welcome\r'), ...utf8.encode('$frame\n')];
+      output
+        ..add(bytes.sublist(0, 8))
+        ..add(bytes.sublist(8, 20))
+        ..add(bytes.sublist(20));
+      await output.close();
+      expect(await records, [isA<ScreenFrame>()]);
+    });
+
     test('a line over ndjsonMaxLine, with no newline yet, is a protocol '
         'error that ends the records', () async {
       final got = <Object>[];
