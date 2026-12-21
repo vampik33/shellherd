@@ -398,6 +398,42 @@ void main() {
       },
     );
 
+    test('a transcript that appears with more than transcriptTail + 1 bytes '
+        'ends the read, sending none of it; one of that many is read from '
+        'its start', () async {
+      const cut = transcriptTail + 1;
+      await Directory('${home.path}/.claude/projects').create(recursive: true);
+      // The sh the command runs in: dash, bash and busybox's.
+      final bin = await Directory('${home.path}/bin').create();
+      final sh = Link('${bin.path}/sh');
+      for (final shell in ['dash', 'bash', 'busybox']
+          .map((s) => '/usr/bin/$s')
+          .where((s) => File(s).existsSync())) {
+        if (sh.existsSync()) sh.deleteSync();
+        sh.createSync(shell);
+        for (final (size, ends) in [(cut + 1, true), (cut, false)]) {
+          final process = await run(
+            _id,
+            env: {'PATH': '${bin.path}:/usr/bin:/bin'},
+          );
+          final out = lines(process);
+          await expectLines(out, ['${transcriptHeader}0 0 -']);
+          final line = 'a' * (size - 1);
+          final file = await transcript('$line\n', project: 'new');
+          if (ends) {
+            expect(await out.moveNext(), isFalse, reason: '$shell, size $size');
+            expect(await process.exitCode.timeout(const Duration(seconds: 5)), 0);
+          } else {
+            await expectLines(out, [line]);
+            await process.stdin.close();
+            await process.exitCode.timeout(const Duration(seconds: 5));
+          }
+          await out.cancel();
+          await file.delete();
+        }
+      }
+    });
+
     test('the end of stdin stops the wait for a transcript', () async {
       await Directory('${home.path}/.claude/projects').create(recursive: true);
       final process = await run(_id);
