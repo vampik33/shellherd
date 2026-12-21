@@ -48,6 +48,9 @@ final agentSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 /// session is another file (a rewound Codex session writes a new one) or
 /// there is none: the next read starts over.
 ///
+/// Its stderr, from finding and opening the file as from the read, is
+/// capped on the PC ([untilStdinEnds]).
+///
 /// Through `sh`, because the login shell can be fish. Throws
 /// [ArgumentError] for an id or a mark it does not take.
 String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
@@ -61,7 +64,9 @@ String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
     throw ArgumentError.value(from, 'from', 'not a transcript mark');
   }
   const cut = transcriptTail + 1;
-  final inner = [
+  // Under the read's stderr cap too: the exit-66 message names the
+  // directory, as long as CLAUDE_CONFIG_DIR or CODEX_HOME make it.
+  final setup = [
     ..._findTranscript(session),
     ..._openTranscript,
     'start=0',
@@ -78,14 +83,15 @@ String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
     'else',
     '  echo "${transcriptHeader}0 0 -"',
     'fi',
-    ...untilStdinEnds(
-      '{ while [ -z "\$f" ]; do sleep 1; find_f; open_f; done; '
-      'tail -c +\$((start + 1)) -f /dev/fd/4 & t=\$!; '
-      'trap \'kill \$t 2>/dev/null; exit 143\' TERM; '
-      'while kill -0 \$t 2>/dev/null; do sleep 2; '
-      'find_f; [ "\$f" -ef /dev/fd/4 ] || { kill \$t; exit 0; }; done; }',
-    ),
-  ].join('\n');
+  ];
+  final inner = untilStdinEnds(
+    '{ while [ -z "\$f" ]; do sleep 1; find_f; open_f; done; '
+    'tail -c +\$((start + 1)) -f /dev/fd/4 & t=\$!; '
+    'trap \'kill \$t 2>/dev/null; exit 143\' TERM; '
+    'while kill -0 \$t 2>/dev/null; do sleep 2; '
+    'find_f; [ "\$f" -ef /dev/fd/4 ] || { kill \$t; exit 0; }; done; }',
+    first: setup,
+  ).join('\n');
   return 'sh -c ${shQuote(inner)}';
 }
 

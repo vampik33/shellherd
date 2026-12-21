@@ -105,14 +105,18 @@ void main() {
       /// open, as the SSH channel's does, until the test closes it. SIGPIPE
       /// is back to its default, as sshd leaves it: the Dart VM ignores it,
       /// and a child inherits that.
-      Future<Process> start(String command, {String? path}) async {
+      Future<Process> start(
+        String command, {
+        String? path,
+        List<String> first = const [],
+      }) async {
         final process = await Process.start('env', [
           '--default-signal=PIPE',
           if (path != null) 'PATH=$path',
           shell,
           if (shell.endsWith('busybox')) 'sh',
           '-c',
-          untilStdinEnds(command).join('\n'),
+          untilStdinEnds(command, first: first).join('\n'),
         ]);
         addTearDown(() => process.stdin.close().catchError((Object _) {}));
         return process;
@@ -175,6 +179,26 @@ void main() {
           path: '${bin.path}:/usr/bin:/bin',
         ));
         expect((utf8.decode(out), utf8.decode(err), code), ('out\n', '0' * sent, 3));
+      });
+
+      test('lines first run before the program and set what it sees '
+          '($shell)', skip: missing, () async {
+        final (out, err, code) = await outcome(
+          await start(r'echo "$v"', first: ['v=set', 'echo header']),
+        );
+        expect((utf8.decode(out), err.length, code), ('header\nset\n', 0, 0));
+      });
+
+      test('lines first run under the same cap, and their exit is the '
+          'status ($shell)', skip: missing, () async {
+        final (out, err, code) = await outcome(await start(
+          'echo never',
+          first: [r'printf %08192d 0 >&2', 'echo before', 'exit 66'],
+        ));
+        expect(
+          (utf8.decode(out), utf8.decode(err), code),
+          ('before\n', '0' * sent, 66),
+        );
       });
 
       test('leaves neither fd 6 nor fd 7 open in the program ($shell)',
