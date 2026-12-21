@@ -8,7 +8,6 @@ import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_link.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
 import 'package:shellherd/herdr/ui/ansi_text.dart';
-import 'package:shellherd/ssh/ssh_exec.dart';
 import 'package:xterm/xterm.dart';
 
 import '../support/fake_screens.dart';
@@ -82,13 +81,9 @@ void main() {
   });
 
   group('ObserveChannel', () {
-    late StreamController<List<int>> output;
-    late ObserveChannel channel;
+    late FakeScreenChannel channel;
 
-    setUp(() {
-      output = StreamController<List<int>>();
-      channel = ObserveChannel(_Exec(output.stream));
-    });
+    setUp(() => channel = FakeScreenChannel('w1:p1', const PaneSize(80, 24)));
 
     final frame = jsonEncode({
       'type': 'terminal.frame',
@@ -97,15 +92,15 @@ void main() {
       'bytes': base64Encode(utf8.encode('hi')),
     });
 
-    test('reads records split across reads, past startup text, a CRLF and '
-        'a multi-byte character', () async {
+    test('reads records split across reads, past startup text, a blank '
+        'line, a CRLF and a multi-byte character', () async {
       final records = channel.records.toList();
-      final bytes = utf8.encode('Welcome, ünïcode\r\n$frame\r\n$frame\n');
-      output
-        ..add(bytes.sublist(0, 10))
-        ..add(bytes.sublist(10, 40))
-        ..add(bytes.sublist(40));
-      await output.close();
+      final bytes = utf8.encode('Welcome, ünïcode\r\n\r\n$frame\r\n$frame\n');
+      channel
+        ..raw(bytes.sublist(0, 10))
+        ..raw(bytes.sublist(10, 40))
+        ..raw(bytes.sublist(40))
+        ..end();
       final got = await records;
       expect(got, hasLength(2));
       expect(got.every((r) => r is ScreenFrame), isTrue);
@@ -115,11 +110,11 @@ void main() {
         'leaves the record after it', () async {
       final records = channel.records.toList();
       final bytes = [...utf8.encode('Welcome\r'), ...utf8.encode('$frame\n')];
-      output
-        ..add(bytes.sublist(0, 8))
-        ..add(bytes.sublist(8, 20))
-        ..add(bytes.sublist(20));
-      await output.close();
+      channel
+        ..raw(bytes.sublist(0, 8))
+        ..raw(bytes.sublist(8, 20))
+        ..raw(bytes.sublist(20))
+        ..end();
       expect(await records, [isA<ScreenFrame>()]);
     });
 
@@ -128,10 +123,10 @@ void main() {
       final got = <Object>[];
       final done = Completer<void>();
       channel.records.listen(got.add, onError: got.add, onDone: done.complete);
-      output
-        ..add(utf8.encode('$frame\n'))
-        ..add(Uint8List(ndjsonMaxLine ~/ 2 + 1))
-        ..add(Uint8List(ndjsonMaxLine ~/ 2 + 1));
+      channel
+        ..raw(utf8.encode('$frame\n'))
+        ..raw(Uint8List(ndjsonMaxLine ~/ 2 + 1))
+        ..raw(Uint8List(ndjsonMaxLine ~/ 2 + 1));
       await done.future;
       expect(got, [
         isA<ScreenFrame>(),
@@ -141,7 +136,7 @@ void main() {
           contains('over'),
         ),
       ]);
-      await output.close();
+      channel.end();
     });
   });
 
@@ -584,14 +579,4 @@ void main() {
       );
     });
   });
-}
-
-class _Exec implements ExecChannel {
-  _Exec(this.output);
-
-  @override
-  final Stream<List<int>> output;
-
-  @override
-  void close() {}
 }

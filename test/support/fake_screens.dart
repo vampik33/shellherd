@@ -65,6 +65,11 @@ class FakeScreenChannel implements ScreenChannel {
     if (!_output.isClosed) unawaited(_output.close());
   }
 
+  /// [bytes] as they come, newlines and all.
+  void raw(List<int> bytes) {
+    if (!_output.isClosed) _output.add(bytes);
+  }
+
   void line(String text) {
     if (!_output.isClosed) _output.add(utf8.encode('$text\n'));
   }

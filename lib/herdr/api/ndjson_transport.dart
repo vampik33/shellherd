@@ -39,12 +39,9 @@ List<int> encodeNdjson(Map<String, Object?> message) =>
 
 /// Splits [input] into lines and decodes each as a JSON object.
 ///
-/// The lines are [ndjsonLines]'. Blank lines are skipped. Invalid UTF-8,
+/// The lines are those of [ndjsonLines]. Blank lines are skipped. Invalid UTF-8,
 /// invalid JSON or a non-object value is reported as an
 /// [NdjsonFormatException] stream error.
-///
-/// Sockets and SSH channels are `Stream<Uint8List>` at runtime even when
-/// typed as `Stream<List<int>>`; the cast keeps the handler type-safe.
 Stream<Map<String, Object?>> decodeNdjson(
   Stream<List<int>> input, {
   int maxLine = ndjsonMaxLine,
@@ -66,6 +63,9 @@ Stream<Map<String, Object?>> decodeNdjson(
 /// Built from a transformer, not `async*`: an `async*` body cannot be
 /// cancelled while it waits for input, so a timed-out read could not
 /// release its channel.
+///
+/// Sockets and SSH channels are `Stream<Uint8List>` at runtime even when
+/// typed as `Stream<List<int>>`; the cast keeps the handler type-safe.
 Stream<Uint8List> ndjsonLines(
   Stream<List<int>> input, {
   int maxLine = ndjsonMaxLine,
