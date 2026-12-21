@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/ssh/ssh_exec.dart';
+
+import '../support/poll.dart';
 
 Stream<List<int>> _chunks(List<List<int>> chunks) => Stream.fromIterable(chunks);
 
@@ -82,5 +85,138 @@ void main() {
         );
       }
     });
+  });
+
+  group('untilStdinEnds', skip: Platform.isLinux ? false : 'needs sh', () {
+    /// What the PC sends of the program's stderr.
+    const sent = execStderrMax + 1;
+    late Directory dir;
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('shellherd-until-');
+      addTearDown(() => dir.delete(recursive: true));
+    });
+
+    // The shells a PC's sh can be: dash, bash and busybox's.
+    for (final shell in ['/usr/bin/dash', '/usr/bin/bash', '/usr/bin/busybox']) {
+      final missing = File(shell).existsSync() ? false : '$shell is missing';
+
+      /// Runs [command] through the lines under [shell]. Its stdin stays
+      /// open, as the SSH channel's does, until the test closes it. SIGPIPE
+      /// is back to its default, as sshd leaves it: the Dart VM ignores it,
+      /// and a child inherits that.
+      Future<Process> start(String command, {String? path}) async {
+        final process = await Process.start('env', [
+          '--default-signal=PIPE',
+          if (path != null) 'PATH=$path',
+          shell,
+          if (shell.endsWith('busybox')) 'sh',
+          '-c',
+          untilStdinEnds(command).join('\n'),
+        ]);
+        addTearDown(() => process.stdin.close().catchError((Object _) {}));
+        return process;
+      }
+
+      /// The stdout, stderr and exit code of [process], which must exit on
+      /// its own.
+      Future<(List<int>, List<int>, int)> outcome(Process process) async {
+        final out = process.stdout.expand((b) => b).toList();
+        final err = process.stderr.expand((b) => b).toList();
+        final code = await process.exitCode.timeout(const Duration(seconds: 10));
+        return (await out, await err, code);
+      }
+
+      test('property: sends the first execStderrMax + 1 bytes of stderr, '
+          'all of stdout and the exit status, without stdin ending ($shell)',
+          skip: missing, () async {
+        final random = Random(1);
+        final sizes = [
+          0, 1, execStderrMax, sent, sent + 1, 1 << 20,
+          for (var i = 0; i < 6; i++) random.nextInt(3 * sent),
+        ];
+        for (final size in sizes) {
+          final bytes = [for (var i = 0; i < size; i++) random.nextInt(256)];
+          final file = File('${dir.path}/err')..writeAsBytesSync(bytes);
+          final (out, err, code) = await outcome(
+            await start('{ cat ${shQuote(file.path)} >&2; echo out; exit 3; }'),
+          );
+          // A list, not a record: equals compares the bytes deeply.
+          expect(
+            [utf8.decode(out), err, code],
+            ['out\n', bytes.take(sent).toList(), 3],
+            reason: 'size $size',
+          );
+        }
+      });
+
+      test('a program that goes on writing to stderr past the cap is not '
+          'stopped by it ($shell)', skip: missing, () async {
+        // One process writes 300 KiB to stderr, then stdout: SIGPIPE on a
+        // write past the cap would end it before "out".
+        final (out, err, code) = await outcome(await start(
+          r'{ i=0; while [ $i -lt 300 ]; do printf %01024d 0 >&2; '
+          r'i=$((i + 1)); done; echo out; exit 3; }',
+        ));
+        expect((utf8.decode(out), err.length, code), ('out\n', sent, 3));
+      });
+
+      test('needs no head -c, which BusyBox can be built without ($shell)',
+          // busybox sh runs its own head, not the one on the PATH.
+          skip: shell.endsWith('busybox') ? 'busybox ignores the stub' : missing,
+          () async {
+        final bin = await Directory('${dir.path}/bin').create();
+        final head = File('${bin.path}/head')
+          ..writeAsStringSync('#!/bin/sh\necho "head: invalid option" >&2\nexit 1\n');
+        await Process.run('chmod', ['+x', head.path]);
+        final (out, err, code) = await outcome(await start(
+          r'{ i=0; while [ $i -lt 16 ]; do printf %01024d 0 >&2; '
+          r'i=$((i + 1)); done; echo out; exit 3; }',
+          path: '${bin.path}:/usr/bin:/bin',
+        ));
+        expect((utf8.decode(out), utf8.decode(err), code), ('out\n', '0' * sent, 3));
+      });
+
+      test('leaves neither fd 6 nor fd 7 open in the program ($shell)',
+          skip: missing, () async {
+        final (out, _, code) = await outcome(await start(
+          r'{ for n in 6 7; do (: >&$n) 2>/dev/null && echo $n; done; exit 0; }',
+        ));
+        expect((utf8.decode(out), code), ('', 0));
+      });
+
+      test('the end of stdin stops a program that wrote past the cap '
+          '($shell)', skip: missing, () async {
+        final pidFile = '${dir.path}/pid';
+        final process = await start(
+          'sh -c ${shQuote('printf %0${4 * sent}d 0 >&2; '
+              'echo \$\$ >${shQuote(pidFile)}; echo ready; exec sleep 60')}',
+        );
+        final lines = StreamIterator(
+          process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+        );
+        expect(await lines.moveNext(), isTrue);
+        expect(lines.current, 'ready');
+        final pid = int.parse((await File(pidFile).readAsString()).trim());
+        // A failed check must not leave the sleep running; once it has
+        // stopped, its pid may be another process's.
+        var stopped = false;
+        addTearDown(() => stopped || Process.killPid(pid));
+        final err = process.stderr.expand((b) => b).toList();
+        await process.stdin.close();
+        expect(
+          await process.exitCode.timeout(const Duration(seconds: 5)),
+          isNot(0),
+        );
+        expect((await err).length, sent);
+        await eventually(
+          () async => (await Process.run('kill', ['-0', '$pid'])).exitCode != 0,
+          'the program stopped',
+          within: const Duration(seconds: 5),
+        );
+        stopped = true;
+        await lines.cancel();
+      });
+    }
   });
 }

@@ -165,14 +165,29 @@ Future<String> stderrExcerpt(
 /// stdin ends, then exit with its status. A program that loses its reader
 /// can keep running until it next prints, maybe never; stdin ends when the
 /// app closes the channel or the SSH connection goes.
+///
+/// Its stderr is capped on the PC, at one byte more than [execStderrMax]
+/// so that [stderrExcerpt] still marks the cut, by `dd`: `head -c` is not
+/// POSIX, and BusyBox can be built without it. The rest is read and
+/// dropped, so a program that goes on writing to stderr does not die of
+/// SIGPIPE. Its stdout goes straight out on fd 6; fd 7 carries its status
+/// out of the pipe. Neither stays open in [command] or the stdin watcher:
+/// the command substitution ends when the pipe's writers do.
 List<String> untilStdinEnds(String command) => [
-  'exec 3<&0',
-  '$command </dev/null 3<&- &',
-  'p=\$!',
-  '{ cat <&3 >/dev/null 2>&1; kill \$p 2>/dev/null; } >/dev/null 2>&1 &',
-  'w=\$!',
-  'exec 3<&-',
-  'wait \$p; s=\$?',
-  'kill \$w 2>/dev/null',
-  'exit \$s',
+  'exec 6>&1',
+  'rc=\$( { {',
+  '  (',
+  '    exec 3<&0',
+  '    $command </dev/null 3<&- &',
+  '    p=\$!',
+  '    { cat <&3 >/dev/null 2>&1; kill \$p 2>/dev/null; } >/dev/null 2>&1 &',
+  '    w=\$!',
+  '    exec 3<&-',
+  '    wait \$p; s=\$?',
+  '    kill \$w 2>/dev/null',
+  '    exit \$s',
+  '  ) 2>&1 >&6 6>&- 7>&-',
+  '  echo \$? >&7',
+  '} | { dd bs=1 count=${execStderrMax + 1} 2>/dev/null; cat >/dev/null; } >&2 6>&- 7>&-; } 7>&1 )',
+  'exit "\$rc"',
 ];
