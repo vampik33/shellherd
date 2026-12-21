@@ -11,6 +11,10 @@ import 'package:shellherd/herdr/transcript/transcript_stream.dart';
 
 import '../support/fake_transcripts.dart';
 
+/// A read's id, and the start of its header line.
+const _readId = '42';
+const _marker = '$transcriptHeader$_readId ';
+
 List<ChatItem> parse(Iterable<String> lines) {
   final t = Transcript(AgentKind.claude);
   lines.forEach(t.add);
@@ -588,10 +592,11 @@ void main() {
   });
 
   /// [transcriptStart] of [line]'s bytes.
-  TranscriptStart? start(String line) => transcriptStart(utf8.encode(line));
+  TranscriptStart? start(String line) =>
+      transcriptStart(utf8.encode(line), _readId);
 
   test('transcriptStart reads only a header', () {
-    const h = transcriptHeader;
+    const h = _marker;
     expect(start('${h}123 0 77'), (size: 123, start: 0, inode: '77'));
     expect(
       start('$h   123  5   77 '),
@@ -619,7 +624,7 @@ void main() {
 
   test('transcriptStart decodes at most maxHeaderFields bytes of a line, '
       'and skips a huge line that is not a header', () {
-    const h = transcriptHeader;
+    const h = _marker;
     // At most maxHeaderFields bytes after the marker, spaces too.
     const fields = '12 0 3';
     final most = '$h$fields${' ' * (maxHeaderFields - fields.length)}';
@@ -632,7 +637,7 @@ void main() {
     final huge = utf8.encode('$h${'1 ' * (2 * 1024 * 1024)}');
     final watch = Stopwatch()..start();
     for (var i = 0; i < 20; i++) {
-      expect(transcriptStart(huge), isNull);
+      expect(transcriptStart(huge, _readId), isNull);
     }
     expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
     expect(start('${'x' * (4 * 1024 * 1024)}$h'), isNull);
@@ -644,13 +649,35 @@ void main() {
     final buffer = utf8.encode('before\n$h$fields\nafter');
     final from = 'before\n'.length;
     expect(
-      transcriptStart(buffer, from, from + h.length + fields.length),
+      transcriptStart(buffer, _readId, from, from + h.length + fields.length),
       (size: 12, start: 0, inode: '3'),
     );
     expect(
-      transcriptStart(buffer, from + 1, from + h.length + fields.length),
+      transcriptStart(buffer, _readId, from + 1, from + h.length + fields.length),
       isNull,
     );
+  });
+
+  test('transcriptStart takes only the header of its own read', () {
+    List<int> b(String s) => utf8.encode(s);
+    // No id, as before: startup text that prints one.
+    expect(start('${transcriptHeader}12 0 3'), isNull);
+    expect(transcriptStart(b('${transcriptHeader}43 12 0 3'), _readId), isNull);
+    expect(transcriptStart(b('${transcriptHeader}42 12 0 3'), '4'), isNull);
+    expect(
+      transcriptStart(b('${transcriptHeader}42 12 0 3'), _readId),
+      (size: 12, start: 0, inode: '3'),
+    );
+  });
+
+  test('newTranscriptReadId gives 18 digits a command takes, new each time',
+      () {
+    final ids = {for (var i = 0; i < 1000; i++) newTranscriptReadId()};
+    expect(ids, hasLength(1000));
+    for (final id in ids) {
+      expect(id, matches(RegExp(r'^[0-9]{18}$')));
+      expect(transcriptReadId.hasMatch(id), isTrue);
+    }
   });
 
   test('property: transcriptStart equals the old string parse for lines '
@@ -658,10 +685,10 @@ void main() {
       'null past that', () {
     // The parse before the bound, as the oracle.
     TranscriptStart? old(String line) {
-      final at = line.indexOf(transcriptHeader);
+      final at = line.indexOf(_marker);
       if (at < 0) return null;
       final words = line
-          .substring(at + transcriptHeader.length)
+          .substring(at + _marker.length)
           .trim()
           .split(RegExp(r'\s+'));
       if (words.length != 3) return null;
@@ -691,18 +718,22 @@ void main() {
                 random.nextInt(4) > 0 ? '${random.nextInt(1 << 31)}' : word(6),
             ].join(' ' * (1 + random.nextInt(3)))
           : word(80);
-      final marker2 = random.nextInt(4) == 0 ? '$transcriptHeader${word(10)}' : '';
+      final marker2 = random.nextInt(4) == 0 ? '$_marker${word(10)}' : '';
       final line =
-          '${word(30)}$marker2${random.nextBool() ? transcriptHeader : ''}$fields';
+          '${word(30)}$marker2${random.nextBool() ? _marker : ''}$fields';
       final bytes = utf8.encode(line);
-      final marker = line.indexOf(transcriptHeader);
+      final marker = line.indexOf(_marker);
       final after = marker < 0
           ? 0
           : bytes.length - utf8.encode(line.substring(0, marker)).length -
-              transcriptHeader.length;
+              _marker.length;
       final want = after > maxHeaderFields ? null : old(line);
       if (want != null) headers++;
-      expect(transcriptStart(bytes), want, reason: 'seed $seed: $line');
+      expect(
+        transcriptStart(bytes, _readId),
+        want,
+        reason: 'seed $seed: $line',
+      );
     }
     // Not a pass over no headers.
     expect(headers, greaterThan(100));

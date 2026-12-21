@@ -84,6 +84,36 @@ void main() {
     expect(items(), const [ChatPrompt('read')]);
   });
 
+  test('a header line from startup text, of no id or another read\'s, is '
+      'the shell talking', () async {
+    stream.running = true;
+    await until(
+      () => transcripts.opened.isNotEmpty,
+      'transcripts.opened.isNotEmpty',
+    );
+    final other = '${transcripts.last.readId}9';
+    transcripts.last
+      ..text(
+        '${transcriptHeader}999999 0 1\n'
+        '$transcriptHeader$other 999999 0 1\n',
+      )
+      ..file([claudeUser('read')]);
+    await until(() => items() != null, 'items() != null');
+    expect(items(), const [ChatPrompt('read')]);
+  });
+
+  test('each read has an id of its own', () async {
+    stream.running = true;
+    await until(() => transcripts.opened.isNotEmpty, 'a read');
+    transcripts.last
+      ..file([claudeUser('one')])
+      ..close();
+    await until(() => transcripts.opened.length == 2, 'a second read');
+    final [first, second] = [for (final r in transcripts.opened) r.readId];
+    expect(transcriptReadId.hasMatch(first), isTrue);
+    expect(second, isNot(first));
+  });
+
   test(
     'shows nothing until the end of the file came, then each record',
     () async {
@@ -217,7 +247,7 @@ void main() {
       'transcripts.opened.isNotEmpty',
     );
     transcripts.last
-      ..text('$transcriptHeader${'1 ' * (2 * 1024 * 1024)}\n')
+      ..text('${transcripts.last.marker}${'1 ' * (2 * 1024 * 1024)}\n')
       ..file([claudeUser('read')]);
     await until(() => items() != null, 'items() != null');
     expect(items(), const [ChatPrompt('read')]);
@@ -232,8 +262,8 @@ void main() {
     );
     transcripts.last
       ..text(
-        '$transcriptHeader${'1 ' * (2 * 1024 * 1024)}'
-        '${transcriptHeader}999999 0 1\n',
+        '${transcripts.last.marker}${'1 ' * (2 * 1024 * 1024)}'
+        '${transcripts.last.marker}999999 0 1\n',
       )
       ..file([claudeUser('read')]);
     await until(() => items() != null, 'items() != null');
@@ -620,7 +650,7 @@ void main() {
       ]);
       // One chunk, header and lines.
       transcripts.last.bytes([
-        ...utf8.encode('$transcriptHeader${file.length} 0 1\n'),
+        ...utf8.encode('${transcripts.last.marker}${file.length} 0 1\n'),
         ...file,
       ]);
       // Runs while the chunk's lines are taken.
@@ -938,6 +968,7 @@ void main() {
         Future<TranscriptChannel> open(
           TranscriptSession session,
           TranscriptMark? from,
+          String readId,
         ) async {
           final last = ++reads > drops;
           if (from == null && wentOnRewritten) startedOver++;
@@ -966,8 +997,8 @@ void main() {
           } else {
             fresh = start;
           }
-          final channel = FakeTranscriptChannel(session, from);
-          final header = utf8.encode('$transcriptHeader$size $start 7\n');
+          final channel = FakeTranscriptChannel(session, from, readId);
+          final header = utf8.encode('${channel.marker}$size $start 7\n');
           final bytes = [...header, ...file.sublist(start)];
           // A read that drops before its header would fall back.
           final end = last

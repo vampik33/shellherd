@@ -19,6 +19,10 @@ import '../support/poll.dart';
 
 const _id = '0d6c1f3e-1b2a-4c5d-8e9f-0a1b2c3d4e5f';
 
+/// The id of the reads the commands make here, and their header's start.
+const _readId = '123456789012345678';
+const _h = '$transcriptHeader$_readId ';
+
 void main() {
   group('transcriptCommand', skip: Platform.isLinux ? false : 'needs sh', () {
     late Directory home;
@@ -51,7 +55,7 @@ void main() {
       TranscriptMark? from,
     }) => Process.start(
       shell,
-      ['-c', transcriptCommand(claudeSession(id), from: from)],
+      ['-c', transcriptCommand(claudeSession(id), readId: _readId, from: from)],
       environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin', ...env},
       includeParentEnvironment: false,
     );
@@ -73,7 +77,7 @@ void main() {
 
     /// A header for a file of [size] bytes read from [start].
     Matcher head(int size, {int start = 0}) => matches(
-      RegExp('^${RegExp.escape(transcriptHeader)}$size $start [0-9]+\$'),
+      RegExp('^${RegExp.escape(_h)}$size $start [0-9]+\$'),
     );
 
     /// The first line [process] prints.
@@ -101,7 +105,7 @@ void main() {
           final out = lines(process);
           // From the last line read, which the reader checks.
           await expectLines(out, [
-            '${transcriptHeader}16 0 $inode',
+            '${_h}16 0 $inode',
             '{"a":1}',
             '{"b":2}',
           ]);
@@ -118,7 +122,7 @@ void main() {
       final inode = await inodeOf(file);
       final process = await run(_id, from: (inode: inode, line: 8, offset: 8));
       final out = lines(process);
-      await expectLines(out, ['${transcriptHeader}16 8 $inode', '{"b":2}']);
+      await expectLines(out, ['${_h}16 8 $inode', '{"b":2}']);
       await process.stdin.close();
       await out.cancel();
     });
@@ -151,14 +155,14 @@ void main() {
         await firstLine(
           await run(_id, from: (inode: inode, line: 60, offset: 100)),
         ),
-        '$transcriptHeader$size 60 $inode',
+        '$_h$size 60 $inode',
         reason: 'grew by exactly the tail: goes on',
       );
       expect(
         await firstLine(
           await run(_id, from: (inode: inode, line: 40, offset: 50)),
         ),
-        '$transcriptHeader$size 99 $inode',
+        '$_h$size 99 $inode',
         reason: 'grew by more: the tail and the byte before it',
       );
     });
@@ -167,7 +171,7 @@ void main() {
       await Directory('${home.path}/.claude/projects').create(recursive: true);
       final process = await run(_id, from: (inode: '5', line: 0, offset: 3));
       final out = lines(process);
-      await expectLines(out, ['${transcriptHeader}0 0 -']);
+      await expectLines(out, ['${_h}0 0 -']);
       await transcript('{"first":1}\n');
       await expectLines(out, ['{"first":1}']);
       await process.stdin.close();
@@ -187,7 +191,7 @@ void main() {
         (inode: '1', line: 6, offset: 5),
       ]) {
         expect(
-          () => transcriptCommand(claudeSession(_id), from: from),
+          () => transcriptCommand(claudeSession(_id), readId: _readId, from: from),
           throwsArgumentError,
           reason: '$from',
         );
@@ -254,7 +258,7 @@ void main() {
       final read = process.stdout.listen(out.addAll);
       final start = size - transcriptTail - 1;
       final header = utf8.encode(
-        '$transcriptHeader$size $start ${await inodeOf(file)}\n',
+        '$_h$size $start ${await inodeOf(file)}\n',
       );
       await until(
         () => out.length >= header.length + transcriptTail + 1,
@@ -309,7 +313,7 @@ void main() {
         env: {'PATH': '${bin.path}:/usr/bin:/bin'},
       );
       final out = lines(process);
-      await expectLines(out, ['${transcriptHeader}8 0 $inode', '{"a":1}']);
+      await expectLines(out, ['${_h}8 0 $inode', '{"a":1}']);
       await eventually(
         () async => await inodeOf(file) != inode,
         'renamed over',
@@ -343,7 +347,7 @@ void main() {
         env: {'PATH': '${bin.path}:/usr/bin:/bin'},
       );
       final out = lines(process);
-      await expectLines(out, ['${transcriptHeader}8 0 $inode', '{"a":1}']);
+      await expectLines(out, ['${_h}8 0 $inode', '{"a":1}']);
       expect(await inodeOf(file), isNot(inode), reason: 'renamed over');
       await process.stdin.close();
       await out.cancel();
@@ -389,7 +393,7 @@ void main() {
         await transcript('{}\n', id: 'another-session');
         final process = await run(_id);
         final out = lines(process);
-        await expectLines(out, ['${transcriptHeader}0 0 -']);
+        await expectLines(out, ['${_h}0 0 -']);
         await transcript('{"first":1}\n', project: 'new');
         await expectLines(out, ['{"first":1}']);
         await process.stdin.close();
@@ -402,7 +406,7 @@ void main() {
       await Directory('${home.path}/.claude/projects').create(recursive: true);
       final process = await run(_id);
       final out = lines(process);
-      await expectLines(out, ['${transcriptHeader}0 0 -']);
+      await expectLines(out, ['${_h}0 0 -']);
       await process.stdin.close();
       expect(
         await process.exitCode.timeout(const Duration(seconds: 5)),
@@ -431,7 +435,28 @@ void main() {
         'x' * 129,
       ]) {
         expect(
-          () => transcriptCommand(claudeSession(id)),
+          () => transcriptCommand(claudeSession(id), readId: _readId),
+          throwsArgumentError,
+          reason: id,
+        );
+      }
+    });
+
+    test('the three commands refuse a read id that is not digits', () {
+      const range = (inode: '1', from: 0, to: 1);
+      for (final id in ['', 'a1', '1 2', "1'", r'$x', '1' * 21]) {
+        expect(
+          () => transcriptCommand(claudeSession(_id), readId: id),
+          throwsArgumentError,
+          reason: id,
+        );
+        expect(
+          () => transcriptTailCommand(claudeSession(_id), readId: id),
+          throwsArgumentError,
+          reason: id,
+        );
+        expect(
+          () => transcriptRangeCommand(claudeSession(_id), range, readId: id),
           throwsArgumentError,
           reason: id,
         );
@@ -465,7 +490,7 @@ void main() {
       }) async {
         final r = await Process.run(
           shell,
-          ['-c', transcriptRangeCommand(claudeSession(_id), range)],
+          ['-c', transcriptRangeCommand(claudeSession(_id), range, readId: _readId)],
           environment: {
             'HOME': home.path,
             'PATH': [?path, '/usr/bin:/bin'].join(':'),
@@ -491,12 +516,12 @@ void main() {
               expect(
                 utf8.decode(out, allowMalformed: true).split('\n').take(2),
                 [
-                  '$transcriptHeader${content.length} $from $inode',
+                  '$_h${content.length} $from $inode',
                   '${transcriptBodyHeader}gzip',
                 ],
               );
               expect(
-                transcriptRangeBody(out, range),
+                transcriptRangeBody(out, range, _readId),
                 content.sublist(from, to),
                 reason: '$from-$to',
               );
@@ -512,7 +537,7 @@ void main() {
         final (out, code, _) = await run(short);
         expect(code, 0);
         expect(
-          () => transcriptRangeBody(out, short),
+          () => transcriptRangeBody(out, short, _readId),
           throwsA(
             isA<TranscriptRangeFailed>().having(
               (e) => e.changed,
@@ -542,7 +567,7 @@ void main() {
         final range = (inode: inode, from: 3, to: 17);
         final (out, code, _) = await run(range);
         expect(code, 0);
-        expect(transcriptRangeBody(out, range), content.sublist(3, 17));
+        expect(transcriptRangeBody(out, range, _readId), content.sublist(3, 17));
       });
 
       test('reads the bytes of the file it checked, though another is '
@@ -565,7 +590,7 @@ void main() {
         final (out, code, _) = await run(range, path: bin.path);
         expect(code, 0);
         expect(await inodeOf(file), isNot(inode), reason: 'renamed over');
-        expect(transcriptRangeBody(out, range), content.sublist(3, 17));
+        expect(transcriptRangeBody(out, range, _readId), content.sublist(3, 17));
       });
 
       test('reads the bytes of the range where a read through /dev/fd moves '
@@ -577,7 +602,7 @@ void main() {
           final (out, code, _) = await run(range, path: bin.path);
           expect(code, 0);
           expect(
-            transcriptRangeBody(out, range),
+            transcriptRangeBody(out, range, _readId),
             content.sublist(from, to),
             reason: '$from-$to',
           );
@@ -598,7 +623,7 @@ void main() {
       test('refuses an id or a range it cannot take', () {
         const ok = (inode: '12', from: 0, to: 4);
         expect(
-          () => transcriptRangeCommand(claudeSession('a b'), ok),
+          () => transcriptRangeCommand(claudeSession('a b'), ok, readId: _readId),
           throwsArgumentError,
         );
         for (final range in [
@@ -609,7 +634,7 @@ void main() {
           (inode: '12', from: 5, to: 4),
         ]) {
           expect(
-            () => transcriptRangeCommand(claudeSession(_id), range),
+            () => transcriptRangeCommand(claudeSession(_id), range, readId: _readId),
             throwsArgumentError,
             reason: '$range',
           );
@@ -623,26 +648,36 @@ void main() {
 
     test('skips what startup files print before the header', () {
       final out = utf8.encode(
-        'Welcome!\nnoise $transcriptHeader${20} 10 7\n'
+        'Welcome!\nnoise $_h${20} 10 7\n'
         '${transcriptBodyHeader}plain\nabcd',
       );
-      expect(transcriptRangeBody(out, range), utf8.encode('abcd'));
+      expect(transcriptRangeBody(out, range, _readId), utf8.encode('abcd'));
+    });
+
+    test('skips a header line of no id or another read\'s', () {
+      // Of another file: either, taken for the header, would fail the read.
+      final out = utf8.encode(
+        '${transcriptHeader}20 10 8\n'
+        '${transcriptHeader}9$_readId 20 10 8\n'
+        '${_h}20 10 7\n${transcriptBodyHeader}plain\nabcd',
+      );
+      expect(transcriptRangeBody(out, range, _readId), utf8.encode('abcd'));
     });
 
     test('fails without a header, for another file, or bytes missing', () {
       const plain = '${transcriptBodyHeader}plain';
       for (final text in [
         'abcd',
-        '${transcriptHeader}20 10 8\n$plain\nabcd',
-        '${transcriptHeader}13 10 7\n$plain\nabcd',
-        '${transcriptHeader}20 10 -\n$plain\nabcd',
-        '${transcriptHeader}20 10 7\n$plain\nabc',
-        '${transcriptHeader}20 10 7\n$plain\nabcde',
-        '${transcriptHeader}20 10 7\nabcd',
-        '${transcriptHeader}20 10 7',
+        '${_h}20 10 8\n$plain\nabcd',
+        '${_h}13 10 7\n$plain\nabcd',
+        '${_h}20 10 -\n$plain\nabcd',
+        '${_h}20 10 7\n$plain\nabc',
+        '${_h}20 10 7\n$plain\nabcde',
+        '${_h}20 10 7\nabcd',
+        '${_h}20 10 7',
       ]) {
         expect(
-          () => transcriptRangeBody(utf8.encode(text), range),
+          () => transcriptRangeBody(utf8.encode(text), range, _readId),
           throwsA(isA<TranscriptRangeFailed>()),
           reason: text,
         );
@@ -685,10 +720,10 @@ void main() {
     test('a tail header cannot raise the gzip cap past the first tail', () {
       // A header that claims 4 GB, over 64 MiB of zeros in a 64 KiB gzip.
       final out = [
-        ...utf8.encode('${transcriptHeader}4000000000 0 123\n'),
+        ...utf8.encode('${_h}4000000000 0 123\n'),
         ...gzipped(Uint8List(64 * 1024 * 1024)),
       ];
-      expect(() => transcriptTailBody(out), fails('longer than'));
+      expect(() => transcriptTailBody(out, _readId), fails('longer than'));
     });
 
     test('a gzip cut short, or not a gzip, fails', () {
@@ -783,7 +818,7 @@ void main() {
       }) async {
         final r = await Process.run(
           shell,
-          ['-c', command ?? transcriptTailCommand(claudeSession(_id))],
+          ['-c', command ?? transcriptTailCommand(claudeSession(_id), readId: _readId)],
           environment: {'HOME': home.path, 'PATH': path},
           includeParentEnvironment: false,
           stdoutEncoding: null,
@@ -797,6 +832,40 @@ void main() {
 
       final small = utf8.encode('{"a":"é"}\n{"b":"日本"}\n{"c":3}\n');
 
+      test('a header line that startup text prints, of no id or another '
+          'read\'s, does not pass for the read\'s',
+          skip: File('/usr/bin/bash').existsSync() ? false : 'bash is missing',
+          () async {
+        final inode = await inodeOf(await transcript(small));
+        final rc = File('${home.path}/rc')
+          ..writeAsStringSync(
+            "echo '${transcriptHeader}999 0 1'\n"
+            "echo '${transcriptHeader}9$_readId 999 0 1'\n",
+          );
+        // bash reads BASH_ENV before the command, as a login shell reads
+        // its startup files.
+        final r = await Process.run(
+          '/usr/bin/bash',
+          ['-c', transcriptTailCommand(claudeSession(_id), readId: _readId)],
+          environment: {
+            'HOME': home.path,
+            'PATH': '/usr/bin:/bin',
+            'BASH_ENV': rc.path,
+          },
+          includeParentEnvironment: false,
+          stdoutEncoding: null,
+        );
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        final out = r.stdout as List<int>;
+        expect(
+          utf8.decode(out, allowMalformed: true),
+          startsWith('${transcriptHeader}999 0 1\n'),
+        );
+        final tail = transcriptTailBody(out, _readId)!;
+        expect((tail.size, tail.start, tail.inode), (small.length, 0, inode));
+        expect(tail.bytes, small);
+      });
+
       for (final shell in ['/bin/sh', '/usr/bin/bash', '/usr/bin/fish']) {
         test(
           'a small transcript comes whole, gzipped ($shell)',
@@ -806,10 +875,10 @@ void main() {
             final (out, code, err) = await run(shell: shell);
             expect(code, 0, reason: err);
             expect(heads(out), [
-              '$transcriptHeader${small.length} 0 $inode',
+              '$_h${small.length} 0 $inode',
               '${transcriptBodyHeader}gzip',
             ]);
-            final tail = transcriptTailBody(out)!;
+            final tail = transcriptTailBody(out, _readId)!;
             expect(
               (tail.size, tail.start, tail.inode),
               (small.length, 0, inode),
@@ -834,7 +903,7 @@ void main() {
         final inode = await inodeOf(await transcript(content));
         final (out, code, err) = await run();
         expect(code, 0, reason: err);
-        final tail = transcriptTailBody(out)!;
+        final tail = transcriptTailBody(out, _readId)!;
         final start = content.length - transcriptFirstTail - 1;
         expect(
           (tail.size, tail.start, tail.inode),
@@ -864,17 +933,17 @@ void main() {
         final (out, code, err) = await run(path: path);
         expect(code, 0, reason: err);
         expect(heads(out)[1], '${transcriptBodyHeader}plain');
-        final tail = transcriptTailBody(out)!;
+        final tail = transcriptTailBody(out, _readId)!;
         expect(tail.bytes, content.sublist(tail.start));
         final range = (inode: inode, from: 100, to: 300000);
         final (ranged, rangeCode, rangeErr) = await run(
           path: path,
-          command: transcriptRangeCommand(claudeSession(_id), range),
+          command: transcriptRangeCommand(claudeSession(_id), range, readId: _readId),
         );
         expect(rangeCode, 0, reason: rangeErr);
         expect(heads(ranged)[1], '${transcriptBodyHeader}plain');
         expect(
-          transcriptRangeBody(ranged, range),
+          transcriptRangeBody(ranged, range, _readId),
           content.sublist(100, 300000),
         );
       });
@@ -892,19 +961,19 @@ void main() {
           final (out, code, err) = await run(shell: '$path/sh', path: path);
           expect(code, 0, reason: err);
           expect(heads(out)[1], '${transcriptBodyHeader}gzip');
-          final tail = transcriptTailBody(out)!;
+          final tail = transcriptTailBody(out, _readId)!;
           expect(tail.inode, inode);
           expect(tail.bytes, content.sublist(tail.start));
           final range = (inode: inode, from: 100, to: 300000);
           final (ranged, rangeCode, rangeErr) = await run(
             shell: '$path/sh',
             path: path,
-            command: transcriptRangeCommand(claudeSession(_id), range),
+            command: transcriptRangeCommand(claudeSession(_id), range, readId: _readId),
           );
           expect(rangeCode, 0, reason: rangeErr);
           expect(heads(ranged)[1], '${transcriptBodyHeader}gzip');
           expect(
-            transcriptRangeBody(ranged, range),
+            transcriptRangeBody(ranged, range, _readId),
             content.sublist(100, 300000),
           );
         },
@@ -914,7 +983,7 @@ void main() {
         await transcript(const []);
         final (out, code, err) = await run();
         expect(code, 0, reason: err);
-        final tail = transcriptTailBody(out)!;
+        final tail = transcriptTailBody(out, _readId)!;
         expect((tail.size, tail.start), (0, 0));
         expect(tail.bytes, isEmpty);
       });
@@ -929,15 +998,15 @@ void main() {
               .create(recursive: true);
           (out, code, err) = await run();
           expect(code, 0, reason: err);
-          expect(heads(out).first, '${transcriptHeader}0 0 -');
-          expect(transcriptTailBody(out), isNull);
+          expect(heads(out).first, '${_h}0 0 -');
+          expect(transcriptTailBody(out, _readId), isNull);
         },
       );
 
       test('refuses an id it cannot pass safely', () {
         for (final id in ['a b', "a'b", r'a\b', '', 'x' * 129]) {
           expect(
-            () => transcriptTailCommand(claudeSession(id)),
+            () => transcriptTailCommand(claudeSession(id), readId: _readId),
             throwsArgumentError,
             reason: id,
           );
@@ -951,19 +1020,19 @@ void main() {
 
     test('skips what startup files print before the header', () {
       final out = utf8.encode(
-        'Welcome!\nnoise ${transcriptHeader}20 16 7\n$plain\nabcd',
+        'Welcome!\nnoise ${_h}20 16 7\n$plain\nabcd',
       );
-      final tail = transcriptTailBody(out)!;
+      final tail = transcriptTailBody(out, _readId)!;
       expect((tail.size, tail.start, tail.inode), (20, 16, '7'));
       expect(tail.bytes, utf8.encode('abcd'));
     });
 
     test('skips a huge line that only looks like a header', () {
       final out = utf8.encode(
-        '$transcriptHeader${'1 ' * (2 * 1024 * 1024)}\n'
-        '${transcriptHeader}20 16 7\n$plain\nabcd',
+        '$_h${'1 ' * (2 * 1024 * 1024)}\n'
+        '${_h}20 16 7\n$plain\nabcd',
       );
-      final tail = transcriptTailBody(out)!;
+      final tail = transcriptTailBody(out, _readId)!;
       expect((tail.size, tail.start, tail.inode), (20, 16, '7'));
       expect(tail.bytes, utf8.encode('abcd'));
     });
@@ -971,12 +1040,12 @@ void main() {
     test('fails without a header, a start past the end, or bytes missing', () {
       for (final text in [
         'abcd',
-        '${transcriptHeader}20 21 7\n$plain\n',
-        '${transcriptHeader}20 16 7\n$plain\nabc',
-        '${transcriptHeader}20 16 7\nabcd',
+        '${_h}20 21 7\n$plain\n',
+        '${_h}20 16 7\n$plain\nabc',
+        '${_h}20 16 7\nabcd',
       ]) {
         expect(
-          () => transcriptTailBody(utf8.encode(text)),
+          () => transcriptTailBody(utf8.encode(text), _readId),
           throwsA(isA<TranscriptRangeFailed>()),
           reason: text,
         );
@@ -1036,7 +1105,7 @@ void main() {
     }) async {
       final process = await Process.start(
         '/bin/sh',
-        ['-c', transcriptCommand(session)],
+        ['-c', transcriptCommand(session, readId: _readId)],
         environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin', ...env},
         includeParentEnvironment: false,
       );
@@ -1060,7 +1129,7 @@ void main() {
       final file = await rollout('{"a":1}\n', day: '2026/10/01');
       final inode = await inodeOf(file);
       expect(await read(codexSession(id)), [
-        '${transcriptHeader}8 0 $inode',
+        '${_h}8 0 $inode',
         '{"a":1}',
       ]);
     });
@@ -1071,7 +1140,7 @@ void main() {
       final file = await rollout('{"set":1}\n', codexHome: codexHome);
       final inode = await inodeOf(file);
       expect(await read(codexSession(id), env: {'CODEX_HOME': codexHome}), [
-        '${transcriptHeader}10 0 $inode',
+        '${_h}10 0 $inode',
         '{"set":1}',
       ]);
     });
@@ -1088,12 +1157,12 @@ void main() {
     test('waits for a rollout not written yet', () async {
       await Directory('${home.path}/.codex/sessions').create(recursive: true);
       expect(await read(codexSession(id), count: 1), [
-        '${transcriptHeader}0 0 -',
+        '${_h}0 0 -',
       ]);
     });
 
     test('exits 66 without the sessions folder', () async {
-      final r = await runRead(transcriptCommand(codexSession(id)));
+      final r = await runRead(transcriptCommand(codexSession(id), readId: _readId));
       expect(r.exitCode, 66);
       expect('${r.stderr}', contains('no Codex transcripts in'));
     });
@@ -1102,14 +1171,14 @@ void main() {
       final file = await rollout('{"a":1}\n{"b":2}\n');
       final inode = await inodeOf(file);
       final range = (inode: inode, from: 8, to: 16);
-      final r = await runRead(transcriptRangeCommand(codexSession(id), range));
+      final r = await runRead(transcriptRangeCommand(codexSession(id), range, readId: _readId));
       expect(r.exitCode, 0);
       expect(
-        utf8.decode(transcriptRangeBody(r.stdout as List<int>, range)),
+        utf8.decode(transcriptRangeBody(r.stdout as List<int>, range, _readId)),
         '{"b":2}\n',
       );
       final none = await runRead(
-        transcriptRangeCommand(codexSession('01a22b65-0000'), range),
+        transcriptRangeCommand(codexSession('01a22b65-0000'), range, readId: _readId),
       );
       expect(none.exitCode, 65);
     });
@@ -1127,7 +1196,7 @@ void main() {
       writtenAgo(rewound, const Duration(minutes: 1));
       final inode = await inodeOf(rewound);
       expect(await read(codexSession(id)), [
-        '${transcriptHeader}10 0 $inode',
+        '${_h}10 0 $inode',
         '{"new":1}',
       ]);
     });
@@ -1137,7 +1206,7 @@ void main() {
       writtenAgo(first, const Duration(hours: 1));
       final process = await Process.start(
         '/bin/sh',
-        ['-c', transcriptCommand(codexSession(id))],
+        ['-c', transcriptCommand(codexSession(id), readId: _readId)],
         environment: {'HOME': home.path, 'PATH': '/usr/bin:/bin'},
         includeParentEnvironment: false,
       );
@@ -1145,7 +1214,7 @@ void main() {
         process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
       );
       for (final line in [
-        '${transcriptHeader}10 0 ${await inodeOf(first)}',
+        '${_h}10 0 ${await inodeOf(first)}',
         '{"old":1}',
       ]) {
         expect(await out.moveNext(), isTrue, reason: 'no line $line');
@@ -1168,10 +1237,10 @@ void main() {
       writtenAgo(first, const Duration(hours: 1));
       final file = await rollout('{"a":1}\n{"b":2}\n', rewind: rewindId);
       final range = (inode: await inodeOf(file), from: 8, to: 16);
-      final r = await runRead(transcriptRangeCommand(codexSession(id), range));
+      final r = await runRead(transcriptRangeCommand(codexSession(id), range, readId: _readId));
       expect(r.exitCode, 0);
       expect(
-        utf8.decode(transcriptRangeBody(r.stdout as List<int>, range)),
+        utf8.decode(transcriptRangeBody(r.stdout as List<int>, range, _readId)),
         '{"b":2}\n',
       );
     });
@@ -1179,7 +1248,7 @@ void main() {
     test('refuses an id it cannot pass safely', () {
       for (final bad in ['', '../x', 'a*', '*', 'a b']) {
         expect(
-          () => transcriptCommand(codexSession(bad)),
+          () => transcriptCommand(codexSession(bad), readId: _readId),
           throwsArgumentError,
           reason: bad,
         );

@@ -250,8 +250,12 @@ Future<void> main() async {
       final reads = <_Recorded>[];
       TranscriptOpener recording() {
         final opener = sshTranscriptOpener(ssh);
-        return (session, from) async {
-          final read = _Recorded(await opener(session, from), from);
+        return (session, from, readId) async {
+          final read = _Recorded(
+            await opener(session, from, readId),
+            from,
+            readId,
+          );
           reads.add(read);
           return read;
         };
@@ -299,7 +303,7 @@ Future<void> main() async {
       final size = utf8.encode(first + second).length;
       expect(
         utf8.decode(reads.last.received),
-        '$transcriptHeader$size 0 $inode\n$first$second',
+        '$transcriptHeader${reads.last.readId} $size 0 $inode\n$first$second',
       );
     });
 
@@ -336,12 +340,15 @@ Future<void> main() async {
 
 /// A read that keeps what it received.
 class _Recorded implements TranscriptChannel {
-  _Recorded(this._read, this.from);
+  _Recorded(this._read, this.from, this.readId);
 
   final TranscriptChannel _read;
 
   /// Where the stream asked the read to go on.
   final TranscriptMark? from;
+
+  /// The id the stream gave the read.
+  final String readId;
   final received = <int>[];
 
   @override

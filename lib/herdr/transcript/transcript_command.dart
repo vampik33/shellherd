@@ -15,8 +15,12 @@ TranscriptOpener sshTranscriptOpener(
   SSHClient ssh, {
   Duration timeout = const Duration(seconds: 15),
 }) =>
-    (session, from) async => SshExecChannel(
-      await openExec(ssh, transcriptCommand(session, from: from), timeout),
+    (session, from, readId) async => SshExecChannel(
+      await openExec(
+        ssh,
+        transcriptCommand(session, readId: readId, from: from),
+        timeout,
+      ),
       'transcript read',
     );
 
@@ -24,6 +28,13 @@ TranscriptOpener sshTranscriptOpener(
 /// reach the command: a quote or a backslash would also break the quoting for
 /// fish, which reads both inside single quotes.
 final agentSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+
+/// Throws [ArgumentError] for a read id that a command does not take.
+void _checkReadId(String readId) {
+  if (!transcriptReadId.hasMatch(readId)) {
+    throw ArgumentError.value(readId, 'readId', 'not a read id');
+  }
+}
 
 /// Finds the transcript of [session] on the remote host (see
 /// [_transcripts]; the newest if there are several), and prints a header line ([transcriptHeader]), then the file from where
@@ -50,10 +61,15 @@ final agentSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 ///
 /// Through `sh`, because the login shell can be fish. Throws
 /// [ArgumentError] for an id or a mark it does not take.
-String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
+String transcriptCommand(
+  TranscriptSession session, {
+  required String readId,
+  TranscriptMark? from,
+}) {
   if (!agentSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
+  _checkReadId(readId);
   if (from != null &&
       (!transcriptInode.hasMatch(from.inode) ||
           from.line < 0 ||
@@ -74,9 +90,9 @@ String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
       '    start=${from.line}',
       '  fi',
     ],
-    '  echo "$transcriptHeader\$size \$start \${ino:--}"',
+    '  echo "$transcriptHeader$readId \$size \$start \${ino:--}"',
     'else',
-    '  echo "${transcriptHeader}0 0 -"',
+    '  echo "$transcriptHeader$readId 0 0 -"',
     'fi',
     ...untilStdinEnds(
       '{ while [ -z "\$f" ]; do sleep 1; find_f; open_f; done; '
@@ -278,9 +294,10 @@ TranscriptRangeReader sshTranscriptRangeReader(
   Duration timeout = const Duration(seconds: 15),
   Duration readTimeout = const Duration(minutes: 5),
 }) => (session, range) async {
+  final readId = newTranscriptReadId();
   final (out, code) = await sshExecBytes(
     ssh,
-    transcriptRangeCommand(session, range),
+    transcriptRangeCommand(session, range, readId: readId),
     timeout,
     readTimeout: readTimeout,
     maxBytes: range.to - range.from + maxShellNoise,
@@ -291,12 +308,15 @@ TranscriptRangeReader sshTranscriptRangeReader(
   if (code != 0) {
     throw TranscriptRangeFailed('the read exited ${code ?? 'without a code'}');
   }
-  return _rangeBodyOffIsolate(out, range);
+  return _rangeBodyOffIsolate(out, range, readId);
 };
 
 /// [transcriptRangeBody] on another isolate, as [_tailBodyOffIsolate].
-Future<List<int>> _rangeBodyOffIsolate(List<int> out, TranscriptRange range) =>
-    Isolate.run(() => transcriptRangeBody(out, range));
+Future<List<int>> _rangeBodyOffIsolate(
+  List<int> out,
+  TranscriptRange range,
+  String readId,
+) => Isolate.run(() => transcriptRangeBody(out, range, readId));
 
 /// How much a remote shell's startup files may print before the header of
 /// a read, and room for gzip's own bytes.
@@ -309,9 +329,10 @@ TranscriptTailReader sshTranscriptTailReader(
   Duration timeout = const Duration(seconds: 15),
   Duration readTimeout = const Duration(minutes: 5),
 }) => (session) async {
+  final readId = newTranscriptReadId();
   final (out, code) = await sshExecBytes(
     ssh,
-    transcriptTailCommand(session),
+    transcriptTailCommand(session, readId: readId),
     timeout,
     readTimeout: readTimeout,
     maxBytes: transcriptFirstTail + 1 + maxShellNoise,
@@ -319,13 +340,13 @@ TranscriptTailReader sshTranscriptTailReader(
   if (code != 0) {
     throw TranscriptRangeFailed('the read exited ${code ?? 'without a code'}');
   }
-  return _tailBodyOffIsolate(out);
+  return _tailBodyOffIsolate(out, readId);
 };
 
 /// [transcriptTailBody] on another isolate: up to 256 KiB to gunzip. Top
 /// level, so that the closure holds only [out], not the SSH client.
-Future<TranscriptTail?> _tailBodyOffIsolate(List<int> out) =>
-    Isolate.run(() => transcriptTailBody(out));
+Future<TranscriptTail?> _tailBodyOffIsolate(List<int> out, String readId) =>
+    Isolate.run(() => transcriptTailBody(out, readId));
 
 /// Prints a header line as [transcriptCommand] does for a new read, of the
 /// newest transcript of [session], then the bytes from where the read
@@ -338,14 +359,18 @@ Future<TranscriptTail?> _tailBodyOffIsolate(List<int> out) =>
 /// chat goes on with a [transcriptCommand] read from the last line.
 ///
 /// Throws [ArgumentError] for an id it does not take.
-String transcriptTailCommand(TranscriptSession session) {
+String transcriptTailCommand(
+  TranscriptSession session, {
+  required String readId,
+}) {
   if (!agentSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
+  _checkReadId(readId);
   const cut = transcriptFirstTail + 1;
   final inner = [
     ..._findTranscript(session),
-    'none() { echo "${transcriptHeader}0 0 -"; exit 0; }',
+    'none() { echo "$transcriptHeader$readId 0 0 -"; exit 0; }',
     '[ -n "\$f" ] || none',
     // Opened once, as transcriptCommand does. `command` keeps a failed
     // open from ending sh.
@@ -354,7 +379,7 @@ String transcriptTailCommand(TranscriptSession session) {
     '[ -n "\$ino" ] || none',
     'start=0',
     'if [ "\$size" -gt $cut ]; then start=\$((size - $cut)); fi',
-    'echo "$transcriptHeader\$size \$start \$ino"',
+    'echo "$transcriptHeader$readId \$size \$start \$ino"',
     ..._body(r'start', r'size - start'),
   ].join('\n');
   return 'sh -c ${shQuote(inner)}';
@@ -364,12 +389,12 @@ String transcriptTailCommand(TranscriptSession session) {
 /// the session has no transcript. Throws [TranscriptRangeFailed] when its
 /// header is missing or the bytes are not all there (see
 /// [transcriptBody]).
-TranscriptTail? transcriptTailBody(List<int> output) {
+TranscriptTail? transcriptTailBody(List<int> output, String readId) {
   var lineStart = 0;
   while (lineStart < output.length) {
     var end = output.indexOf(0x0a, lineStart);
     if (end < 0) end = output.length;
-    final at = transcriptStart(output, lineStart, end);
+    final at = transcriptStart(output, readId, lineStart, end);
     lineStart = end + 1;
     if (at == null) continue;
     final inode = at.inode;
@@ -406,11 +431,13 @@ TranscriptTail? transcriptTailBody(List<int> output) {
 /// Throws [ArgumentError] for an id or a range it does not take.
 String transcriptRangeCommand(
   TranscriptSession session,
-  TranscriptRange range,
-) {
+  TranscriptRange range, {
+  required String readId,
+}) {
   if (!agentSessionId.hasMatch(session.id)) {
     throw ArgumentError.value(session, 'session', 'not a session id');
   }
+  _checkReadId(readId);
   if (!transcriptInode.hasMatch(range.inode) ||
       range.from < 0 ||
       range.to <= range.from) {
@@ -431,7 +458,7 @@ String transcriptRangeCommand(
     // open from ending sh before the exit.
     'command exec 3< "\$f" || exit 65',
     ..._sizeAndInode(3),
-    'echo "$transcriptHeader\$size ${range.from} \${ino:--}"',
+    'echo "$transcriptHeader$readId \$size ${range.from} \${ino:--}"',
     '[ "\$ino" = ${range.inode} ] && [ "\$size" -ge ${range.to} ] || exit 0',
     ..._body('${range.from}', '${range.to - range.from}'),
   ].join('\n');
@@ -442,12 +469,16 @@ String transcriptRangeCommand(
 /// [transcriptRangeCommand]. Throws [TranscriptRangeFailed] when its header
 /// is missing, when the file is not the one of the range any more or is
 /// shorter, or when the bytes are not all there (see [transcriptBody]).
-List<int> transcriptRangeBody(List<int> output, TranscriptRange range) {
+List<int> transcriptRangeBody(
+  List<int> output,
+  TranscriptRange range,
+  String readId,
+) {
   var lineStart = 0;
   while (lineStart < output.length) {
     var end = output.indexOf(0x0a, lineStart);
     if (end < 0) end = output.length;
-    final at = transcriptStart(output, lineStart, end);
+    final at = transcriptStart(output, readId, lineStart, end);
     lineStart = end + 1;
     if (at == null) continue;
     if (at.inode != range.inode || at.size < range.to) {

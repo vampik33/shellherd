@@ -29,9 +29,13 @@ typedef TranscriptMark = ({String inode, int line, int offset});
 /// far behind its end, else at its end. A read that goes
 /// on sends the last line read again, so that the reader can check that
 /// the file still has it there.
+///
+/// [readId] goes in the read's header line (see [transcriptHeader]): the
+/// reader takes no other line for it.
 typedef TranscriptOpener = Future<TranscriptChannel> Function(
   TranscriptSession session,
   TranscriptMark? from,
+  String readId,
 );
 
 /// How much of the end of a transcript a read starts with, past the line
@@ -51,10 +55,23 @@ const transcriptFirstTail = 256 * 1024;
 /// turn.
 const _tailSlice = 64 * 1024;
 
-/// The first line of a read: the marker, the size of the file, the offset
-/// the read starts at, and the file's inode, `-` while there is no file.
-/// Lines before it come from the remote shell's startup files.
+/// The first line of a read: the marker, the read's id, the size of the
+/// file, the offset the read starts at, and the file's inode, `-` while
+/// there is no file. Lines before it come from the remote shell's startup
+/// files; the id, new for each read ([newTranscriptReadId]), keeps one
+/// that prints a header line of its own from passing for the read's.
 const transcriptHeader = 'shellherd-transcript ';
+
+/// The ids of reads that a command takes: digits, so they need no quoting.
+final transcriptReadId = RegExp(r'^[0-9]{1,20}$');
+
+final _secureRandom = Random.secure();
+
+/// A new read's id: 18 random digits, which a startup file cannot guess.
+String newTranscriptReadId() => [
+  for (var i = 0; i < 3; i++)
+    _secureRandom.nextInt(1000000).toString().padLeft(6, '0'),
+].join();
 
 /// What a header line says; null for any other line. [inode] is null while
 /// there is no file.
@@ -65,15 +82,12 @@ final transcriptInode = RegExp(r'^[0-9]{1,20}$');
 
 final _spaces = RegExp(r'\s+');
 
-/// [transcriptHeader] in bytes: it is all ASCII.
-final _headerBytes = ascii.encode(transcriptHeader);
-
-/// The most bytes after [transcriptHeader] in a header line: three numbers
+/// The most bytes after the marker and id in a header line: three numbers
 /// of at most 20 digits and the spaces between them, with room to spare.
 const maxHeaderFields = 64;
 
-/// What the header in the bytes of [line] from [from] to [to] says; null
-/// for any other line. A startup file can print text without a newline: it
+/// What the header of the read [readId] in the bytes of [line] from [from]
+/// to [to] says; null for any other line, also a header of another id. A startup file can print text without a newline: it
 /// then stands before the marker.
 ///
 /// The output is untrusted, and a line before the header can be megabytes.
@@ -82,9 +96,14 @@ const maxHeaderFields = 64;
 /// decoded. A line that is not a header is skipped, so a later one still
 /// counts, but not for a marker of its own further on: startup text that
 /// prints one cannot pass for the header that way.
-TranscriptStart? transcriptStart(List<int> line, [int from = 0, int? to]) {
+TranscriptStart? transcriptStart(
+  List<int> line,
+  String readId, [
+  int from = 0,
+  int? to,
+]) {
   final end = to ?? line.length;
-  final marker = _headerBytes;
+  final marker = ascii.encode('$transcriptHeader$readId ');
   final at = _indexOfBytes(line, marker, from, end);
   if (at < 0 || end - at - marker.length > maxHeaderFields) return null;
   final words = utf8
@@ -876,8 +895,9 @@ class TranscriptStream implements ChatFeed {
           received = 0;
         }
       }
+      final readId = newTranscriptReadId();
       final channel = await openWithin(
-        opener(session, from),
+        opener(session, from, readId),
         openTimeout,
         (late) => late.close(),
         'transcript read',
@@ -897,7 +917,7 @@ class TranscriptStream implements ChatFeed {
         for (final (:bytes, size: length) in splitter.add(chunk)) {
           if (!header) {
             if (bytes == null) continue;
-            final at = transcriptStart(bytes);
+            final at = transcriptStart(bytes, readId);
             if (at == null) continue;
             header = true;
             logTiming('transcript header', watch);
