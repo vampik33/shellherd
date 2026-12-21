@@ -38,7 +38,10 @@ final agentSessionId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
 ///
 /// The agent writes the file with the first message, after herdr learns
 /// of the session: until the file is there, the header says 0 and the
-/// command waits for it, then reads it from the start. Without the
+/// command waits for it, then reads it from the start. A file of more than
+/// [transcriptTail] and one bytes by then, as one moved into place, ends
+/// the read instead, sending none of it: the next read starts near its
+/// end, as above. Without the
 /// directory of its transcripts, the agent keeps them elsewhere: it exits
 /// 66 then.
 ///
@@ -85,7 +88,8 @@ String transcriptCommand(TranscriptSession session, {TranscriptMark? from}) {
     'fi',
   ];
   final inner = untilStdinEnds(
-    '{ while [ -z "\$f" ]; do sleep 1; find_f; open_f; done; '
+    '{ if [ -z "\$f" ]; then while [ -z "\$f" ]; do sleep 1; find_f; open_f; done; '
+    '${_sizeAndInode(4).first}; [ "\$size" -gt $cut ] && exit 0; fi; '
     'tail -c +\$((start + 1)) -f /dev/fd/4 & t=\$!; '
     'trap \'kill \$t 2>/dev/null; exit 143\' TERM; '
     'while kill -0 \$t 2>/dev/null; do sleep 2; '
