@@ -56,4 +56,37 @@ void main() {
       ));
     });
   });
+
+  group('SshExecChannel', skip: skip ?? false, () {
+    /// The output of [cmd] and the [ExecFailed] it ends with.
+    Future<(String, ExecFailed)> fails(String cmd) async {
+      final channel = SshExecChannel(await openExec(ssh, cmd, timeout), 'cmd');
+      final out = <int>[];
+      try {
+        await for (final chunk in channel.output) {
+          out.addAll(chunk);
+        }
+      } on ExecFailed catch (e) {
+        return (String.fromCharCodes(out), e);
+      } finally {
+        channel.close();
+      }
+      fail('no ExecFailed');
+    }
+
+    test('a failed command gives its stdout, then its code and stderr',
+        () async {
+      final (out, failed) = await fails('echo out; echo nope >&2; exit 2');
+      expect((out, failed.code, failed.stderr), ('out\n', 2, 'nope'));
+    });
+
+    test('of a mebibyte of stderr, the failure keeps the first '
+        'execStderrMax bytes', () async {
+      final (out, failed) = await fails(
+        r"echo out; head -c 1048576 /dev/zero | tr '\0' e >&2; exit 3",
+      );
+      expect((out, failed.code), ('out\n', 3));
+      expect(failed.stderr, '${'e' * execStderrMax}…');
+    });
+  });
 }
