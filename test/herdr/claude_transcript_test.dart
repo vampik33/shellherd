@@ -617,8 +617,8 @@ void main() {
     );
   });
 
-  test('transcriptStart decodes only the last bytes of a line, and skips '
-      'a huge line that is not a header', () {
+  test('transcriptStart decodes at most maxHeaderFields bytes of a line, '
+      'and skips a huge line that is not a header', () {
     const h = transcriptHeader;
     // At most maxHeaderFields bytes after the marker, spaces too.
     final fields = '12 0 3';
@@ -627,8 +627,8 @@ void main() {
     expect(start('$most '), isNull);
     // Megabytes of fields, or of text before a marker that ends nothing.
     expect(start('$h${'1 ' * (4 * 1024 * 1024)}'), isNull);
-    // At the cost of a header: the whole line took 0.6 s on the UI isolate
-    // before the bound, the last bytes take microseconds.
+    // A scan of bytes, no decode: the whole line took 0.6 s on the UI
+    // isolate before the bound.
     final huge = utf8.encode('$h${'1 ' * (2 * 1024 * 1024)}');
     final watch = Stopwatch()..start();
     for (var i = 0; i < 20; i++) {
@@ -636,8 +636,10 @@ void main() {
     }
     expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
     expect(start('${'x' * (4 * 1024 * 1024)}$h'), isNull);
-    // Startup text with a marker of its own: the last one counts.
-    expect(start('$h junk $h$fields'), (size: 12, start: 0, inode: '3'));
+    // Startup text with a marker of its own: the first one counts, and a
+    // plausible header after it does not.
+    expect(start('$h junk $h$fields'), isNull);
+    expect(start('$h${'1 ' * (2 * 1024 * 1024)}$h$fields'), isNull);
     // A line within a buffer, from [from] to [to].
     final buffer = utf8.encode('before\n$h$fields\nafter');
     final from = 'before\n'.length;
@@ -649,8 +651,8 @@ void main() {
   });
 
   test('property: transcriptStart equals the old string parse for lines '
-      'with at most maxHeaderFields bytes after one marker, and is null '
-      'past that', () {
+      'with at most maxHeaderFields bytes after the first marker, and is '
+      'null past that', () {
     // The parse before the bound, as the oracle.
     TranscriptStart? old(String line) {
       final at = line.indexOf(transcriptHeader);
@@ -674,7 +676,7 @@ void main() {
     // No d: a marker comes only where the test puts one.
     const alphabet = 'shel-trancip0123456789 \t\r-x;é';
     var headers = 0;
-    for (var seed = 0; seed < 2000; seed++) {
+    for (var seed = 0; seed < 3000; seed++) {
       final random = Random(seed);
       String word(int most) => String.fromCharCodes([
         for (var i = random.nextInt(most); i > 0; i--)
@@ -686,7 +688,9 @@ void main() {
                 random.nextInt(4) > 0 ? '${random.nextInt(1 << 31)}' : word(6),
             ].join(' ' * (1 + random.nextInt(3)))
           : word(80);
-      final line = '${word(30)}${random.nextBool() ? transcriptHeader : ''}$fields';
+      final marker2 = random.nextInt(4) == 0 ? '$transcriptHeader${word(10)}' : '';
+      final line =
+          '${word(30)}$marker2${random.nextBool() ? transcriptHeader : ''}$fields';
       final bytes = utf8.encode(line);
       final marker = line.indexOf(transcriptHeader);
       final after = marker < 0

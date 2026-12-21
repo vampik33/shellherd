@@ -223,6 +223,23 @@ void main() {
     expect(items(), const [ChatPrompt('read')]);
   });
 
+  test('a huge malformed line that ends in a plausible header does not '
+      'pass for the header after it', () async {
+    stream.running = true;
+    await until(
+      () => transcripts.opened.isNotEmpty,
+      'transcripts.opened.isNotEmpty',
+    );
+    transcripts.last
+      ..text(
+        '$transcriptHeader${'1 ' * (2 * 1024 * 1024)}'
+        '${transcriptHeader}999999 0 1\n',
+      )
+      ..file([claudeUser('read')]);
+    await until(() => items() != null, 'items() != null');
+    expect(items(), const [ChatPrompt('read')]);
+  });
+
   test('startup text without a newline before the header', () async {
     stream.running = true;
     await until(

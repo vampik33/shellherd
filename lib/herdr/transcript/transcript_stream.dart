@@ -77,24 +77,24 @@ const maxHeaderFields = 64;
 /// then stands before the marker.
 ///
 /// The output is untrusted, and a line before the header can be megabytes.
-/// So the marker is looked for only in the last bytes, where a header's
-/// is, the last one there counts, and only the at most [maxHeaderFields]
-/// bytes after it are decoded: a line of any length costs as much as a
-/// header, and one that is not a header is skipped, so a later one still
-/// counts.
+/// So the first marker is found in the bytes, and a line with more than
+/// [maxHeaderFields] bytes after it is no header; only those bytes are
+/// decoded. A line that is not a header is skipped, so a later one still
+/// counts, but not for a marker of its own further on: startup text that
+/// prints one cannot pass for the header that way.
 TranscriptStart? transcriptStart(List<int> line, [int from = 0, int? to]) {
   final end = to ?? line.length;
   final marker = _headerBytes;
-  final lowest = max(from, end - marker.length - maxHeaderFields);
-  var at = end - marker.length;
+  var at = from;
   search:
-  for (; at >= lowest; at--) {
+  for (; at <= end - marker.length; at++) {
     for (var i = 0; i < marker.length; i++) {
       if (line[at + i] != marker[i]) continue search;
     }
     break;
   }
-  if (at < lowest) return null;
+  if (at > end - marker.length) return null;
+  if (end - at - marker.length > maxHeaderFields) return null;
   final words = utf8
       .decode(line.sublist(at + marker.length, end), allowMalformed: true)
       .trim()
