@@ -421,7 +421,7 @@ void main() {
             env: {'PATH': '${bin.path}:/usr/bin:/bin'},
           );
           final out = lines(process);
-          await expectLines(out, ['${transcriptHeader}0 0 -']);
+          await expectLines(out, ['${_h}0 0 -']);
           final line = 'a' * (size - 1);
           final file = await transcript('$line\n', project: 'new');
           if (ends) {
@@ -1230,7 +1230,7 @@ void main() {
         'execStderrMax + 1 bytes, and still exits 66', () async {
       final codexHome = '${home.path}/${'d' * 8000}';
       final r = await runRead(
-        transcriptCommand(codexSession(id)),
+        transcriptCommand(codexSession(id), readId: _readId),
         env: {'CODEX_HOME': codexHome},
       );
       final message = 'no Codex transcripts in $codexHome/sessions\n';
@@ -1245,10 +1245,11 @@ void main() {
       final codexHome = '${home.path}/${'d' * 8000}';
       final message = 'no Codex transcripts in $codexHome/sessions\n';
       for (final command in [
-        transcriptTailCommand(codexSession(id)),
+        transcriptTailCommand(codexSession(id), readId: _readId),
         transcriptRangeCommand(
           codexSession(id),
           (inode: '7', from: 0, to: 4),
+          readId: _readId,
         ),
       ]) {
         final r = await runRead(command, env: {'CODEX_HOME': codexHome});
