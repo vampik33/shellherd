@@ -209,6 +209,20 @@ void main() {
     expect(stream.view.value.startsCut, isFalse);
   });
 
+  test('a huge line that only looks like a header is skipped, and the '
+      'header after it opens the chat', () async {
+    stream.running = true;
+    await until(
+      () => transcripts.opened.isNotEmpty,
+      'transcripts.opened.isNotEmpty',
+    );
+    transcripts.last
+      ..text('$transcriptHeader${'1 ' * (2 * 1024 * 1024)}\n')
+      ..file([claudeUser('read')]);
+    await until(() => items() != null, 'items() != null');
+    expect(items(), const [ChatPrompt('read')]);
+  });
+
   test('startup text without a newline before the header', () async {
     stream.running = true;
     await until(

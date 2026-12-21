@@ -958,6 +958,16 @@ void main() {
       expect(tail.bytes, utf8.encode('abcd'));
     });
 
+    test('skips a huge line that only looks like a header', () {
+      final out = utf8.encode(
+        '$transcriptHeader${'1 ' * (2 * 1024 * 1024)}\n'
+        '${transcriptHeader}20 16 7\n$plain\nabcd',
+      );
+      final tail = transcriptTailBody(out)!;
+      expect((tail.size, tail.start, tail.inode), (20, 16, '7'));
+      expect(tail.bytes, utf8.encode('abcd'));
+    });
+
     test('fails without a header, a start past the end, or bytes missing', () {
       for (final text in [
         'abcd',

@@ -65,13 +65,38 @@ final transcriptInode = RegExp(r'^[0-9]{1,20}$');
 
 final _spaces = RegExp(r'\s+');
 
-/// What the header [line] says; null for any other line. A startup file
-/// can print text without a newline: it then stands before the marker.
-TranscriptStart? transcriptStart(String line) {
-  final at = line.indexOf(transcriptHeader);
-  if (at < 0) return null;
-  final words = line
-      .substring(at + transcriptHeader.length)
+/// [transcriptHeader] in bytes: it is all ASCII.
+final _headerBytes = ascii.encode(transcriptHeader);
+
+/// The most bytes after [transcriptHeader] in a header line: three numbers
+/// of at most 20 digits and the spaces between them, with room to spare.
+const maxHeaderFields = 64;
+
+/// What the header in the bytes of [line] from [from] to [to] says; null
+/// for any other line. A startup file can print text without a newline: it
+/// then stands before the marker.
+///
+/// The output is untrusted, and a line before the header can be megabytes.
+/// So the marker is looked for only in the last bytes, where a header's
+/// is, the last one there counts, and only the at most [maxHeaderFields]
+/// bytes after it are decoded: a line of any length costs as much as a
+/// header, and one that is not a header is skipped, so a later one still
+/// counts.
+TranscriptStart? transcriptStart(List<int> line, [int from = 0, int? to]) {
+  final end = to ?? line.length;
+  final marker = _headerBytes;
+  final lowest = max(from, end - marker.length - maxHeaderFields);
+  var at = end - marker.length;
+  search:
+  for (; at >= lowest; at--) {
+    for (var i = 0; i < marker.length; i++) {
+      if (line[at + i] != marker[i]) continue search;
+    }
+    break;
+  }
+  if (at < lowest) return null;
+  final words = utf8
+      .decode(line.sublist(at + marker.length, end), allowMalformed: true)
       .trim()
       .split(_spaces);
   if (words.length != 3) return null;
@@ -865,9 +890,7 @@ class TranscriptStream implements ChatFeed {
         for (final (:bytes, size: length) in splitter.add(chunk)) {
           if (!header) {
             if (bytes == null) continue;
-            final at = transcriptStart(
-              utf8.decode(bytes, allowMalformed: true),
-            );
+            final at = transcriptStart(bytes);
             if (at == null) continue;
             header = true;
             logTiming('transcript header', watch);
