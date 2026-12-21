@@ -65,13 +65,30 @@ final transcriptInode = RegExp(r'^[0-9]{1,20}$');
 
 final _spaces = RegExp(r'\s+');
 
-/// What the header [line] says; null for any other line. A startup file
-/// can print text without a newline: it then stands before the marker.
-TranscriptStart? transcriptStart(String line) {
-  final at = line.indexOf(transcriptHeader);
-  if (at < 0) return null;
-  final words = line
-      .substring(at + transcriptHeader.length)
+/// [transcriptHeader] in bytes: it is all ASCII.
+final _headerBytes = ascii.encode(transcriptHeader);
+
+/// The most bytes after [transcriptHeader] in a header line: three numbers
+/// of at most 20 digits and the spaces between them, with room to spare.
+const maxHeaderFields = 64;
+
+/// What the header in the bytes of [line] from [from] to [to] says; null
+/// for any other line. A startup file can print text without a newline: it
+/// then stands before the marker.
+///
+/// The output is untrusted, and a line before the header can be megabytes.
+/// So the first marker is found in the bytes, and a line with more than
+/// [maxHeaderFields] bytes after it is no header; only those bytes are
+/// decoded. A line that is not a header is skipped, so a later one still
+/// counts, but not for a marker of its own further on: startup text that
+/// prints one cannot pass for the header that way.
+TranscriptStart? transcriptStart(List<int> line, [int from = 0, int? to]) {
+  final end = to ?? line.length;
+  final marker = _headerBytes;
+  final at = _indexOfBytes(line, marker, from, end);
+  if (at < 0 || end - at - marker.length > maxHeaderFields) return null;
+  final words = utf8
+      .decode(line.sublist(at + marker.length, end), allowMalformed: true)
       .trim()
       .split(_spaces);
   if (words.length != 3) return null;
@@ -84,6 +101,23 @@ TranscriptStart? transcriptStart(String line) {
     start: start,
     inode: transcriptInode.hasMatch(inode) ? inode : null,
   );
+}
+
+/// Where [needle] first starts in [bytes] from [from] to [to], or -1.
+/// Nothing past [to] is read: the body parsers call this once per line of
+/// the whole output, so a search to its end would make many short lines
+/// quadratic.
+int _indexOfBytes(List<int> bytes, List<int> needle, int from, int to) {
+  final last = to - needle.length;
+  for (var at = from; at <= last; at++) {
+    if (bytes[at] != needle[0]) continue;
+    var i = 1;
+    while (i < needle.length && bytes[at + i] == needle[i]) {
+      i++;
+    }
+    if (i == needle.length) return at;
+  }
+  return -1;
 }
 
 /// The wait before the next read after [failures] reads in a row that
@@ -865,9 +899,7 @@ class TranscriptStream implements ChatFeed {
         for (final (:bytes, size: length) in splitter.add(chunk)) {
           if (!header) {
             if (bytes == null) continue;
-            final at = transcriptStart(
-              utf8.decode(bytes, allowMalformed: true),
-            );
+            final at = transcriptStart(bytes);
             if (at == null) continue;
             header = true;
             logTiming('transcript header', watch);

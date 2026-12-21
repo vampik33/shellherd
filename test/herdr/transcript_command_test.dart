@@ -665,6 +665,16 @@ void main() {
       expect(transcriptRangeBody(out, range), utf8.encode('abcd'));
     });
 
+    test('reads past many short startup lines in linear time', () {
+      final out = utf8.encode(
+        '${'\n' * (256 * 1024)}$transcriptHeader${20} 10 7\n'
+        '${transcriptBodyHeader}plain\nabcd',
+      );
+      final watch = Stopwatch()..start();
+      expect(transcriptRangeBody(out, range), utf8.encode('abcd'));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+
     test('fails without a header, for another file, or bytes missing', () {
       const plain = '${transcriptBodyHeader}plain';
       for (final text in [
@@ -990,6 +1000,29 @@ void main() {
         'Welcome!\nnoise ${transcriptHeader}20 16 7\n$plain\nabcd',
       );
       final tail = transcriptTailBody(out)!;
+      expect((tail.size, tail.start, tail.inode), (20, 16, '7'));
+      expect(tail.bytes, utf8.encode('abcd'));
+    });
+
+    test('skips a huge line that only looks like a header', () {
+      final out = utf8.encode(
+        '$transcriptHeader${'1 ' * (2 * 1024 * 1024)}\n'
+        '${transcriptHeader}20 16 7\n$plain\nabcd',
+      );
+      final tail = transcriptTailBody(out)!;
+      expect((tail.size, tail.start, tail.inode), (20, 16, '7'));
+      expect(tail.bytes, utf8.encode('abcd'));
+    });
+
+    test('reads past many short startup lines in linear time', () {
+      // 256 Ki empty lines: a search of the rest of the output for each
+      // took over 20 s.
+      final out = utf8.encode(
+        '${'\n' * (256 * 1024)}${transcriptHeader}20 16 7\n$plain\nabcd',
+      );
+      final watch = Stopwatch()..start();
+      final tail = transcriptTailBody(out)!;
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
       expect((tail.size, tail.start, tail.inode), (20, 16, '7'));
       expect(tail.bytes, utf8.encode('abcd'));
     });

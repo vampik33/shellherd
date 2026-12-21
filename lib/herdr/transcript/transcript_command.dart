@@ -380,9 +380,7 @@ TranscriptTail? transcriptTailBody(List<int> output) {
   while (lineStart < output.length) {
     var end = output.indexOf(0x0a, lineStart);
     if (end < 0) end = output.length;
-    final at = transcriptStart(
-      utf8.decode(output.sublist(lineStart, end), allowMalformed: true),
-    );
+    final at = transcriptStart(output, lineStart, end);
     lineStart = end + 1;
     if (at == null) continue;
     final inode = at.inode;
@@ -461,9 +459,7 @@ List<int> transcriptRangeBody(List<int> output, TranscriptRange range) {
   while (lineStart < output.length) {
     var end = output.indexOf(0x0a, lineStart);
     if (end < 0) end = output.length;
-    final at = transcriptStart(
-      utf8.decode(output.sublist(lineStart, end), allowMalformed: true),
-    );
+    final at = transcriptStart(output, lineStart, end);
     lineStart = end + 1;
     if (at == null) continue;
     if (at.inode != range.inode || at.size < range.to) {

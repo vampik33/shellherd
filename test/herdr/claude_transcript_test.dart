@@ -587,16 +587,19 @@ void main() {
     });
   });
 
+  /// [transcriptStart] of [line]'s bytes.
+  TranscriptStart? start(String line) => transcriptStart(utf8.encode(line));
+
   test('transcriptStart reads only a header', () {
     const h = transcriptHeader;
-    expect(transcriptStart('${h}123 0 77'), (size: 123, start: 0, inode: '77'));
+    expect(start('${h}123 0 77'), (size: 123, start: 0, inode: '77'));
     expect(
-      transcriptStart('$h   123  5   77 '),
+      start('$h   123  5   77 '),
       (size: 123, start: 5, inode: '77'),
     );
     // No file yet; an inode the command could not take back.
-    expect(transcriptStart('${h}0 0 -'), (size: 0, start: 0, inode: null));
-    expect(transcriptStart('${h}9 0 1;x'), (size: 9, start: 0, inode: null));
+    expect(start('${h}0 0 -'), (size: 0, start: 0, inode: null));
+    expect(start('${h}9 0 1;x'), (size: 9, start: 0, inode: null));
     for (final line in [
       '${h}x 0 1',
       '${h}12 -1 1',
@@ -605,12 +608,103 @@ void main() {
       '${h}12 0 1 2',
       '12 0 1',
     ]) {
-      expect(transcriptStart(line), isNull, reason: line);
+      expect(start(line), isNull, reason: line);
     }
     // A startup file that printed no newline.
     expect(
-      transcriptStart('Welcome!${h}12 0 3'),
+      start('Welcome!${h}12 0 3'),
       (size: 12, start: 0, inode: '3'),
     );
+  });
+
+  test('transcriptStart decodes at most maxHeaderFields bytes of a line, '
+      'and skips a huge line that is not a header', () {
+    const h = transcriptHeader;
+    // At most maxHeaderFields bytes after the marker, spaces too.
+    const fields = '12 0 3';
+    final most = '$h$fields${' ' * (maxHeaderFields - fields.length)}';
+    expect(start(most), (size: 12, start: 0, inode: '3'));
+    expect(start('$most '), isNull);
+    // Megabytes of fields, or of text before a marker that ends nothing.
+    expect(start('$h${'1 ' * (4 * 1024 * 1024)}'), isNull);
+    // A scan of bytes, no decode: the whole line took 0.6 s on the UI
+    // isolate before the bound.
+    final huge = utf8.encode('$h${'1 ' * (2 * 1024 * 1024)}');
+    final watch = Stopwatch()..start();
+    for (var i = 0; i < 20; i++) {
+      expect(transcriptStart(huge), isNull);
+    }
+    expect(watch.elapsed, lessThan(const Duration(milliseconds: 200)));
+    expect(start('${'x' * (4 * 1024 * 1024)}$h'), isNull);
+    // Startup text with a marker of its own: the first one counts, and a
+    // plausible header after it does not.
+    expect(start('$h junk $h$fields'), isNull);
+    expect(start('$h${'1 ' * (2 * 1024 * 1024)}$h$fields'), isNull);
+    // A line within a buffer, from [from] to [to].
+    final buffer = utf8.encode('before\n$h$fields\nafter');
+    final from = 'before\n'.length;
+    expect(
+      transcriptStart(buffer, from, from + h.length + fields.length),
+      (size: 12, start: 0, inode: '3'),
+    );
+    expect(
+      transcriptStart(buffer, from + 1, from + h.length + fields.length),
+      isNull,
+    );
+  });
+
+  test('property: transcriptStart equals the old string parse for lines '
+      'with at most maxHeaderFields bytes after the first marker, and is '
+      'null past that', () {
+    // The parse before the bound, as the oracle.
+    TranscriptStart? old(String line) {
+      final at = line.indexOf(transcriptHeader);
+      if (at < 0) return null;
+      final words = line
+          .substring(at + transcriptHeader.length)
+          .trim()
+          .split(RegExp(r'\s+'));
+      if (words.length != 3) return null;
+      final size = int.tryParse(words[0]);
+      final start = int.tryParse(words[1]);
+      if (size == null || start == null || start < 0) return null;
+      final inode = words[2];
+      return (
+        size: size,
+        start: start,
+        inode: transcriptInode.hasMatch(inode) ? inode : null,
+      );
+    }
+
+    // No d: a marker comes only where the test puts one.
+    const alphabet = 'shel-trancip0123456789 \t\r-x;é';
+    var headers = 0;
+    for (var seed = 0; seed < 3000; seed++) {
+      final random = Random(seed);
+      String word(int most) => String.fromCharCodes([
+        for (var i = random.nextInt(most); i > 0; i--)
+          alphabet.codeUnitAt(random.nextInt(alphabet.length)),
+      ]);
+      final fields = random.nextBool()
+          ? [
+              for (var i = 2 + random.nextInt(3); i > 0; i--)
+                random.nextInt(4) > 0 ? '${random.nextInt(1 << 31)}' : word(6),
+            ].join(' ' * (1 + random.nextInt(3)))
+          : word(80);
+      final marker2 = random.nextInt(4) == 0 ? '$transcriptHeader${word(10)}' : '';
+      final line =
+          '${word(30)}$marker2${random.nextBool() ? transcriptHeader : ''}$fields';
+      final bytes = utf8.encode(line);
+      final marker = line.indexOf(transcriptHeader);
+      final after = marker < 0
+          ? 0
+          : bytes.length - utf8.encode(line.substring(0, marker)).length -
+              transcriptHeader.length;
+      final want = after > maxHeaderFields ? null : old(line);
+      if (want != null) headers++;
+      expect(transcriptStart(bytes), want, reason: 'seed $seed: $line');
+    }
+    // Not a pass over no headers.
+    expect(headers, greaterThan(100));
   });
 }
