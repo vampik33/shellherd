@@ -93,7 +93,7 @@ void main() {
     );
     await until(() => hc.dialer.channels.isNotEmpty, 'the dial');
     final c = hc.dialer.channels.single;
-    final half = Uint8List(ndjsonMaxLine ~/ 2 + 1)..fillRange(0, ndjsonMaxLine ~/ 2 + 1, 0x61);
+    final half = Uint8List(hcHelloMaxLine ~/ 2 + 1)..fillRange(0, hcHelloMaxLine ~/ 2 + 1, 0x61);
     c
       ..replyRaw(half)
       ..replyRaw(half);
@@ -102,6 +102,27 @@ void main() {
       throwsA(isA<HerdrProtocolException>().having((e) => e.message, 'message', contains('over'))),
     );
     expect(c.closed, isTrue);
+  });
+
+  test('a hello line of exactly the limit is read, not refused for its '
+      'size', () async {
+    hc.silent.add('hello');
+    final opening = HcScreenChannel.open(
+      hc.dialer.call,
+      't1',
+      const PaneSize(80, 24),
+      const Duration(seconds: 5),
+    );
+    await until(() => hc.dialer.channels.isNotEmpty, 'the dial');
+    final line = Uint8List(hcHelloMaxLine + 1)
+      ..fillRange(0, hcHelloMaxLine, 0x61)
+      ..[hcHelloMaxLine] = 0x0A;
+    hc.dialer.channels.single.replyRaw(line);
+    // Read as JSON, which it is not.
+    await expectLater(
+      opening,
+      throwsA(isA<HerdrProtocolException>().having((e) => e.message, 'message', isNot(contains('over')))),
+    );
   });
 
   test('without resize notices, the grid is the terminal\'s as the attach '

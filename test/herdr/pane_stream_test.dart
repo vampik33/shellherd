@@ -81,6 +81,58 @@ void main() {
     });
   });
 
+  group('ObserveChannel', () {
+    late StreamController<List<int>> output;
+    late ObserveChannel channel;
+
+    setUp(() {
+      output = StreamController<List<int>>();
+      channel = ObserveChannel(_Exec(output.stream));
+    });
+
+    final frame = jsonEncode({
+      'type': 'terminal.frame',
+      'width': 80,
+      'height': 24,
+      'bytes': base64Encode(utf8.encode('hi')),
+    });
+
+    test('reads records split across reads, past startup text, a CRLF and '
+        'a multi-byte character', () async {
+      final records = channel.records.toList();
+      final bytes = utf8.encode('Welcome, ünïcode\r\n$frame\r\n$frame\n');
+      output
+        ..add(bytes.sublist(0, 10))
+        ..add(bytes.sublist(10, 40))
+        ..add(bytes.sublist(40));
+      await output.close();
+      final got = await records;
+      expect(got, hasLength(2));
+      expect(got.every((r) => r is ScreenFrame), isTrue);
+    });
+
+    test('a line over ndjsonMaxLine, with no newline yet, is a protocol '
+        'error that ends the records', () async {
+      final got = <Object>[];
+      final done = Completer<void>();
+      channel.records.listen(got.add, onError: got.add, onDone: done.complete);
+      output
+        ..add(utf8.encode('$frame\n'))
+        ..add(Uint8List(ndjsonMaxLine ~/ 2 + 1))
+        ..add(Uint8List(ndjsonMaxLine ~/ 2 + 1));
+      await done.future;
+      expect(got, [
+        isA<ScreenFrame>(),
+        isA<HerdrProtocolException>().having(
+          (e) => e.message,
+          'message',
+          contains('over'),
+        ),
+      ]);
+      await output.close();
+    });
+  });
+
   group('screenText', () {
     Terminal terminal(int cols, int rows, String bytes) =>
         Terminal(reflowEnabled: false)
@@ -520,4 +572,14 @@ void main() {
       );
     });
   });
+}
+
+class _Exec implements ExecChannel {
+  _Exec(this.output);
+
+  @override
+  final Stream<List<int>> output;
+
+  @override
+  void close() {}
 }

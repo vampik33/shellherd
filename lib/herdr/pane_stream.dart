@@ -31,18 +31,17 @@ abstract interface class ScreenChannel {
 }
 
 /// One running `herdr terminal session observe`: its output is one JSON
-/// record per line.
+/// record per line, each ended with a newline (herdr's
+/// src/client/terminal_sessions.rs, 2026-12-21), and no line over
+/// [ndjsonMaxLine] bytes.
 class ObserveChannel implements ScreenChannel {
   ObserveChannel(this._exec);
 
   final ExecChannel _exec;
 
   @override
-  late final Stream<ScreenRecord> records = _exec.output
-      .cast<List<int>>()
-      .transform(utf8.decoder)
-      .transform(const LineSplitter())
-      .map(ScreenRecord.parse)
+  late final Stream<ScreenRecord> records = ndjsonLines(_exec.output)
+      .map((line) => ScreenRecord.parse(utf8.decode(line)))
       .where((r) => r != null)
       .cast<ScreenRecord>();
 

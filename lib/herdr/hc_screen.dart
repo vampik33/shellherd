@@ -19,6 +19,12 @@ ScreenOpener hcScreenOpener(
 }) =>
     (terminal, size) => HcScreenChannel.open(dial, terminal, size, timeout);
 
+/// The longest hello reply the live screen takes: 1 MiB. herdr-core's
+/// `HelloResult` (schema/hc.openrpc.json) is a few KiB: its version, the
+/// names of its methods and features, and its login session. The
+/// connection is not framed until the reply ends.
+const hcHelloMaxLine = 1024 * 1024;
+
 /// One attach: the core sends the terminal's screen as it is, then the
 /// program's output. The terminal is drawn at its own grid, which the core
 /// tells first and on each resize ([ScreenResize]); an observer never
@@ -165,9 +171,9 @@ class HcScreenChannel implements ScreenChannel {
     try {
       if (!_hello.isCompleted) {
         final end = chunk.indexOf(0x0A);
-        if (_line.length + (end < 0 ? chunk.length : end) > ndjsonMaxLine) {
+        if (_line.length + (end < 0 ? chunk.length : end) > hcHelloMaxLine) {
           throw const HerdrProtocolException(
-            'hello: a reply over $ndjsonMaxLine bytes',
+            'hello: a reply over $hcHelloMaxLine bytes',
           );
         }
         if (end < 0) {
