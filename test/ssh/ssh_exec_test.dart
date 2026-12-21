@@ -87,6 +87,62 @@ void main() {
     });
   });
 
+  group('cappedStderr', skip: Platform.isLinux ? false : 'needs sh', () {
+    const sent = execStderrMax + 1;
+
+    // The shells a PC's sh can be: dash, bash and busybox's.
+    for (final shell in ['/usr/bin/dash', '/usr/bin/bash', '/usr/bin/busybox']) {
+      final missing = File(shell).existsSync() ? false : '$shell is missing';
+
+      /// The stdout, stderr and exit code of [lines] under [shell], with
+      /// stdin closed and SIGPIPE at its default, as sshd leaves it.
+      Future<(String, List<int>, int)> run(List<String> lines) async {
+        final process = await Process.start('env', [
+          '--default-signal=PIPE',
+          shell,
+          if (shell.endsWith('busybox')) 'sh',
+          '-c',
+          cappedStderr(lines).join('\n'),
+        ]);
+        await process.stdin.close();
+        final out = process.stdout.transform(utf8.decoder).join();
+        final err = process.stderr.expand((b) => b).toList();
+        final code = await process.exitCode.timeout(const Duration(seconds: 10));
+        return (await out, await err, code);
+      }
+
+      test('sends the first execStderrMax + 1 bytes of stderr, all of '
+          'stdout in order, and the exit status ($shell)', skip: missing,
+          () async {
+        for (final (size, status) in [(0, 0), (sent - 1, 65), (sent, 3), (3 * sent, 66)]) {
+          final (out, err, code) = await run([
+            'echo header',
+            if (size > 0) 'printf %0${size}d 0 >&2',
+            'echo body',
+            'exit $status',
+          ]);
+          // A list, not a record: equals compares the bytes deeply.
+          expect(
+            [out, err, code],
+            ['header\nbody\n', utf8.encode('0' * min(size, sent)), status],
+            reason: 'size $size',
+          );
+        }
+      });
+
+      test('a program that goes on writing to stderr past the cap is not '
+          'stopped by it, and fds 6 and 7 are not open in it ($shell)',
+          skip: missing, () async {
+        final (out, err, code) = await run([
+          r'i=0; while [ $i -lt 300 ]; do printf %01024d 0 >&2; i=$((i + 1)); done',
+          r'for n in 6 7; do (: >&$n) 2>/dev/null && echo $n; done',
+          'echo out',
+        ]);
+        expect((out, err.length, code), ('out\n', sent, 0));
+      });
+    }
+  });
+
   group('untilStdinEnds', skip: Platform.isLinux ? false : 'needs sh', () {
     /// What the PC sends of the program's stderr.
     const sent = execStderrMax + 1;
