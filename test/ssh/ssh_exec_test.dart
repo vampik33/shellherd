@@ -181,18 +181,22 @@ void main() {
         expect((utf8.decode(out), utf8.decode(err), code), ('out\n', '0' * sent, 3));
       });
 
-      test('lines first run under the same cap, set what the program sees, '
-          'and their exit is the status ($shell)', skip: missing, () async {
+      test('lines first run before the program and set what it sees '
+          '($shell)', skip: missing, () async {
         final (out, err, code) = await outcome(
           await start(r'echo "$v"', first: ['v=set', 'echo header']),
         );
         expect((utf8.decode(out), err.length, code), ('header\nset\n', 0, 0));
-        final (out2, err2, code2) = await outcome(await start(
+      });
+
+      test('lines first run under the same cap, and their exit is the '
+          'status ($shell)', skip: missing, () async {
+        final (out, err, code) = await outcome(await start(
           'echo never',
           first: [r'printf %08192d 0 >&2', 'echo before', 'exit 66'],
         ));
         expect(
-          (utf8.decode(out2), utf8.decode(err2), code2),
+          (utf8.decode(out), utf8.decode(err), code),
           ('before\n', '0' * sent, 66),
         );
       });
