@@ -8,6 +8,7 @@ import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_link.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
 import 'package:shellherd/herdr/ui/ansi_text.dart';
+import 'package:shellherd/ssh/ssh_exec.dart';
 import 'package:xterm/xterm.dart';
 
 import '../support/fake_screens.dart';
@@ -445,6 +446,20 @@ void main() {
       await fakeHerdr('echo "protocol mismatch" >&2; exit 3');
       final process = await run('/s.sock', 'w1:p1', const PaneSize(1, 1));
       expect(await process.exitCode, 3);
+    });
+
+    test('sends at most execStderrMax + 1 bytes of herdr\'s stderr, and its '
+        'stdout and exit code', () async {
+      await fakeHerdr(
+        r"head -c 1048576 /dev/zero | tr '\0' e >&2; echo frame; exit 3",
+      );
+      final process = await run('/s.sock', 'w1:p1', const PaneSize(1, 1));
+      final out = process.stdout.transform(utf8.decoder).join();
+      final err = process.stderr.transform(utf8.decoder).join();
+      expect(
+        (await out, await err, await process.exitCode),
+        ('frame\n', 'e' * (execStderrMax + 1), 3),
+      );
     });
 
     test('the end of stdin stops herdr', () async {

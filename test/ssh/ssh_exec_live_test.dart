@@ -88,5 +88,15 @@ void main() {
       expect((out, failed.code), ('out\n', 3));
       expect(failed.stderr, '${'e' * execStderrMax}…');
     });
+
+    test('a command built with untilStdinEnds still marks its stderr as '
+        'cut, from the bytes the PC sends', () async {
+      final command = untilStdinEnds(
+        r"{ echo out; head -c 1048576 /dev/zero | tr '\0' e >&2; exit 3; }",
+      ).join('\n');
+      final (out, failed) = await fails('sh -c ${shQuote(command)}');
+      expect((out, failed.code), ('out\n', 3));
+      expect(failed.stderr, '${'e' * execStderrMax}…');
+    });
   });
 }
