@@ -542,6 +542,10 @@ class TranscriptStream implements ChatFeed {
 
   /// Bumped when a read must stop; a run that sees another number is over.
   var _run = 0;
+
+  /// Bumped when the link changes; a [loadEarlier] that sees another number
+  /// is over.
+  var _link = 0;
   var _reading = false;
   TranscriptChannel? _channel;
   Timer? _retry;
@@ -596,8 +600,10 @@ class TranscriptStream implements ChatFeed {
   /// says how it goes. Does nothing while a load runs, or before a read
   /// showed what it started with.
   ///
-  /// A load that ends after the session changed, or after a read started
-  /// over, is dropped.
+  /// A load that ends after the session or the link changed, or after a
+  /// read started over, is dropped. A new link can load at once: the load
+  /// of the last one may never end, and would put its lines in front again
+  /// after the new link's.
   @override
   Future<void> loadEarlier() async {
     final kept = _kept;
@@ -617,7 +623,8 @@ class TranscriptStream implements ChatFeed {
     }
     kept.earlier = EarlierLoad.loading;
     _show(kept);
-    bool current() => !_closed && identical(_kept, kept);
+    final link = _link;
+    bool current() => !_closed && identical(_kept, kept) && link == _link;
     try {
       final found = await readEarlier(
         (from, to) => ranges(session, (inode: inode, from: from, to: to)),
@@ -683,6 +690,11 @@ class TranscriptStream implements ChatFeed {
       _kept = null;
     } else if (opener != _lastOpener) {
       _reset();
+      _link++;
+      if (_kept case final kept? when kept.earlier == EarlierLoad.loading) {
+        kept.earlier = EarlierLoad.idle;
+        _show(kept);
+      }
     }
     _lastOpener = opener;
     _start();

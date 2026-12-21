@@ -1318,6 +1318,50 @@ void main() {
       expect(stream.view.value.keys, keysOf([7]));
     });
 
+    /// Starts a load, changes the link while it runs, loads over the new
+    /// link, then ends the first load with [lateError], or its lines.
+    Future<void> loadAcrossNewLink({Object? lateError}) async {
+      final lines = [for (var i = 0; i < 3; i++) prompt(i)];
+      await readCut(lines, lineStart(lines, 1) + 2);
+      ranges.hold = Completer();
+      final load = stream.loadEarlier();
+      expect(stream.view.value.earlier, EarlierLoad.loading);
+      final next = FakeTranscripts();
+      final nextRanges = FakeTranscriptRanges()..file = ranges.file;
+      opener = next.open;
+      rangeReader = nextRanges.read;
+      change();
+      expect(stream.view.value.earlier, EarlierLoad.idle);
+      await until(() => next.opened.isNotEmpty, 'the new read');
+      final from = next.last.from!;
+      next.last
+        ..header(ranges.file.length, start: from.line)
+        ..bytes(ranges.file.sublist(from.line));
+      await until(() => stream.live.value, 'the new read up');
+      await stream.loadEarlier();
+      expect(nextRanges.asked, hasLength(1));
+      expect(items(), prompts([0, 1, 2]));
+      ranges.failNext = lateError;
+      ranges.hold!.complete();
+      await load;
+      await Future<void>.delayed(_settle);
+      expect(next.opened, hasLength(1), reason: 'no read started over');
+      expect(next.last.closed, isFalse);
+      expect(items(), prompts([0, 1, 2]));
+      expect(stream.view.value.keys, keysOf([0, 1, 2]));
+      expect(stream.view.value.earlier, EarlierLoad.idle);
+    }
+
+    test('a load that ends after the link changed is dropped, and the new '
+        'link loads at once', () => loadAcrossNewLink());
+
+    test('a load that fails after the link changed, as for a file gone, is '
+        'dropped', () {
+      return loadAcrossNewLink(
+        lateError: const TranscriptRangeFailed('gone', changed: true),
+      );
+    });
+
     test('a read that goes on keeps what loaded', () async {
       final lines = [for (var i = 0; i < 3; i++) prompt(i)];
       await readCut(lines, lineStart(lines, 1) + 2);
