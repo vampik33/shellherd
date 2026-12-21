@@ -25,13 +25,14 @@ class FakeTranscripts {
   Future<TranscriptChannel> _open(
     TranscriptSession session,
     TranscriptMark? from,
+    String readId,
   ) async {
     if (failOpen case final error?) {
       failOpen = null;
       throw error;
     }
     await holdOpen?.future;
-    final channel = FakeTranscriptChannel(session, from);
+    final channel = FakeTranscriptChannel(session, from, readId);
     opened.add(channel);
     openedAt.add(DateTime.now());
     return channel;
@@ -40,13 +41,20 @@ class FakeTranscripts {
 
 /// One read: the test writes what the remote command prints.
 class FakeTranscriptChannel implements TranscriptChannel {
-  FakeTranscriptChannel(this.session, this.from);
+  FakeTranscriptChannel(this.session, this.from, this.readId);
 
   /// The session whose transcript this reads.
   final TranscriptSession session;
 
   /// Where the stream asked the read to go on.
   final TranscriptMark? from;
+
+  /// The id the stream gave the read, which its header line carries.
+  final String readId;
+
+  /// What the read's header line starts with.
+  String get marker => '$transcriptHeader$readId ';
+
   final _output = StreamController<List<int>>();
   var closed = false;
 
@@ -69,7 +77,7 @@ class FakeTranscriptChannel implements TranscriptChannel {
   /// read from [start]: by default as the command starts a new read.
   void header(int size, {int? start, String inode = '1'}) {
     start ??= size > transcriptTail + 1 ? size - transcriptTail - 1 : 0;
-    text('$transcriptHeader$size $start $inode\n');
+    text('$marker$size $start $inode\n');
   }
 
   /// What `transcriptCommand` prints for [file] with [inode]: from the
