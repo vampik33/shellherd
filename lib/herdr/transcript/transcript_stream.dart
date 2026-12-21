@@ -128,11 +128,13 @@ TranscriptStart? transcriptStart(
 }
 
 /// Where [needle] first starts in [bytes] from [from] to [to], or -1.
+/// Nothing past [to] is read: the body parsers call this once per line of
+/// the whole output, so a search to its end would make many short lines
+/// quadratic.
 int _indexOfBytes(List<int> bytes, List<int> needle, int from, int to) {
   final last = to - needle.length;
-  for (var at = bytes.indexOf(needle[0], from);
-      at >= 0 && at <= last;
-      at = bytes.indexOf(needle[0], at + 1)) {
+  for (var at = from; at <= last; at++) {
+    if (bytes[at] != needle[0]) continue;
     var i = 1;
     while (i < needle.length && bytes[at + i] == needle[i]) {
       i++;
