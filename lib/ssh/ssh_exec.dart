@@ -173,10 +173,18 @@ Future<String> stderrExcerpt(
 /// SIGPIPE. Its stdout goes straight out on fd 6; fd 7 carries its status
 /// out of the pipe. Neither stays open in [command] or the stdin watcher:
 /// the command substitution ends when the pipe's writers do.
-List<String> untilStdinEnds(String command) => [
+///
+/// The lines [first] run before it, in the same subshell and under the
+/// same cap: what they set, [command] sees, and when they exit, with a
+/// setup's exit 66 say, that is the script's status.
+List<String> untilStdinEnds(
+  String command, {
+  List<String> first = const [],
+}) => [
   'exec 6>&1',
   'rc=\$( { {',
   '  (',
+  for (final line in first) '    $line',
   '    exec 3<&0',
   '    $command </dev/null 3<&- &',
   '    p=\$!',
