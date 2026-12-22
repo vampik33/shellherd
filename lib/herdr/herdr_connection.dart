@@ -276,13 +276,14 @@ Future<OpenLink> _openSshLink(
     cache: installed,
     herdrApp: host.herdrKind == HerdrKind.herdrApp,
   );
-  /// What [connect] gives at the socket path of [host]: set by hand, kept
-  /// in [socketPaths], or found by [lookup].
-  Future<T> atSocket<T>(
-    Future<String> Function() lookup,
-    Future<T> Function(String path) connect,
+  /// What [connect] gives at the socket of [host]: set by hand
+  /// ([byHand] of its path), kept in [socketPaths], or found by [lookup].
+  Future<T> atSocket<P extends Object, T>(
+    Future<P> Function() lookup,
+    Future<T> Function(P socket) connect,
+    P Function(String path) byHand,
   ) async {
-    if (host.herdrSocket case final path?) return connect(path);
+    if (host.herdrSocket case final path?) return connect(byHand(path));
     if (socketPaths == null) return connect(await lookup());
     return socketPaths.connect(host, lookup, connect);
   }
@@ -300,6 +301,7 @@ Future<OpenLink> _openSshLink(
             ),
             (path) =>
                 HerdrLink.connect(ssh, socketPath: path, timeout: timeout),
+            (path) => path,
           ),
         );
         return OpenLink.herdr(
@@ -323,8 +325,11 @@ Future<OpenLink> _openSshLink(
               session: host.herdrSession,
               timeout: timeout,
             ),
-            (path) async =>
-                (path, await connectHc(ssh, socketPath: path, timeout: timeout)),
+            (socket) async => (
+              socket,
+              await connectHc(ssh, socketPath: socket.path, timeout: timeout),
+            ),
+            (path) => (path: path, named: true),
           ),
         );
         return OpenLink.hc(
@@ -334,7 +339,7 @@ Future<OpenLink> _openSshLink(
           transcriptTails: sshTranscriptTailReader(ssh, timeout: timeout),
           slashCommands: sshSlashCommandLookup(ssh, timeout: timeout),
           openCode: sshOpenCodeReader(ssh, timeout: timeout),
-          openCodeSessions: openCodeSessions.putIfAbsent(socket, () => {}),
+          openCodeSessions: openCodeSessions.putIfAbsent(socket.path, () => {}),
           claudeSessions: chat
               ? sshClaudeSessionLookup(ssh, timeout: timeout)
               : null,
@@ -362,12 +367,13 @@ Future<OpenLink> _openSshLink(
 /// Whether the Herdr app's window on the PC shows the hc session that
 /// [host] links to at [socket]: it drives the default session, so another
 /// session's spaces are not its own. A socket set by hand can be any
-/// session, and so can one that `HC_SOCKET` named in the SSH shell: the
-/// window has its core from the desktop's environment, not that shell's.
-bool herdrAppDrives(Host host, String socket) =>
+/// session, and so can one that `HC_SOCKET` named in the SSH shell, where
+/// it is, even the default session's path: the window has its core from
+/// the desktop's environment, not that shell's.
+bool herdrAppDrives(Host host, HcSocket socket) =>
     host.herdrSocket == null &&
     hcSessionName(host.herdrSession) == 'default' &&
-    isHcSessionSocket(socket, 'default');
+    !socket.named;
 
 /// 1, 2, 4, 8, 16 s, then 30 s for each further failure in a row.
 Duration linkBackoff(int failures) =>

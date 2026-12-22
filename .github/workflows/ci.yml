@@ -25,7 +25,7 @@ jobs:
           channel: stable
           flutter-version: 3.47.9
           cache: true
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
       # Offline only: the other tags need sshd, herdr, herdr-core, Docker or
       # OpenCode.

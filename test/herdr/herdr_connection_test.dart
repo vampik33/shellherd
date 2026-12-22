@@ -590,8 +590,11 @@ void main() {
       herdrSocket: socket,
     );
 
-    const runSocket = '/run/user/1000/herdr-core/default.sock';
-    const stateSocket = '/home/u/.local/state/herdr-core/default/default.sock';
+    const runSocket = (path: '/run/user/1000/herdr-core/default.sock', named: false);
+    const stateSocket = (
+      path: '/home/u/.local/state/herdr-core/default/default.sock',
+      named: false,
+    );
 
     test('the default hc session is the window\'s', () {
       for (final socket in [runSocket, stateSocket]) {
@@ -601,15 +604,22 @@ void main() {
       }
     });
 
-    test('a socket that HC_SOCKET named in the SSH shell is not', () {
-      for (final socket in ['/srv/core.sock', '/run/user/1000/herdr-core/work.sock']) {
-        expect(herdrAppDrives(app(), socket), isFalse, reason: socket);
+    test('a socket that HC_SOCKET named in the SSH shell is not, even at '
+        'the default session\'s path', () {
+      for (final path in [
+        '/srv/core.sock',
+        '/run/user/1000/herdr-core/work.sock',
+        '/tmp/isolated/herdr-core/default.sock',
+        runSocket.path,
+      ]) {
+        final socket = (path: path, named: true);
+        expect(herdrAppDrives(app(), socket), isFalse, reason: path);
       }
     });
 
     test('another session or a socket set by hand is not', () {
       expect(herdrAppDrives(app(session: 'work'), runSocket), isFalse);
-      expect(herdrAppDrives(app(socket: runSocket), runSocket), isFalse);
+      expect(herdrAppDrives(app(socket: runSocket.path), runSocket), isFalse);
     });
   });
 }

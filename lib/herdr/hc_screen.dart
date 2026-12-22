@@ -165,6 +165,11 @@ class HcScreenChannel implements ScreenChannel {
     try {
       if (!_hello.isCompleted) {
         final end = chunk.indexOf(0x0A);
+        if (_line.length + (end < 0 ? chunk.length : end) > ndjsonMaxLine) {
+          throw const HerdrProtocolException(
+            'hello: a reply over $ndjsonMaxLine bytes',
+          );
+        }
         if (end < 0) {
           _line.add(chunk);
           return;

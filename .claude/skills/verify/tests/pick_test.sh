@@ -85,12 +85,36 @@ hygiene 1 "cd /ho""me/someone/project"
 hygiene 1 "open /Us""ers/someone/Library"
 hygiene 1 "ssh dev@10.1.2"".3"
 hygiene 1 "server 8.8.8"".8"
+hygiene 1 "allowed 10.0.0"".2 8.8.4"".4"
+hygiene 1 "allowed 127.0.0"".1,8.8.4"".4"
+hygiene 1 "at the end of a sentence 8.8.8"".8."
 hygiene 1 "mail someone@gmail"".com"
 global=$(git config --global user.email 2>/dev/null || true)
 if [ -n "$global" ]; then
   # The line is built here and never printed.
   "$v" --hygiene-lines <<<"author $global" >/dev/null
   check "hygiene: the global git email" 1 "$?"
+  # Beside a home path and in an address of its own, it is still not printed.
+  shown=$("$v" --hygiene-lines <<<"author $global at /ho""me/someone/x, mail x$global")
+  check "hygiene: the global git email fails" 1 "$?"
+  check "hygiene: the global git email is never printed" "" "$(grep -ciF "$global" <<<"$shown" | grep -v '^0$')"
+  # Nor in a changed file's name, staged and changed again, on a docs-only run of a
+  # scratch repo (hygiene runs before the docs-only stop).
+  scratch=$(mktemp -d)
+  (
+    cd "$scratch" && git init -q && git config user.email a@b.example && git config user.name t &&
+      mkdir -p .claude/skills/verify && cp "$v" .claude/skills/verify/ && git add -A &&
+      git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm base &&
+      printf 'cd /ho''me/someone/x
+' >"notes-$global.md" && git add -A &&
+      printf 'and again
+' >>"notes-$global.md"
+  ) >/dev/null 2>&1
+  shown=$(cd "$scratch" && VERIFY_BASE=HEAD .claude/skills/verify/verify.sh 2>&1; cat build/verify/hygiene.log 2>/dev/null)
+  check "hygiene: a docs-only change with a home path fails" 1 "$(grep -c 'FAIL hygiene' <<<"$shown")"
+  check "hygiene: the global git email in a file name is never printed" "" "$(grep -ciF "$global" <<<"$shown" | grep -v '^0$')"
+  check "hygiene: the masked file name is shown" 1 "$(grep -cm1 'notes-<the global git email>\.md: home path' <<<"$shown")"
+  rm -rf "$scratch"
 fi
 
 applog() { # $1 = expected exit code, $2 = the app log's text ("-" no log, "-dir" a directory,

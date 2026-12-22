@@ -279,27 +279,44 @@ pick() {
   fi
 }
 
+# The global git email, read once: nothing verify.sh prints may show it.
+global_email=$(git config --global user.email 2>/dev/null || true)
+
+# Stdin with the global git email masked.
+mask_global() {
+  awk -v g="$(tr '[:upper:]' '[:lower:]' <<<"$global_email")" '{
+    s = $0; out = ""
+    while (g != "" && (i = index(tolower(s), g)) > 0) {
+      out = out substr(s, 1, i - 1) "<the global git email>"
+      s = substr(s, i + length(g))
+    }
+    print out s
+  }'
+}
+
 # Added lines on stdin; prints each rule an added line breaks, with the line (never the
 # global git email itself). Exit 1 when one does. 10.0.0.2 is the one fixture address
 # (test/ssh/stores_test.dart); loopback and the documentation ranges are allowed.
 hygiene_lines() {
-  local tmp global bad=0
+  local tmp masked global="$global_email" bad=0
   tmp=$(mktemp)
   cat >"$tmp"
-  global=$(git config --global user.email 2>/dev/null || true)
-  grep -nE '/(home|Users)/[A-Za-z0-9._-]{2,}/' "$tmp" | cut -c1-200 | sed 's/^/home path: line /' | grep . && bad=1
-  grep -noE '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}($|[^0-9.])' "$tmp" |
-    sed -E 's/^([0-9]+):[^0-9]*(([0-9]{1,3}\.){3}[0-9]{1,3}).*/\1 \2/' |
+  # The rules below read the lines with the global git email masked, so that none prints it.
+  masked=$(mktemp)
+  mask_global <"$tmp" >"$masked"
+  grep -nE '/(home|Users)/[A-Za-z0-9._-]{2,}/' "$masked" | cut -c1-200 | sed 's/^/home path: line /' | grep . && bad=1
+  # Each run of digit groups joined by dots, so that one address cannot hide the next.
+  grep -noE '[0-9]+(\.[0-9]+)*' "$masked" | grep -E '^[0-9]+:([0-9]{1,3}\.){3}[0-9]{1,3}$' | sed 's/:/ /' |
     grep -vE ' (127\.[0-9.]+|0\.0\.0\.0|192\.0\.2\.[0-9]+|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+|255\.255\.255\.[0-9]+|10\.0\.0\.2)$' |
     sed 's/^/IPv4 address: line /' | grep . && bad=1
-  grep -noE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$tmp" |
+  grep -noE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$masked" |
     grep -vE '@openssh\.com$|\.example$|@example\.(com|org|net)$' |
     sed 's/^/email address: line /' | grep . && bad=1
   if [ -n "$global" ] && grep -qiF "$global" "$tmp"; then
     echo "the global git email: line $(grep -niF "$global" "$tmp" | cut -d: -f1 | head -n 1) (not shown)"
     bad=1
   fi
-  rm -f "$tmp"
+  rm -f "$tmp" "$masked"
   return "$bad"
 }
 
@@ -392,7 +409,7 @@ untracked=$(git ls-files --others --exclude-standard) || fail setup /dev/null "g
 changed=$(printf '%s\n' "$diffed" "$untracked" | sed '/^$/d' | sort -u)
 echo "changed since ${base:0:12}: $(grep -c . <<<"$changed") files"
 both=$(comm -12 <(git diff --name-only --cached | sort) <(git diff --name-only | sort))
-[ -n "$both" ] && echo "NOTE staged and unstaged changes in: $(tr '\n' ' ' <<<"$both")(the working tree is what gets checked)"
+[ -n "$both" ] && echo "NOTE staged and unstaged changes in: $(tr '\n' ' ' <<<"$both")(the working tree is what gets checked)" | mask_global
 
 version_only=""
 if grep -qx pubspec.yaml <<<"$changed"; then
@@ -409,8 +426,33 @@ elif [ -n "$version_only" ] && [[ " ${tiers[*]} " != *" bump "* ]]; then
   echo "NOTE pubspec.yaml changed only its version: the bump tier checks it"
 fi
 want() { [[ " ${tiers[*]} " == *" $1 "* ]]; }
+
+# ---------------------------------------------------------------- hygiene
+
+t0=$SECONDS
+email=$(git config --local user.email) ||
+  fail hygiene /dev/null "no repo-local user.email: set the project identity with git config --local"
+git config --local user.name >/dev/null || fail hygiene /dev/null "no repo-local user.name"
+while read -r author committer sha; do
+  [ "$author" = "$email" ] && [ "$committer" = "$email" ] ||
+    fail hygiene /dev/null "commit $sha is not authored and committed with the repo-local identity"
+done < <(git log --format='%ae %ce %h' "$base..HEAD")
+: >"$out/hygiene.log"
+while IFS= read -r f; do
+  if [ -z "$f" ] || [ "$f" = pubspec.lock ] || [ ! -f "$f" ] || ! grep -Iq . "$f"; then continue; fi # gone or binary
+  if grep -qxF "$f" <<<"$untracked"; then
+    cat "$f"
+  else
+    git diff -U0 --no-color "$base" -- "$f" | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2-
+  fi | hygiene_lines | F="$(mask_global <<<"$f")" awk '{ print ENVIRON["F"] ": " $0 }' >>"$out/hygiene.log"
+done <<<"$changed"
+[ ! -s "$out/hygiene.log" ] ||
+  fail hygiene "$out/hygiene.log" "an added line breaks the public-repo rules (README, Contributing)"
+passed hygiene "$t0"
+
+# Docs only: the hygiene above is all there is to check.
 if [ ${#tiers[@]} -eq 0 ]; then
-  echo "verify: nothing to check (docs only)"
+  echo "verify: nothing more to check (docs only)"
   exit 0
 fi
 
@@ -439,29 +481,6 @@ if want release; then
   need deps gh sha256sum
 fi
 passed deps "$t0"
-
-# ---------------------------------------------------------------- hygiene
-
-t0=$SECONDS
-email=$(git config --local user.email) ||
-  fail hygiene /dev/null "no repo-local user.email: set the project identity with git config --local"
-git config --local user.name >/dev/null || fail hygiene /dev/null "no repo-local user.name"
-while read -r author committer sha; do
-  [ "$author" = "$email" ] && [ "$committer" = "$email" ] ||
-    fail hygiene /dev/null "commit $sha is not authored and committed with the repo-local identity"
-done < <(git log --format='%ae %ce %h' "$base..HEAD")
-: >"$out/hygiene.log"
-while IFS= read -r f; do
-  if [ -z "$f" ] || [ "$f" = pubspec.lock ] || [ ! -f "$f" ] || ! grep -Iq . "$f"; then continue; fi # gone or binary
-  if grep -qxF "$f" <<<"$untracked"; then
-    cat "$f"
-  else
-    git diff -U0 --no-color "$base" -- "$f" | grep -E '^\+' | grep -vE '^\+\+\+ ' | cut -c2-
-  fi | hygiene_lines | sed "s|^|$f: |" >>"$out/hygiene.log"
-done <<<"$changed"
-[ ! -s "$out/hygiene.log" ] ||
-  fail hygiene "$out/hygiene.log" "an added line breaks the public-repo rules (README, Contributing)"
-passed hygiene "$t0"
 
 # ---------------------------------------------------------------- steps
 
@@ -638,8 +657,10 @@ if want release; then
     fail release /dev/null "the signing certificate SHA-256 is '${cert:-unreadable}', README Install says '$want_cert'"
   slug=$(git remote get-url origin | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')
   if gh release view "v$name" --repo "$slug" --json name,assets,body >"$out/release.json" 2>"$out/release.err"; then
-    git ls-remote --exit-code --tags origin "refs/tags/v$name" >/dev/null ||
-      fail release /dev/null "release v$name exists, but origin has no tag v$name"
+    tagged=$(git ls-remote origin "refs/tags/v$name^{}" | cut -f1)
+    [ -n "$tagged" ] || fail release /dev/null "release v$name exists, but origin has no annotated tag v$name"
+    [ "$tagged" = "$(git rev-parse HEAD)" ] ||
+      fail release /dev/null "tag v$name is on ${tagged:0:12}, not on HEAD, the commit built (README, Release step 4)"
     jq -e --arg t "shellherd $name" '.name == $t' "$out/release.json" >/dev/null ||
       fail release "$out/release.json" "the release title is not 'shellherd $name'"
     jq -e '.assets | length == 1 and .[0].name == "shellherd.apk"' "$out/release.json" >/dev/null ||

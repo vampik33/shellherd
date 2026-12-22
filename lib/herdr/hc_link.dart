@@ -20,18 +20,22 @@ Future<HcClient> connectHc(
 }) async {
   final path =
       socketPath ??
-      await hcSocketLookup(ssh, session: session, timeout: timeout);
+      (await hcSocketLookup(ssh, session: session, timeout: timeout)).path;
   return withSocketPath(
     path,
     () => HcClient.connect(sshDialer(ssh, path), timeout: timeout),
   );
 }
 
+/// A herdr-core socket that [hcSocketLookup] found: [named] when
+/// `HC_SOCKET` named it, so it can be any session's.
+typedef HcSocket = ({String path, bool named});
+
 /// Finds the herdr-core socket of [session] (the default session if null)
 /// on the remote host, as [connectHc] does without a path. Throws as
 /// [remoteValue] does, and [ArgumentError], before the lookup, when
 /// [session] cannot be an hc session name.
-Future<String> hcSocketLookup(
+Future<HcSocket> hcSocketLookup(
   SSHClient ssh, {
   String? session,
   required Duration timeout,
@@ -40,7 +44,7 @@ Future<String> hcSocketLookup(
   return remoteValue(
     ssh,
     hcSocketBase,
-    (base) => hcSocketPath(base, name),
+    (base) => hcSocket(base, name),
     what: 'socket dir lookup',
     timeout: timeout,
   );
@@ -89,11 +93,12 @@ String? hcSocketPath(String base, String name) {
   return null;
 }
 
-/// Whether [path] is where hc session [name] has its socket by default, not
-/// one that `HC_SOCKET` names elsewhere.
-bool isHcSessionSocket(String path, String name) =>
-    path.endsWith('/herdr-core/$name.sock') ||
-    path.endsWith('/herdr-core/$name/$name.sock');
+/// [hcSocketPath] of [base] and [name], and whether `HC_SOCKET` named it.
+HcSocket? hcSocket(String base, String name) {
+  final path = hcSocketPath(base, name);
+  if (path == null) return null;
+  return (path: path, named: base.startsWith('socket '));
+}
 
 /// The hc session name that [session] stands for, by the rules of hc:
 /// spaces around it dropped, empty or null for `default`, and no name that

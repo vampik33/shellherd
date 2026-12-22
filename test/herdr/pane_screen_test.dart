@@ -1730,6 +1730,25 @@ void main() {
       await closeHc(tester);
     });
 
+    testWidgets('a turn that ends while the exact screen streams is marked '
+        'seen, with no reads', (tester) async {
+      await openHc(tester);
+      await until(tester, () => labels().isNotEmpty, 'the seen label');
+      expect(labels().last['labels'], {'herdr.seen': '2'});
+      await tester.tap(find.byTooltip('Exact screen'));
+      await untilFound(tester, find.byTooltip('Live screen'));
+      final reads = hc.count('terminal.read');
+      hc.update('t1', turn: 3);
+      hc.publish();
+      await until(
+        tester,
+        () => labels().any((l) => (l['labels']! as Map)['herdr.seen'] == '3'),
+        'the next turn marked',
+      );
+      expect(hc.count('terminal.read'), reads, reason: 'the poller rests');
+      await closeHc(tester);
+    });
+
     testWidgets('an OpenCode turn that ends while its chat shows is marked '
         'seen only once the read after it is in', (tester) async {
       final server = FakeOpenCode()

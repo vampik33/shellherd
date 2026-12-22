@@ -82,6 +82,28 @@ void main() {
     expect(c.closed, isTrue);
   });
 
+  test('a hello reply over the line limit, split across reads, fails the '
+      'open and closes the connection', () async {
+    hc.silent.add('hello');
+    final opening = HcScreenChannel.open(
+      hc.dialer.call,
+      't1',
+      const PaneSize(80, 24),
+      const Duration(seconds: 5),
+    );
+    await until(() => hc.dialer.channels.isNotEmpty, 'the dial');
+    final c = hc.dialer.channels.single;
+    final half = Uint8List(ndjsonMaxLine ~/ 2 + 1)..fillRange(0, ndjsonMaxLine ~/ 2 + 1, 0x61);
+    c
+      ..replyRaw(half)
+      ..replyRaw(half);
+    await expectLater(
+      opening,
+      throwsA(isA<HerdrProtocolException>().having((e) => e.message, 'message', contains('over'))),
+    );
+    expect(c.closed, isTrue);
+  });
+
   test('without resize notices, the grid is the terminal\'s as the attach '
       'gives it', () async {
     hc.resizeNotices = false;

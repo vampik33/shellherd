@@ -382,6 +382,36 @@ void main() {
       link.dispose();
     });
 
+    test('lists that change more often than quiet are saved within the '
+        'longest wait', () async {
+      final saver = SnapshotSaver(
+        store,
+        _host(),
+        link,
+        quiet: const Duration(milliseconds: 200),
+        longest: const Duration(milliseconds: 400),
+      );
+      link.connect();
+      await until(() => opens.isNotEmpty, 'the open');
+      final fake = FakeLink(session('0'));
+      opens.single.complete(fake);
+      await until(() => link.state.value is LinkLive, 'live');
+      // A change every 50 ms: the quiet save alone would never come.
+      var n = 0;
+      final changes = Timer.periodic(const Duration(milliseconds: 50), (_) {
+        fake.herdr.snapshotJson = session('${++n}');
+        fake.herdr.push();
+      });
+      addTearDown(changes.cancel);
+      await until(() => link.snapshot.value!.workspaces.single.label != '0', 'a change');
+      await until(() => fileOf('h1').existsSync(), 'the save within the longest wait');
+      expect(changes.isActive, isTrue);
+      changes.cancel();
+      saver.dispose();
+      link.dispose();
+      await store.load(_host());
+    });
+
     test('a screen that closes while live saves the lists as of then, '
         'though they did not change', () async {
       final saver = SnapshotSaver(store, _host(), link, quiet: const Duration(milliseconds: 10));

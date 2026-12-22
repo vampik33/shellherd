@@ -125,8 +125,10 @@ HerdrSnapshot hcSnapshot(
 /// for a tab that does not exist, in a new tab at the end of the space.
 /// A new tab has the id of the label, else `adopt:tb:<address>`, which is
 /// also its id where the label's is another space's tab: the app would
-/// give two tabs that id. The app does it while its window runs; until
-/// then, and while it is closed, this shows the same.
+/// give two tabs that id. Where two tabs have one id already, as the app
+/// can save them, a label finds the first, as the app's lookup does. The
+/// app does it while its window runs; until then, and while it is closed,
+/// this shows the same.
 ///
 /// A terminal of another machine (`machine/t7`) has its place in that
 /// machine's layout, which this one is not, so it stays out.
@@ -148,25 +150,28 @@ HcLayout withAdopted(HcLayout layout, Iterable<HcTerminal> live) {
     for (final space in layout.spaces)
       (id: space.id, name: space.name, folder: space.folder),
   ];
-  final tabsOf = {
+  final tabsOf = <String, List<_AdoptTab>>{
     for (final space in layout.spaces)
-      space.id: [for (final tab in space.tabs) tab.id],
+      space.id: [
+        for (final tab in space.tabs)
+          (id: tab.id, name: tab.name, terminals: [...tab.terminals]),
+      ],
   };
-  final tabNames = {
-    for (final space in layout.spaces)
-      for (final tab in space.tabs) tab.id: tab.name,
-  };
-  final terminalsOf = {
-    for (final space in layout.spaces)
-      for (final tab in space.tabs) tab.id: [...tab.terminals],
-  };
+
+  /// The first tab with each id: the app finds a tab by its id alone.
+  final firstTab = <String, _AdoptTab>{};
+  for (final tabs in tabsOf.values) {
+    for (final tab in tabs) {
+      firstTab.putIfAbsent(tab.id, () => tab);
+    }
+  }
 
   /// The app's id for something new that [address] brings, with [prefix]:
   /// the same on every screen, and taken by nothing yet.
   String adoptionId(String prefix, String address) {
     final base = 'adopt:$prefix:$address';
     var id = base;
-    for (var suffix = 1; tabsOf.containsKey(id) || tabNames.containsKey(id);) {
+    for (var suffix = 1; tabsOf.containsKey(id) || firstTab.containsKey(id);) {
       id = '$base:${suffix++}';
     }
     return id;
@@ -176,19 +181,19 @@ HcLayout withAdopted(HcLayout layout, Iterable<HcTerminal> live) {
     final space = t.labels[HcTerminal.spaceLabel]!;
     final label = t.labels[HcTerminal.tabLabel] ?? '';
     final newSpace = !tabsOf.containsKey(space);
-    final tab = label.isEmpty || (newSpace && terminalsOf.containsKey(label))
+    final tab = label.isEmpty || (newSpace && firstTab.containsKey(label))
         ? adoptionId('tb', t.address)
         : label;
     if (newSpace) {
       spaces.add((id: space, name: '', folder: t.cwd));
       tabsOf[space] = [];
-    } else if (terminalsOf[tab] case final terminals?) {
-      terminals.add(t.address);
+    } else if (firstTab[tab] case final target?) {
+      target.terminals.add(t.address);
       continue;
     }
-    tabsOf[space]!.add(tab);
-    tabNames[tab] = '';
-    terminalsOf[tab] = [t.address];
+    final added = (id: tab, name: '', terminals: [t.address]);
+    tabsOf[space]!.add(added);
+    firstTab[tab] = added;
   }
   return HcLayout([
     for (final space in spaces)
@@ -198,11 +203,14 @@ HcLayout withAdopted(HcLayout layout, Iterable<HcTerminal> live) {
         folder: space.folder,
         tabs: [
           for (final tab in tabsOf[space.id]!)
-            HcTab(id: tab, name: tabNames[tab]!, terminals: terminalsOf[tab]!),
+            HcTab(id: tab.id, name: tab.name, terminals: tab.terminals),
         ],
       ),
   ]);
 }
+
+/// A tab of [withAdopted], which adopted terminals join.
+typedef _AdoptTab = ({String id, String name, List<String> terminals});
 
 /// The pane of [t], with [session] its agent's session.
 Pane _pane(HcTerminal t, String space, String tab, AgentSession? session) =>

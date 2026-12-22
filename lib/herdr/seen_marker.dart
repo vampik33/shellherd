@@ -18,7 +18,7 @@ import 'server_api.dart';
 ///
 /// Each mark waits until the screen shows text that [_poller] read after
 /// the mark was due, or that keeps itself current ([current], as the chat
-/// does), and marks no later turn than the one seen then: text that cannot
+/// and the live screen do), and marks no later turn than the one seen then: text that cannot
 /// be read leaves the agent done.
 class SeenMarker {
   SeenMarker(this._connection, this.paneId, this._poller, {this.current}) {
@@ -37,7 +37,8 @@ class SeenMarker {
   final PanePoller _poller;
 
   /// True while the screen shows text that follows the pane without
-  /// [_poller], such as the chat over a running transcript read: a mark
+  /// [_poller], such as the chat over a running transcript read or the
+  /// screen a running stream draws: a mark
   /// that is due needs no read then.
   final ValueListenable<bool>? current;
   late final Listenable _changes;
