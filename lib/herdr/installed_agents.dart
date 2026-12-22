@@ -61,9 +61,9 @@ final _lineBreak = RegExp(r'\r?\n');
 /// fish; the program names are arguments, never shell source. Neither
 /// holds a quote or a backslash, so each goes inside single quotes as is.
 /// Markers carry argument positions, not program names (which can have spaces).
-/// The POSIX counter is namespaced because login profiles run before it.
+/// The POSIX variables are namespaced because login profiles run before them.
 const _posix =
-    r'''shellherd_check_index=0; for c; do shellherd_check_index=$((shellherd_check_index + 1)); unalias -- "$c" 2>/dev/null; command -v "$c" >/dev/null 2>&1 && echo "herdr-has:$shellherd_check_index"; done; echo; echo herdr-check-complete;''';
+    r'''shellherd_check_index=0; for shellherd_check_program; do shellherd_check_index=$((shellherd_check_index + 1)); unalias -- "$shellherd_check_program" 2>/dev/null; command -v "$shellherd_check_program" >/dev/null 2>&1 && echo "herdr-has:$shellherd_check_index"; done; echo; echo herdr-check-complete;''';
 const _fish =
     r'''set -l i 0; for c in $argv[2..]; set i (math $i + 1); command -v $c >/dev/null 2>&1; and echo herdr-has:$i; end; echo; echo herdr-check-complete;''';
 
