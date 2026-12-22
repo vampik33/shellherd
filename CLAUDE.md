@@ -62,8 +62,9 @@ The full `flutter test` takes about two minutes.
   calls `SshLease.release`, never `close`, and releases it as broken
   after a failure on it.
 - Never touch the user's own herdr or herdr-core, in tests or by hand: run
-  `hc` without the `HC_TERMINAL_*` variables and with `HC_SESSION=<name>`
-  (`HcTestSession` does).
+  `hc` with every inherited `HC_*` variable unset, then `HC_SESSION=<name>`
+  and `HC_SOCKET=<its own socket>` set (`HcTestSession` does): `HC_SOCKET`
+  overrides the session.
 - Before every commit that touches `lib/`, `test/`, `integration_test/`,
   `linux/`, `android/`, `assets/` or `pubspec.*`, run the `verify` skill.
   Plain `flutter test` never starts the built app; `verify.sh run` does.
