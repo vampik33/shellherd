@@ -19,12 +19,15 @@ void main() {
     const timeout = Duration(seconds: 1);
     const mib = 1024 * 1024;
 
-    test('reads and drops a flood of stderr, as the login shell\'s startup '
-        'files can print, and still gives stdout and the exit code', () async {
+    test('reads and drops a flood of stderr while the command runs, as the '
+        'login shell\'s startup files can print, and still gives stdout and '
+        'the exit code', () async {
       final ssh = _FloodingSsh(stderrBytes: 64 * mib);
       final (out, code) = await sshExecBytes(ssh, 'cmd', timeout);
       expect((utf8.decode(out), code), ('out\n', 3));
-      expect(ssh.session.pulled, 64 * mib);
+      expect(ssh.session.taken, 64 * mib);
+      // Taken as it came, not kept until stdout ended.
+      expect(ssh.session.mostKept, lessThanOrEqualTo(_FloodingSession.chunk));
     });
 
     test('a failed stderr stream fails nothing', () async {
@@ -37,9 +40,8 @@ void main() {
       final ssh = _FloodingSsh();
       final (out, code) = await sshExecBytes(ssh, 'cmd', timeout, maxBytes: 4);
       expect((utf8.decode(out), code), ('out\n', null));
-      final pulled = ssh.session.pulled;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(ssh.session.pulled, pulled);
+      expect(ssh.session.taken, greaterThan(0), reason: 'read before the cut');
+      await until(() => ssh.session.stderrCancelled, 'stderr cancelled');
     });
   });
 
@@ -356,37 +358,74 @@ class _FloodingSsh extends Fake implements SSHClient {
   }) async => session;
 }
 
+/// A session whose stderr, as dartssh2 4.4.1's `SSHSession`, is a
+/// `StreamController` that keeps what nobody reads, filled as the command
+/// runs whether anyone listens or not; done once stdout ended.
 class _FloodingSession extends Fake implements SSHSession {
   _FloodingSession(this._stderrBytes, this._stderrFails);
+
+  static const chunk = 64 * 1024;
 
   final int? _stderrBytes;
   final bool _stderrFails;
 
-  /// The stderr bytes the reader took so far: none are made until it asks.
-  var pulled = 0;
+  late final _stderr = StreamController<Uint8List>(
+    onCancel: () => stderrCancelled = true,
+  );
 
-  /// Done, as dartssh2's, once all of stderr went out.
+  /// The stderr bytes written, and those the reader took.
+  var _written = 0;
+  var taken = 0;
+
+  /// The most stderr bytes kept unread at once.
+  var mostKept = 0;
+  var stderrCancelled = false;
   final _done = Completer<void>();
 
-  @override
-  Stream<Uint8List> get stdout => Stream.value(utf8.encode('out\n'));
+  void _write(Uint8List bytes) {
+    _stderr.add(bytes);
+    _written += bytes.length;
+    if (_written - taken > mostKept) mostKept = _written - taken;
+  }
 
   @override
-  late final Stream<Uint8List> stderr = () async* {
-    final chunk = Uint8List(64 * 1024);
+  late final Stream<Uint8List> stdout = () async* {
+    final bytes = Uint8List(chunk);
     try {
-      while (_stderrBytes == null || pulled < _stderrBytes) {
-        // Counted once taken: a yield after a cancel ends the stream.
-        yield chunk;
-        pulled += chunk.length;
-        // A turn of the event loop, as a link's packets take: timers run.
-        await Future<void>.delayed(Duration.zero);
-        if (_stderrFails) throw StateError('channel failed');
+      if (_stderrBytes case final total?) {
+        // The startup files' flood, then the command's output.
+        while (_written < total) {
+          _write(bytes);
+          if (_stderrFails) _stderr.addError(StateError('channel failed'));
+          // A turn of the event loop, as a link's packets take.
+          await Future<void>.delayed(Duration.zero);
+        }
+        yield utf8.encode('out\n');
+      } else {
+        // Output that reaches the cap once stderr is being read, and stderr
+        // that never ends.
+        _write(bytes);
+        while (taken == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        unawaited(() async {
+          while (!stderrCancelled) {
+            _write(bytes);
+            await Future<void>.delayed(Duration.zero);
+          }
+        }());
+        yield utf8.encode('out\n');
       }
     } finally {
       if (!_done.isCompleted) _done.complete();
     }
   }();
+
+  @override
+  late final Stream<Uint8List> stderr = _stderr.stream.map((bytes) {
+    taken += bytes.length;
+    return bytes;
+  });
 
   @override
   Future<void> get done => _done.future;

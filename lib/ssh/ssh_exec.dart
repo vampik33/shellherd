@@ -39,9 +39,10 @@ Future<(String, int?)> sshExec(
 /// [readTimeout], by default four times [timeout], so that output that
 /// keeps trickling still ends.
 ///
-/// Stderr is read and dropped: dartssh2 keeps what nobody reads in memory
-/// until the channel ends, and the login shell's startup files can print
-/// any amount there, before a command can cap it on the PC.
+/// Stderr is read and dropped from the start: dartssh2 (4.4.1 checked)
+/// keeps what nobody reads in memory until the channel ends, and the login
+/// shell's startup files can print any amount there, before a command can
+/// cap it on the PC.
 Future<(Uint8List, int?)> sshExecBytes(
   SSHClient ssh,
   String cmd,
