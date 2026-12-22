@@ -89,7 +89,7 @@ void main() {
     addTearDown(() => profile.delete(recursive: true));
     addTearDown(
       () => eventually(
-        () async => !runningWith(profile.path),
+        () async => !await runningWith(profile.path),
         'no process of the profile left',
         within: const Duration(seconds: 10),
       ),
