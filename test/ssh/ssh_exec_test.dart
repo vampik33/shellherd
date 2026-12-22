@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:dartssh2/dartssh2.dart';
+// ignore: implementation_imports
+import 'package:dartssh2/src/ssh_channel.dart' show SSHChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/ssh/ssh_exec.dart';
 
@@ -11,6 +15,36 @@ import '../support/poll.dart';
 Stream<List<int>> _chunks(List<List<int>> chunks) => Stream.fromIterable(chunks);
 
 void main() {
+  group('sshExecBytes', () {
+    const timeout = Duration(seconds: 1);
+    const mib = 1024 * 1024;
+
+    test('reads and drops a flood of stderr while the command runs, as the '
+        'login shell\'s startup files can print, and still gives stdout and '
+        'the exit code', () async {
+      final ssh = _FloodingSsh(stderrBytes: 64 * mib);
+      final (out, code) = await sshExecBytes(ssh, 'cmd', timeout);
+      expect((utf8.decode(out), code), ('out\n', 3));
+      expect(ssh.session.taken, 64 * mib);
+      // Taken as it came, not kept until stdout ended.
+      expect(ssh.session.mostKept, lessThanOrEqualTo(_FloodingSession.chunk));
+    });
+
+    test('a failed stderr stream fails nothing', () async {
+      final ssh = _FloodingSsh(stderrBytes: mib, stderrFails: true);
+      final (out, code) = await sshExecBytes(ssh, 'cmd', timeout);
+      expect((utf8.decode(out), code), ('out\n', 3));
+    });
+
+    test('stops reading stderr once the read ends at maxBytes', () async {
+      final ssh = _FloodingSsh();
+      final (out, code) = await sshExecBytes(ssh, 'cmd', timeout, maxBytes: 4);
+      expect((utf8.decode(out), code), ('out\n', null));
+      expect(ssh.session.taken, greaterThan(0), reason: 'read before the cut');
+      await until(() => ssh.session.stderrCancelled, 'stderr cancelled');
+    });
+  });
+
   group('stderrExcerpt', () {
     test('keeps stderr under the limit whole, across chunks', () async {
       expect(
@@ -299,4 +333,116 @@ void main() {
       });
     }
   });
+}
+
+/// An SSH link whose one exec prints "out" and exits 3, with stderr as
+/// below.
+class _FloodingSsh extends Fake implements SSHClient {
+  _FloodingSsh({this.stderrBytes, this.stderrFails = false});
+
+  /// How much the exec writes to stderr; without end when null.
+  final int? stderrBytes;
+  final bool stderrFails;
+
+  late final _FloodingSession session = _FloodingSession(
+    stderrBytes,
+    stderrFails,
+  );
+
+  @override
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+  }) async => session;
+}
+
+/// A session whose stderr, as dartssh2 4.4.1's `SSHSession`, is a
+/// `StreamController` that keeps what nobody reads, filled as the command
+/// runs whether anyone listens or not; done once stdout ended.
+class _FloodingSession extends Fake implements SSHSession {
+  _FloodingSession(this._stderrBytes, this._stderrFails);
+
+  static const chunk = 64 * 1024;
+
+  final int? _stderrBytes;
+  final bool _stderrFails;
+
+  late final _stderr = StreamController<Uint8List>(
+    onCancel: () => stderrCancelled = true,
+  );
+
+  /// The stderr bytes written, and those the reader took.
+  var _written = 0;
+  var taken = 0;
+
+  /// The most stderr bytes kept unread at once.
+  var mostKept = 0;
+  var stderrCancelled = false;
+  final _done = Completer<void>();
+
+  void _write(Uint8List bytes) {
+    _stderr.add(bytes);
+    _written += bytes.length;
+    if (_written - taken > mostKept) mostKept = _written - taken;
+  }
+
+  @override
+  late final Stream<Uint8List> stdout = () async* {
+    final bytes = Uint8List(chunk);
+    try {
+      if (_stderrBytes case final total?) {
+        // The startup files' flood, then the command's output.
+        if (_stderrFails) _stderr.addError(StateError('channel failed'));
+        while (_written < total) {
+          _write(bytes);
+          // A turn of the event loop, as a link's packets take.
+          await Future<void>.delayed(Duration.zero);
+        }
+        yield utf8.encode('out\n');
+      } else {
+        // Output that reaches the cap once stderr is being read, and stderr
+        // that never ends.
+        _write(bytes);
+        while (taken == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        unawaited(() async {
+          while (!stderrCancelled) {
+            _write(bytes);
+            await Future<void>.delayed(Duration.zero);
+          }
+        }());
+        yield utf8.encode('out\n');
+      }
+    } finally {
+      if (!_done.isCompleted) _done.complete();
+    }
+  }();
+
+  @override
+  late final Stream<Uint8List> stderr = _stderr.stream.map((bytes) {
+    taken += bytes.length;
+    return bytes;
+  });
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  int get exitCode => 3;
+
+  @override
+  // Drained, so that closing it completes.
+  StreamSink<Uint8List> get stdin =>
+      (StreamController<Uint8List>()..stream.listen(null)).sink;
+
+  @override
+  SSHChannel get channel => _Channel();
+}
+
+class _Channel extends Fake implements SSHChannel {
+  @override
+  void destroy() {}
 }
