@@ -38,6 +38,10 @@ Future<(String, int?)> sshExec(
 /// [sshExec] without decoding: stdout as bytes. The whole read may take
 /// [readTimeout], by default four times [timeout], so that output that
 /// keeps trickling still ends.
+///
+/// Stderr is read and dropped: dartssh2 keeps what nobody reads in memory
+/// until the channel ends, and the login shell's startup files can print
+/// any amount there, before a command can cap it on the PC.
 Future<(Uint8List, int?)> sshExecBytes(
   SSHClient ssh,
   String cmd,
@@ -46,6 +50,7 @@ Future<(Uint8List, int?)> sshExecBytes(
   int? maxBytes,
 }) async {
   final session = await openExec(ssh, cmd, timeout);
+  final stderr = session.stderr.listen(null, onError: (Object _) {});
   try {
     await session.stdin.close();
     final bytes = BytesBuilder(copy: false);
@@ -66,6 +71,7 @@ Future<(Uint8List, int?)> sshExecBytes(
     return (out, session.exitCode);
   } finally {
     session.channel.destroy();
+    unawaited(stderr.cancel());
   }
 }
 

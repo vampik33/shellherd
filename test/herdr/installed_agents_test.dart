@@ -606,6 +606,9 @@ class _Session extends Fake implements SSHSession {
   Stream<Uint8List> get stdout => Stream.value(Uint8List.fromList(_out));
 
   @override
+  Stream<Uint8List> get stderr => const Stream.empty();
+
+  @override
   // Drained, so that closing it completes.
   StreamSink<Uint8List> get stdin =>
       (StreamController<Uint8List>()..stream.listen(null)).sink;
