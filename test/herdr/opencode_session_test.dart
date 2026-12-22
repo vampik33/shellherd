@@ -70,6 +70,19 @@ void main() {
       return r.exitCode == 0 ? (r.stdout as String).trim() : null;
     }
 
+    /// The path of [tool], which the host must have: says what the lookup
+    /// gave when it fails.
+    String need(String tool) {
+      final r = Process.runSync('sh', ['-c', 'command -v $tool']);
+      if (r.exitCode != 0) {
+        throw StateError(
+          'command -v $tool: exit ${r.exitCode}, '
+          'stdout [${r.stdout}], stderr [${r.stderr}]',
+        );
+      }
+      return (r.stdout as String).trim();
+    }
+
     /// A PATH directory with [shell] as `sh`, the tools the command uses,
     /// gzip with [withGzip], and a stand-in `opencode` with [opencode]
     /// that logs its args, its folder and its update switch, prints
@@ -86,7 +99,7 @@ void main() {
     }) {
       final bin = Directory('${dir.path}/bin')..createSync();
       for (final tool in ['head', 'wc', 'tr', 'mktemp', 'rm', 'cat', if (withGzip) 'gzip']) {
-        Link('${bin.path}/$tool').createSync(find(tool)!);
+        Link('${bin.path}/$tool').createSync(need(tool));
       }
       Link('${bin.path}/sh').createSync(shell);
       if (opencode) {
@@ -96,7 +109,7 @@ void main() {
         File('$at/opencode').writeAsStringSync(
             '#!/bin/sh\n'
             'printf "%s\\n" "\$@" "\$(pwd)" "\$OPENCODE_DISABLE_AUTOUPDATE" > "${dir.path}/args"\n'
-            '${big != null ? '${find('head')} -c $big /dev/zero' : say != null ? 'echo "$say"; exit $exit' : '/bin/cat "${dir.path}/page"; exit $exit'}\n',
+            '${big != null ? '${need('head')} -c $big /dev/zero' : say != null ? 'echo "$say"; exit $exit' : '/bin/cat "${dir.path}/page"; exit $exit'}\n',
           );
         Process.runSync('chmod', ['+x', '$at/opencode']);
       }
