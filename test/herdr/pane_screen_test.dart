@@ -94,6 +94,26 @@ void main() {
   String typed(WidgetTester tester) =>
       tester.widget<TextField>(find.byType(TextField)).controller!.text;
 
+  testWidgets('the place names the tab of its own space where another '
+      'space has a tab of the same id', (tester) async {
+    await open(
+      tester,
+      session: fakeSnapshot(
+        workspaces: [
+          fakeWorkspace('w0', 1, 'web', 'idle'),
+          fakeWorkspace('w1', 2, 'api', 'working'),
+        ],
+        tabs: [
+          {...fakeTab('w0', 'docs', 'idle'), 'tab_id': 'w1:t1'},
+          fakeTab('w1', 'server', 'working'),
+        ],
+        panes: [fakePane('w1:p1', 'w1', 'working', {'agent': 'claude'})],
+      ),
+    );
+    expect(find.text('api › server › w1:p1'), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('shows the text, its place and the state of the link', (
     tester,
   ) async {

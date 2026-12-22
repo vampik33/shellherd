@@ -150,6 +150,31 @@ void main() {
       );
     });
 
+    test('two spaces with one tab id each: an alert names its own tab', () {
+      final c = agentChanges(
+        {'w2:p1': AgentStatus.working},
+        HerdrSnapshot.fromJson(
+          fakeSnapshot(
+            workspaces: [
+              fakeWorkspace('w1', 1, 'api', 'idle'),
+              fakeWorkspace('w2', 2, 'web', 'blocked'),
+            ],
+            tabs: [
+              {...fakeTab('w1', 'main', 'idle'), 'tab_id': 'b1'},
+              {...fakeTab('w2', 'docs', 'blocked'), 'tab_id': 'b1'},
+            ],
+            agents: [
+              {
+                ...fakeAgent('w2:p1', 'w2', 'blocked', {'agent': 'claude'}),
+                'tab_id': 'b1',
+              },
+            ],
+          ),
+        ),
+      );
+      expect(c.show.single.where, 'web › docs');
+    });
+
     test('an alert carries what a blocked agent waits for and its message; '
         'another kind while still blocked does not alert again', () {
       HerdrSnapshot snap(String status, String? kind) => HerdrSnapshot.fromJson(

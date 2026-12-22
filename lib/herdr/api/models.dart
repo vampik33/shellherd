@@ -322,7 +322,11 @@ class HerdrSnapshot {
   Workspace? workspace(String id) =>
       workspaces.where((w) => w.id == id).firstOrNull;
 
-  Tab? tab(String id) => tabs.where((t) => t.id == id).firstOrNull;
+  /// The tab [id] of space [workspaceId]: two spaces of the Herdr app can
+  /// have a tab id each.
+  Tab? tab(String workspaceId, String id) => tabs
+      .where((t) => t.workspaceId == workspaceId && t.id == id)
+      .firstOrNull;
 
   /// The agent that runs in pane [paneId]; null for none.
   Agent? agentIn(String paneId) =>

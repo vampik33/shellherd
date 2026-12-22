@@ -112,12 +112,11 @@ List<Widget> _agentRows(
   DateTime? asOf,
 }) {
   final workspaces = {for (final w in snapshot.workspaces) w.id: w.label};
-  final tabs = {for (final t in snapshot.tabs) t.id: t.label};
 
   Widget row(Agent a) => _Row(
     status: a.status,
     title: a.displayName,
-    aside: '${workspaces[a.workspaceId]} › ${tabs[a.tabId]}',
+    aside: '${workspaces[a.workspaceId]} › ${snapshot.tab(a.workspaceId, a.tabId)?.label}',
     detail: a.title ?? _statusLine(a.status),
     detailColor: a.status == AgentStatus.blocked ? Graphite.blocked : null,
     since: a.since,
@@ -204,7 +203,9 @@ List<Widget> _spaceRows(
     ),
     for (final t in snapshot.tabs.where((t) => t.workspaceId == w.id)) ...[
       _Row(status: t.status, title: t.label, indent: 1),
-      for (final p in snapshot.panes.where((p) => p.tabId == t.id))
+      for (final p in snapshot.panes.where(
+        (p) => p.workspaceId == w.id && p.tabId == t.id,
+      ))
         _Row(
           status: p.status,
           title: p.displayName,

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Tab;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/ui/herdr_lists.dart';
@@ -116,5 +116,45 @@ void main() {
     now = now.add(const Duration(hours: 3));
     await tester.pump(const Duration(minutes: 1));
     expect(find.text(' · 5 min'), findsOneWidget);
+  });
+
+  testWidgets('two spaces with one tab id each keep their own panes and tab '
+      'labels', (tester) async {
+    // The Herdr app can save two spaces whose tabs share an id.
+    const snapshot = HerdrSnapshot(
+      version: '0.1.23',
+      protocol: 1,
+      workspaces: [
+        Workspace(id: 'w1', label: 'alpha', paneCount: 1, status: AgentStatus.working),
+        Workspace(id: 'w2', label: 'beta', paneCount: 1, status: AgentStatus.working),
+      ],
+      tabs: [
+        Tab(id: 'b1', workspaceId: 'w1', label: 'one', paneCount: 1, status: AgentStatus.working),
+        Tab(id: 'b1', workspaceId: 'w2', label: 'two', paneCount: 1, status: AgentStatus.working),
+      ],
+      panes: [
+        Pane(id: 'p1', workspaceId: 'w1', tabId: 'b1', status: AgentStatus.working, label: 'pane one'),
+        Pane(id: 'p2', workspaceId: 'w2', tabId: 'b1', status: AgentStatus.working, label: 'pane two'),
+      ],
+      agents: [
+        Agent(paneId: 'p1', workspaceId: 'w1', tabId: 'b1', status: AgentStatus.working, name: 'first'),
+        Agent(paneId: 'p2', workspaceId: 'w2', tabId: 'b1', status: AgentStatus.working, name: 'second'),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SpacesList(snapshot, onOpen: (_) {})),
+      ),
+    );
+    expect(find.text('pane one'), findsOneWidget);
+    expect(find.text('pane two'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AgentsList(snapshot, onOpen: (_) {})),
+      ),
+    );
+    expect(find.text('alpha › one'), findsOneWidget);
+    expect(find.text('beta › two'), findsOneWidget);
   });
 }

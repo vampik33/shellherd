@@ -132,7 +132,7 @@ AgentAlert _alert(HerdrSnapshot s, Agent agent, AgentStatus status) =>
 
 String _where(HerdrSnapshot s, Agent agent) {
   final workspace = s.workspace(agent.workspaceId)?.label;
-  final tab = s.tab(agent.tabId)?.label;
+  final tab = s.tab(agent.workspaceId, agent.tabId)?.label;
   return [?workspace, ?tab].join(' › ');
 }
 
