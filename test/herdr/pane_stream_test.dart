@@ -8,6 +8,7 @@ import 'package:shellherd/herdr/api/herdr_client.dart';
 import 'package:shellherd/herdr/herdr_link.dart';
 import 'package:shellherd/herdr/pane_stream.dart';
 import 'package:shellherd/herdr/ui/ansi_text.dart';
+import 'package:shellherd/ssh/ssh_exec.dart';
 import 'package:xterm/xterm.dart';
 
 import '../support/fake_screens.dart';
