@@ -39,13 +39,26 @@ List<int> encodeNdjson(Map<String, Object?> message) =>
 
 /// Splits [input] into lines and decodes each as a JSON object.
 ///
+/// The lines are those of [ndjsonLines]. Blank lines are skipped. Invalid UTF-8,
+/// invalid JSON or a non-object value is reported as an
+/// [NdjsonFormatException] stream error.
+Stream<Map<String, Object?>> decodeNdjson(
+  Stream<List<int>> input, {
+  int maxLine = ndjsonMaxLine,
+}) => ndjsonLines(input, maxLine: maxLine).transform(
+  StreamTransformer<Uint8List, Map<String, Object?>>.fromHandlers(
+    handleData: _decodeLine,
+  ),
+);
+
+/// Splits [input] into lines, the bytes between newlines.
+///
 /// Chunk boundaries may fall anywhere, including inside a multi-byte UTF-8
-/// sequence. Blank lines are skipped. A last line with no newline is dropped:
-/// herdr ends every line with one, so that is a connection cut off in the
-/// middle of a line, and the stream just ends. Invalid UTF-8, invalid JSON or
-/// a non-object value is reported as an [NdjsonFormatException] stream error.
-/// So is a line over [maxLine] bytes, which also ends the stream: the bytes
-/// after it cannot be told from the rest of that line.
+/// sequence. A last line with no newline is dropped: herdr and herdr-core
+/// end every line with one, so that is a connection cut off in the middle
+/// of a line, and the stream just ends. A line over [maxLine] bytes is an
+/// [NdjsonFormatException] stream error that also ends the stream: the
+/// bytes after it cannot be told from the rest of that line.
 ///
 /// Built from a transformer, not `async*`: an `async*` body cannot be
 /// cancelled while it waits for input, so a timed-out read could not
@@ -53,14 +66,14 @@ List<int> encodeNdjson(Map<String, Object?> message) =>
 ///
 /// Sockets and SSH channels are `Stream<Uint8List>` at runtime even when
 /// typed as `Stream<List<int>>`; the cast keeps the handler type-safe.
-Stream<Map<String, Object?>> decodeNdjson(
+Stream<Uint8List> ndjsonLines(
   Stream<List<int>> input, {
   int maxLine = ndjsonMaxLine,
 }) {
   final pending = BytesBuilder(copy: false);
   var over = false;
   return input.cast<List<int>>().transform(
-    StreamTransformer<List<int>, Map<String, Object?>>.fromHandlers(
+    StreamTransformer<List<int>, Uint8List>.fromHandlers(
       handleData: (chunk, sink) {
         if (over) return;
         // Whether [more] bytes still fit the line; else it ends the stream.
@@ -82,7 +95,7 @@ Stream<Map<String, Object?>> decodeNdjson(
         ) {
           if (!fits(end - start)) return;
           pending.add(chunk.sublist(start, end));
-          _decodeLine(pending.takeBytes(), sink);
+          sink.add(pending.takeBytes());
           start = end + 1;
         }
         if (start < chunk.length) {
