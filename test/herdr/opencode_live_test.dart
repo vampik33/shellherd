@@ -183,7 +183,7 @@ void main() {
         within: const Duration(seconds: 10),
       );
       await eventually(
-        () async => !runningWith(profile.path),
+        () async => !await runningWith(profile.path),
         'no process of the profile left',
         within: const Duration(seconds: 10),
       );
