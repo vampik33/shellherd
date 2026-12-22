@@ -394,9 +394,9 @@ class _FloodingSession extends Fake implements SSHSession {
     try {
       if (_stderrBytes case final total?) {
         // The startup files' flood, then the command's output.
+        if (_stderrFails) _stderr.addError(StateError('channel failed'));
         while (_written < total) {
           _write(bytes);
-          if (_stderrFails) _stderr.addError(StateError('channel failed'));
           // A turn of the event loop, as a link's packets take.
           await Future<void>.delayed(Duration.zero);
         }
