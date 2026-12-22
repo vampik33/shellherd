@@ -263,17 +263,22 @@ void main() {
       }, skip: which(shell) == null ? '$shell is missing' : null);
     }
 
-    test(
-      'Bash finds installed agents when its profile makes i readonly',
-      () async {
-        File('${home.path}/.bashrc').writeAsStringSync(
-          'readonly i=42\n',
-          mode: FileMode.append,
-        );
-        expect(await check('/bin/bash'), {'fixture_agent', 'fixture_function'});
-      },
-      skip: which('/bin/bash') == null ? 'bash is missing' : null,
-    );
+    for (final name in ['i', 'c']) {
+      test(
+        'Bash finds installed agents when its profile makes $name readonly',
+        () async {
+          File('${home.path}/.bashrc').writeAsStringSync(
+            'readonly $name=42\n',
+            mode: FileMode.append,
+          );
+          expect(await check('/bin/bash'), {
+            'fixture_agent',
+            'fixture_function',
+          });
+        },
+        skip: which('/bin/bash') == null ? 'bash is missing' : null,
+      );
+    }
 
     test('fish finds programs from its config', () async {
       expect(await check('/usr/bin/fish'), {'fixture_agent'});
