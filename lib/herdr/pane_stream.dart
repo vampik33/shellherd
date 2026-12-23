@@ -48,21 +48,18 @@ class ObserveChannel implements ScreenChannel {
   @override
   void close() => _exec.close();
 
-  /// The text of [line], from after its last carriage return but for one
-  /// that ends it when it does not start a record: startup text ending in
-  /// one is no part of the record after it (a record holds none, as JSON
-  /// escapes it).
+  /// The text of [line] after its last carriage return, but for one that
+  /// ends it: startup text ending in one is no part of the record after it
+  /// (a record holds none, as JSON escapes it), also when that text starts
+  /// with "{" as a record does.
   static String _afterLastReturn(Uint8List line) {
     var end = line.length;
     if (end > 0 && line[end - 1] == _return) end--;
-    final start = line.isNotEmpty && line[0] == _brace
-        ? 0
-        : line.lastIndexOf(_return, end - 1) + 1;
+    final start = line.lastIndexOf(_return, end - 1) + 1;
     return utf8.decode(Uint8List.sublistView(line, start, end));
   }
 
   static const _return = 0x0D;
-  static const _brace = 0x7B;
 }
 
 /// Starts an observer of [paneId] that draws it at [size].

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -117,6 +118,49 @@ void main() {
         ..raw(bytes.sublist(20))
         ..end();
       expect(await records, [isA<ScreenFrame>()]);
+    });
+
+    test(
+      'a JSON startup status ending in bare CR does not hide the first frame',
+      () async {
+        final records = channel.records.toList();
+        channel
+          ..raw(utf8.encode('{"status":"ready"}\r'))
+          ..raw(utf8.encode('$frame\n'))
+          ..end();
+        expect(await records, [isA<ScreenFrame>()]);
+      },
+    );
+
+    test('any startup text that ends in a bare carriage return, also one that '
+        'is no UTF-8, leaves the record after it', () async {
+      final random = Random(1);
+      final pieces = [
+        utf8.encode('Welcome'),
+        utf8.encode('{"status":"ready"}'),
+        latin1.encode('{"status":"prêt"}'),
+        utf8.encode('{'),
+        <int>[],
+      ];
+      for (var i = 0; i < 500; i++) {
+        final startup = [
+          for (var n = random.nextInt(4) + 1; n > 0; n--) ...[
+            ...pieces[random.nextInt(pieces.length)],
+            0x0D,
+          ],
+        ];
+        final channel = FakeScreenChannel('w1:p1', const PaneSize(80, 24));
+        final records = channel.records.toList();
+        final bytes = [...startup, ...utf8.encode('$frame\n')];
+        final cut = random.nextInt(bytes.length);
+        channel
+          ..raw(bytes.sublist(0, cut))
+          ..raw(bytes.sublist(cut))
+          ..end();
+        expect(await records, [
+          isA<ScreenFrame>(),
+        ], reason: latin1.decode(startup));
+      }
     });
 
     test('a line over ndjsonMaxLine, with no newline yet, is a protocol '
