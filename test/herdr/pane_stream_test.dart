@@ -119,6 +119,18 @@ void main() {
       expect(await records, [isA<ScreenFrame>()]);
     });
 
+    test(
+      'a JSON startup status ending in bare CR does not hide the first frame',
+      () async {
+        final records = channel.records.toList();
+        channel
+          ..raw(utf8.encode('{"status":"ready"}\r'))
+          ..raw(utf8.encode('$frame\n'))
+          ..end();
+        expect(await records, [isA<ScreenFrame>()]);
+      },
+    );
+
     test('a line over ndjsonMaxLine, with no newline yet, is a protocol '
         'error that ends the records', () async {
       final got = <Object>[];

@@ -41,28 +41,25 @@ class ObserveChannel implements ScreenChannel {
 
   @override
   late final Stream<ScreenRecord> records = ndjsonLines(_exec.output)
-      .map((line) => ScreenRecord.parse(_afterLastReturn(line)))
-      .where((r) => r != null)
-      .cast<ScreenRecord>();
+      .expand(_recordsInLine);
 
   @override
   void close() => _exec.close();
 
-  /// The text of [line], from after its last carriage return but for one
-  /// that ends it when it does not start a record: startup text ending in
-  /// one is no part of the record after it (a record holds none, as JSON
-  /// escapes it).
-  static String _afterLastReturn(Uint8List line) {
-    var end = line.length;
-    if (end > 0 && line[end - 1] == _return) end--;
-    final start = line.isNotEmpty && line[0] == _brace
-        ? 0
-        : line.lastIndexOf(_return, end - 1) + 1;
-    return utf8.decode(Uint8List.sublistView(line, start, end));
+  /// A login shell can print startup text ending in a bare CR before the
+  /// first frame. Split that text without lifting the LF buffer's byte cap
+  /// or building a list of every segment in the buffer.
+  static Iterable<ScreenRecord> _recordsInLine(Uint8List line) sync* {
+    for (var start = 0; start < line.length;) {
+      final cr = line.indexOf(0x0D, start);
+      final end = cr < 0 ? line.length : cr;
+      if (start < end && line[start] == 0x7B) {
+        final text = utf8.decode(Uint8List.sublistView(line, start, end));
+        if (ScreenRecord.parse(text) case final record?) yield record;
+      }
+      start = end + 1;
+    }
   }
-
-  static const _return = 0x0D;
-  static const _brace = 0x7B;
 }
 
 /// Starts an observer of [paneId] that draws it at [size].
